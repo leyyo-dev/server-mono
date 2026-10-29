@@ -1,0 +1,53 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+ ░███████  ░███████ ░██░████░██    ░██ ░███████ ░██░████
+░██       ░██    ░██░███    ░██    ░██░██    ░██░███
+ ░███████ ░█████████░██      ░██  ░██ ░█████████░██
+       ░██░██       ░██       ░██░██  ░██       ░██
+ ░███████  ░███████ ░██        ░███    ░███████ ░██
+
+ ░██████ ░██    ░██    ░██ ░███████
+      ░██░██    ░██    ░██░██
+ ░███████ ░██  ░████  ░██  ░███████
+░██   ░██  ░██░██ ░██░██         ░██
+ ░█████░██  ░███   ░███    ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 server
+🟩 aws
+🟩 lambda
+🟩 serverless
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/server-aws
+
+The AWS Lambda HTTP server of the Leyyo platform: API Gateway REST APIs (payload 1.0), HTTP APIs and function URLs (payload 2.0) and Application Load Balancer events, answered by the routes of `@leyyo/server` with the same input pipeline, errors and answers as a listening server.
+
+```bash
+npm install @leyyo/server-aws @leyyo/server @leyyo/core
+```
+
+The entry module attaches the provider and exports its handler:
+
+```ts
+import { AwsLambdaProvider } from '@leyyo/server-aws';
+import './orders.controller.ts';
+
+AwsLambdaProvider.create().http({ contextPath: 'orders-api' }).attach();
+export const handler = AwsLambdaProvider.handler();
+```
+
+- The first call starts the application (the cold start: config, bootstrap, routes); later calls reuse it.
+- The answer has the shape of the event: API Gateway, or ALB with its status text (and multi-value headers when they are on).
+- A request without `Correlation-Id` takes the Lambda request id (`.lambda({ correlateRequestId: false })` turns it off).
+- Base64 bodies and multipart forms are read like on a server, within `bodyLimitBytes` and `uploadLimitBytes`.
+- Lambda ends the environment without a signal, so shutdown hooks are not guaranteed to run.

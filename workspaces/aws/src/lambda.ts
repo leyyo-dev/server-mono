@@ -1,0 +1,259 @@
+import { BaseError, provider, type ProviderFactory } from '@leyyo/core';
+import {
+  errorReply,
+  HttpFunctionProvider,
+  HttpServerSetup,
+  parseQuery,
+  readBody,
+  startFunction,
+  type HttpMethod,
+  type HttpReply,
+  type HttpServerSetupOptions,
+} from '@leyyo/server';
+
+/** An API Gateway REST API (payload 1.0) or ALB event, as far as Leyyo reads it. */
+export interface AwsRestEvent {
+  readonly httpMethod: string;
+  readonly path: string;
+  readonly headers?: Readonly<Record<string, string | undefined>> | null;
+  readonly multiValueHeaders?: Readonly<Record<string, readonly string[] | undefined>> | null;
+  readonly queryStringParameters?: Readonly<Record<string, string | undefined>> | null;
+  readonly multiValueQueryStringParameters?: Readonly<
+    Record<string, readonly string[] | undefined>
+  > | null;
+  readonly body?: string | null;
+  readonly isBase64Encoded?: boolean;
+  readonly requestContext?: {
+    readonly requestId?: string;
+    readonly identity?: { readonly sourceIp?: string };
+    /** Present in ALB events. */
+    readonly elb?: { readonly targetGroupArn: string };
+  };
+}
+
+/** An API Gateway HTTP API (payload 2.0) or function URL event, as far as Leyyo reads it. */
+export interface AwsHttpEvent {
+  readonly version: '2.0';
+  readonly rawPath: string;
+  readonly rawQueryString?: string;
+  readonly headers?: Readonly<Record<string, string | undefined>>;
+  readonly cookies?: readonly string[];
+  readonly body?: string;
+  readonly isBase64Encoded?: boolean;
+  readonly requestContext: {
+    readonly requestId?: string;
+    readonly http: { readonly method: string; readonly sourceIp?: string };
+  };
+}
+
+/** The HTTP events a Lambda function receives. */
+export type AwsLambdaEvent = AwsRestEvent | AwsHttpEvent;
+
+/** What a Lambda function answers an HTTP event with. */
+export interface AwsLambdaResult {
+  readonly statusCode: number;
+  /** ALB only. */
+  readonly statusDescription?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** ALB with multi-value headers on. */
+  readonly multiValueHeaders?: Readonly<Record<string, readonly string[]>>;
+  readonly body: string;
+  readonly isBase64Encoded: boolean;
+}
+
+/** The part of the Lambda context Leyyo reads. */
+export interface AwsLambdaContext {
+  readonly awsRequestId?: string;
+}
+
+/** Options of `.lambda(...)`. */
+export interface AwsLambdaOptions {
+  /** The Lambda request id is the correlation id of a request without one; true by default. */
+  readonly correlateRequestId?: boolean;
+}
+
+/** Options an AWS Lambda server setup collects. */
+export interface AwsLambdaSetupOptions extends HttpServerSetupOptions {
+  readonly lambda?: AwsLambdaOptions;
+}
+
+/** The setup of `AwsLambdaProvider`. */
+export class AwsLambdaSetup extends HttpServerSetup<AwsLambdaProvider, AwsLambdaSetupOptions> {
+  /** The Lambda's own options. */
+  lambda(options: AwsLambdaOptions): this {
+    return this.set('lambda', options);
+  }
+}
+
+const STATUS_TEXT: Readonly<Record<number, string>> = {
+  200: 'OK',
+  201: 'Created',
+  202: 'Accepted',
+  204: 'No Content',
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  409: 'Conflict',
+  413: 'Content Too Large',
+  422: 'Unprocessable Content',
+  500: 'Internal Server Error',
+};
+
+const isHttpEvent = (event: AwsLambdaEvent): event is AwsHttpEvent => 'version' in event;
+
+/** Header names in lower case; several values of one header joined with `, `. */
+function headersOf(event: AwsLambdaEvent): Record<string, string> {
+  const out: Record<string, string> = {};
+  const add = (name: string, value: string | undefined): void => {
+    if (value !== undefined) {
+      const key = name.toLowerCase();
+      const known = out[key];
+      out[key] = known === undefined ? value : `${known}, ${value}`;
+    }
+  };
+  if (isHttpEvent(event)) {
+    Object.entries(event.headers ?? {}).forEach(([name, value]) => {
+      add(name, value);
+    });
+    if (event.cookies !== undefined && event.cookies.length > 0) {
+      out['cookie'] = event.cookies.join('; ');
+    }
+  } else if (event.multiValueHeaders !== undefined && event.multiValueHeaders !== null) {
+    Object.entries(event.multiValueHeaders).forEach(([name, values]) => {
+      (values ?? []).forEach((value) => {
+        add(name, value);
+      });
+    });
+  } else {
+    Object.entries(event.headers ?? {}).forEach(([name, value]) => {
+      add(name, value);
+    });
+  }
+  return out;
+}
+
+function queryOf(event: AwsLambdaEvent): Record<string, string | readonly string[]> {
+  if (isHttpEvent(event)) {
+    return parseQuery(event.rawQueryString ?? '');
+  }
+  // ALB sends the query as it came, still URL-encoded; API Gateway decodes it.
+  const decode = event.requestContext?.elb === undefined ? (v: string) => v : decodeURIComponent;
+  const multi = event.multiValueQueryStringParameters;
+  if (multi !== undefined && multi !== null) {
+    return Object.fromEntries(
+      Object.entries(multi).flatMap(([key, values]) => {
+        const list = (values ?? []).map(decode);
+        return list.length === 0 ? [] : [[decode(key), list.length === 1 ? list[0] : list]];
+      }),
+    ) as Record<string, string | readonly string[]>;
+  }
+  return Object.fromEntries(
+    Object.entries(event.queryStringParameters ?? {}).flatMap(([key, value]) =>
+      value === undefined ? [] : [[decode(key), decode(value)]],
+    ),
+  );
+}
+
+/**
+ * Serves the routes of `@leyyo/server` on AWS Lambda: API Gateway REST APIs (payload 1.0), HTTP
+ * APIs and function URLs (payload 2.0) and Application Load Balancers. There is no port; the
+ * entry module attaches the provider and exports its handler:
+ *
+ * ```ts
+ * AwsLambdaProvider.create().http({ contextPath: 'orders-api' }).attach();
+ * export const handler = AwsLambdaProvider.handler();
+ * ```
+ *
+ * The first call starts the application (its cold start); shutdown hooks are not guaranteed to
+ * run, as Lambda ends the environment without a signal.
+ */
+export class AwsLambdaProvider extends HttpFunctionProvider {
+  readonly native = undefined;
+  readonly #correlateRequestId: boolean;
+
+  /** The setup of a Lambda server: `.lambda(...)`, `.http(...)`, `.attach()`. */
+  static create(name?: string): AwsLambdaSetup {
+    const factory: ProviderFactory<AwsLambdaProvider, AwsLambdaSetupOptions> = (o, n) =>
+      new AwsLambdaProvider(n, o);
+    return new AwsLambdaSetup(name, factory);
+  }
+
+  /**
+   * The function's handler: starts the application on the first call, then answers every event
+   * with the attached `AwsLambdaProvider`.
+   */
+  static handler(): (
+    event: AwsLambdaEvent,
+    context?: AwsLambdaContext,
+  ) => Promise<AwsLambdaResult> {
+    return async (event, context) => {
+      await startFunction();
+      return provider.get(AwsLambdaProvider).invoke(event, context);
+    };
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<AwsLambdaSetupOptions>) {
+    super('aws-lambda', name, options.http);
+    this.#correlateRequestId = options.lambda?.correlateRequestId ?? true;
+  }
+
+  /** Answers one HTTP event; the application must have started. */
+  async invoke(event: AwsLambdaEvent, context?: AwsLambdaContext): Promise<AwsLambdaResult> {
+    const headers = headersOf(event);
+    const requestId = context?.awsRequestId ?? event.requestContext?.requestId;
+    if (
+      this.#correlateRequestId &&
+      headers['correlation-id'] === undefined &&
+      requestId !== undefined
+    ) {
+      headers['correlation-id'] = requestId;
+    }
+    const raw = event.body ?? '';
+    const bytes =
+      event.isBase64Encoded === true ? Buffer.from(raw, 'base64') : Buffer.from(raw, 'utf8');
+    let reply: HttpReply;
+    try {
+      const read = await readBody(new Uint8Array(bytes), headers, this);
+      const http = isHttpEvent(event) ? event.requestContext.http : undefined;
+      const ip =
+        http?.sourceIp ??
+        (isHttpEvent(event) ? undefined : event.requestContext?.identity?.sourceIp);
+      reply = await this.dispatch({
+        method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase() as HttpMethod,
+        path: isHttpEvent(event) ? event.rawPath : event.path,
+        query: queryOf(event),
+        headers,
+        body: read.body,
+        files: read.files,
+        ...(ip === undefined ? {} : { ip }),
+      });
+    } catch (e) {
+      reply = errorReply(BaseError.cast(e));
+    }
+    return this.#result(event, reply);
+  }
+
+  #result(event: AwsLambdaEvent, reply: HttpReply): AwsLambdaResult {
+    const headers: Record<string, string> =
+      reply.body === undefined
+        ? { ...reply.headers }
+        : { ...reply.headers, 'Content-Type': 'application/json; charset=utf-8' };
+    const body = reply.body === undefined ? '' : JSON.stringify(reply.body);
+    if (isHttpEvent(event) || event.requestContext?.elb === undefined) {
+      return { statusCode: reply.status, headers, body, isBase64Encoded: false };
+    }
+    // ALB answers with a status text, and with multi-value headers when they are on.
+    const statusDescription = `${String(reply.status)} ${STATUS_TEXT[reply.status] ?? ''}`.trim();
+    if (event.multiValueHeaders !== undefined && event.multiValueHeaders !== null) {
+      return {
+        statusCode: reply.status,
+        statusDescription,
+        multiValueHeaders: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]])),
+        body,
+        isBase64Encoded: false,
+      };
+    }
+    return { statusCode: reply.status, statusDescription, headers, body, isBase64Encoded: false };
+  }
+}

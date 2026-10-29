@@ -1,0 +1,176 @@
+import type { AddressInfo } from 'node:net';
+import multipart from '@fastify/multipart';
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from 'fastify';
+import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
+import {
+  BodyTooLargeError,
+  errorReply,
+  HttpServerProvider,
+  HttpServerSetup,
+  InvalidBodyError,
+  RouteNotFoundError,
+  UploadTooLargeError,
+  type HttpAddress,
+  type HttpFile,
+  type HttpProviderRoute,
+  type HttpReply,
+  type HttpServerSetupOptions,
+} from '@leyyo/server';
+
+/** Options a Fastify server setup collects. */
+export interface FastifySetupOptions extends HttpServerSetupOptions {
+  readonly fastify?: FastifyServerOptions;
+}
+
+/** The setup of `FastifyProvider`. */
+export class FastifySetup extends HttpServerSetup<FastifyProvider, FastifySetupOptions> {
+  /** Fastify's own options; `bodyLimit` is Leyyo's (`bodyLimitBytes`) and is overridden. */
+  fastify(options: FastifyServerOptions): this {
+    return this.set('fastify', options);
+  }
+}
+
+/** What a request's body became: JSON or form fields, and the files of a multipart form. */
+interface ReadBody {
+  readonly body: unknown;
+  readonly files: Readonly<Record<string, readonly HttpFile[]>>;
+}
+
+function headersOf(req: FastifyRequest): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(req.headers).flatMap(([name, value]) =>
+      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
+    ),
+  );
+}
+
+function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
+  void reply.code(answer.status).headers(answer.headers);
+  return answer.body === undefined
+    ? reply.send()
+    : reply.type('application/json').send(JSON.stringify(answer.body));
+}
+
+/** The status of an error Fastify raised itself (body parsing), if it has one. */
+function statusOf(error: unknown): number | undefined {
+  const status = (error as { statusCode?: unknown } | undefined)?.statusCode;
+  return typeof status === 'number' ? status : undefined;
+}
+
+/**
+ * Serves the routes of `@leyyo/server` with Fastify: `FastifyProvider.create().fastify({ ... })
+ * .http({ port, contextPath }).attach()`. Fastify parses JSON bodies within `bodyLimitBytes`;
+ * multipart forms go through `@fastify/multipart` within `uploadLimitBytes`; `native` is the
+ * Fastify instance.
+ */
+export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
+  readonly native: FastifyInstance;
+
+  /** The setup of a Fastify server: `.fastify(...)`, `.http(...)`, `.attach()`. */
+  static create(name?: string): FastifySetup {
+    const factory: ProviderFactory<FastifyProvider, FastifySetupOptions> = (o, n) =>
+      new FastifyProvider(n, o);
+    return new FastifySetup(name, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<FastifySetupOptions>) {
+    super('fastify', name, options.http);
+    if (options.fastify?.bodyLimit !== undefined) {
+      logger
+        .named('leyyo.http.FastifyProvider')
+        .warn('fastify bodyLimit is overridden by the leyyo bodyLimitBytes option', {
+          bodyLimitBytes: this.bodyLimitBytes,
+        });
+    }
+    this.native = Fastify({ ...options.fastify, bodyLimit: this.bodyLimitBytes });
+    void this.native.register(multipart, { limits: { fileSize: this.uploadLimitBytes } });
+    this.native.setNotFoundHandler((req, reply) =>
+      write(reply, errorReply(new RouteNotFoundError({ method: req.method, path: req.url }))),
+    );
+    this.native.setErrorHandler((error, _req, reply) => {
+      const status = statusOf(error);
+      const mapped =
+        status === 413
+          ? BodyTooLargeError.from(error, { limitBytes: this.bodyLimitBytes })
+          : status !== undefined && status >= 400 && status < 500
+            ? InvalidBodyError.from(error)
+            : BaseError.cast(error);
+      return write(reply, errorReply(mapped));
+    });
+  }
+
+  /** Registers a route; called for every route before `listen`. */
+  addRoute(route: HttpProviderRoute): void {
+    this.native.route({
+      method: route.method,
+      url: route.path,
+      handler: async (req, reply) => {
+        let read: ReadBody;
+        try {
+          read = await this.#read(req);
+        } catch (e) {
+          return write(reply, errorReply(BaseError.cast(e)));
+        }
+        const answer = await route.handle({
+          method: route.method,
+          path: req.url.split('?', 1)[0] ?? req.url,
+          params: req.params as Record<string, string>,
+          query: req.query as Record<string, string | readonly string[]>,
+          headers: headersOf(req),
+          body: read.body,
+          files: read.files,
+          ip: req.ip,
+        });
+        return write(reply, answer);
+      },
+    });
+  }
+
+  /** Starts listening; the routes are registered by then. */
+  async listen(): Promise<HttpAddress> {
+    await this.native.listen({ port: this.port, host: this.host });
+    const address = this.native.server.address() as AddressInfo;
+    return { host: address.address, port: address.port };
+  }
+
+  /** Stops taking requests and waits for the running ones. */
+  async close(): Promise<void> {
+    await this.native.close();
+  }
+
+  async #read(req: FastifyRequest): Promise<ReadBody> {
+    if (!req.isMultipart()) {
+      return { body: req.body, files: {} };
+    }
+    const fields: Record<string, unknown> = {};
+    const files: Record<string, HttpFile[]> = {};
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        let content: Buffer;
+        try {
+          content = await part.toBuffer();
+        } catch (e) {
+          throw UploadTooLargeError.from(e, {
+            field: part.fieldname,
+            maxSizeBytes: this.uploadLimitBytes,
+          });
+        }
+        (files[part.fieldname] ??= []).push(
+          new File([new Uint8Array(content)], part.filename, { type: part.mimetype }),
+        );
+      } else {
+        const known = fields[part.fieldname];
+        fields[part.fieldname] =
+          known === undefined
+            ? part.value
+            : [...(Array.isArray(known) ? (known as unknown[]) : [known]), part.value];
+      }
+    }
+    return { body: fields, files };
+  }
+}

@@ -1,0 +1,148 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express, { type Express, type Request, type Response } from 'express';
+import { BaseError, type ProviderFactory } from '@leyyo/core';
+import {
+  errorReply,
+  HttpServerProvider,
+  HttpServerSetup,
+  readBody,
+  RouteNotFoundError,
+  type HttpAddress,
+  type HttpProviderRoute,
+  type HttpReply,
+  type HttpRequest,
+  type HttpServerSetupOptions,
+  type ReadBody,
+} from '@leyyo/server';
+
+/** Options of `.express(...)`. */
+export interface ExpressOptions {
+  /** Express settings, e.g. `{ 'trust proxy': true }`; `query parser` stays Leyyo's. */
+  readonly settings?: Readonly<Record<string, unknown>>;
+}
+
+/** Options an Express server setup collects. */
+export interface ExpressSetupOptions extends HttpServerSetupOptions {
+  readonly express?: ExpressOptions;
+}
+
+/** The setup of `ExpressProvider`. */
+export class ExpressSetup extends HttpServerSetup<ExpressProvider, ExpressSetupOptions> {
+  /** Express's own options. */
+  express(options: ExpressOptions): this {
+    return this.set('express', options);
+  }
+}
+
+type RouteMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
+
+function headersOf(req: Request): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(req.headers).flatMap(([name, value]) =>
+      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
+    ),
+  );
+}
+
+function write(res: Response, reply: HttpReply): void {
+  res.status(reply.status);
+  for (const [name, value] of Object.entries(reply.headers)) {
+    res.setHeader(name, value);
+  }
+  if (reply.body === undefined) {
+    res.end();
+  } else {
+    res.type('application/json').send(JSON.stringify(reply.body));
+  }
+}
+
+/**
+ * Serves the routes of `@leyyo/server` with Express: `ExpressProvider.create().express({ settings })
+ * .http({ port, contextPath }).attach()`. Leyyo reads the bodies itself (JSON up to
+ * `bodyLimitBytes`, multipart forms with busboy up to `uploadLimitBytes`), so no Express body
+ * parser is needed; `native` is the Express application.
+ */
+export class ExpressProvider extends HttpServerProvider<Express> {
+  readonly native: Express;
+  #server: Server | undefined;
+
+  /** The setup of an Express server: `.express(...)`, `.http(...)`, `.attach()`. */
+  static create(name?: string): ExpressSetup {
+    const factory: ProviderFactory<ExpressProvider, ExpressSetupOptions> = (o, n) =>
+      new ExpressProvider(n, o);
+    return new ExpressSetup(name, factory);
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<ExpressSetupOptions>) {
+    super('express', name, options.http);
+    this.native = express();
+    this.native.disable('x-powered-by');
+    for (const [key, value] of Object.entries(options.express?.settings ?? {})) {
+      this.native.set(key, value);
+    }
+    // Query values are strings or lists of strings; the input pipeline casts them.
+    this.native.set('query parser', 'simple');
+  }
+
+  /** Registers a route; called for every route before `listen`. */
+  addRoute(route: HttpProviderRoute): void {
+    this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
+      void this.#serve(route, req, res);
+    });
+  }
+
+  /** Starts listening; the routes are registered by then. */
+  async listen(): Promise<HttpAddress> {
+    this.native.use((req, res) => {
+      write(res, errorReply(new RouteNotFoundError({ method: req.method, path: req.path })));
+    });
+    const server = createServer(this.native);
+    this.#server = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.port, this.host, () => {
+        resolve();
+      });
+    });
+    const address = server.address() as AddressInfo;
+    return { host: address.address, port: address.port };
+  }
+
+  /** Stops taking requests and waits for the running ones. */
+  async close(): Promise<void> {
+    const server = this.#server;
+    if (server === undefined) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+      server.closeIdleConnections();
+    });
+    this.#server = undefined;
+  }
+
+  async #serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {
+    const headers = headersOf(req);
+    let read: ReadBody;
+    try {
+      read = await readBody(req, headers, this);
+    } catch (e) {
+      write(res, errorReply(BaseError.cast(e)));
+      return;
+    }
+    const request: HttpRequest = {
+      method: route.method,
+      path: req.path,
+      params: req.params as Record<string, string>,
+      query: req.query as Record<string, string | readonly string[]>,
+      headers,
+      body: read.body,
+      files: read.files,
+      ...(req.ip === undefined ? {} : { ip: req.ip }),
+    };
+    write(res, await route.handle(request));
+  }
+}
