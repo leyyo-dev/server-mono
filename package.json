@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-mono",
-  "description": "HTTP server providers of the Leyyo platform for Node.js: frameworks and clouds",
+  "description": "The HTTP server of the Leyyo platform for Node.js: the contract, the server and its providers (frameworks and clouds)",
   "private": true,
   "keywords": [
     "leyyo",
@@ -22,6 +22,8 @@
   },
   "type": "module",
   "workspaces": [
+    "workspaces/base",
+    "workspaces/node",
     "workspaces/express",
     "workspaces/fastify",
     "workspaces/aws"

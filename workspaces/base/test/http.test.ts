@@ -1,0 +1,339 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  BaseError,
+  Container,
+  DeveloperError,
+  ErrorDef,
+  Field,
+  Input,
+  Lifecycle,
+  Output,
+  provider,
+  Registry,
+  type HandlerContext,
+} from '@leyyo/core';
+import {
+  Body,
+  contract,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HTTP_RESPONSE,
+  HttpApi,
+  HttpList,
+  HttpRouter,
+  httpServer,
+  HttpServerHost,
+  MemoryHttpProvider,
+  PageQuery,
+  parseQuery,
+  Path,
+  Post,
+  Query,
+  routesOf,
+  Status,
+  Throws,
+  Upload,
+  type HttpFile,
+  type HttpProviderRoute,
+} from '@leyyo/server';
+
+@ErrorDef({ code: 'http-test.order-locked', status: 409, message: 'Order {{orderId}} is locked' })
+class OrderLockedError extends BaseError {}
+
+class OrderDto {
+  @Field('integer') id!: number;
+  @Field('text') title!: string;
+}
+
+class OrderIdDto {
+  @Path() @Field('integer') orderId!: number;
+}
+
+class NewOrderDto {
+  @Field('text') title!: string;
+  @Header('Accept-Language') @Field('text | undefined') language?: string;
+}
+
+class OrderQuery extends PageQuery {
+  @Field('text | undefined') title?: string;
+}
+
+class AvatarDto {
+  @Path() @Field('integer') orderId!: number;
+  @Body() @Field('text') caption!: string;
+  @Upload({ maxSizeBytes: 10, types: ['image/png'] })
+  @Field('leyyo.http.HttpFile')
+  image!: HttpFile;
+}
+
+@HttpApi('/orders')
+class OrderApi {
+  @Get('/:orderId')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  @Throws(OrderLockedError)
+  one(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Get()
+  @Input(OrderQuery)
+  @Output(HttpList.type(OrderDto))
+  list(input: OrderQuery): Promise<HttpList<OrderDto>> {
+    return contract(input);
+  }
+
+  @Post()
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  create(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
+  @Delete('/:orderId')
+  @Input(OrderIdDto)
+  remove(input: OrderIdDto): Promise<void> {
+    return contract(input);
+  }
+
+  @Post('/:orderId/avatar')
+  @Input(AvatarDto)
+  @Status(202)
+  avatar(input: AvatarDto): Promise<{ size: number }> {
+    return contract(input);
+  }
+}
+
+const ORDERS = Array.from({ length: 30 }, (_v, index) => ({
+  id: index + 1,
+  title: `order ${String(index + 1)}`,
+}));
+
+@Controller()
+class OrderController extends OrderApi {
+  override one(input: OrderIdDto): Promise<OrderDto> {
+    if (input.orderId === 13) {
+      return Promise.reject(new OrderLockedError({ orderId: 13 }));
+    }
+    return Promise.resolve(Object.assign(new OrderDto(), ORDERS[input.orderId - 1]));
+  }
+
+  override list(input: OrderQuery): Promise<HttpList<OrderDto>> {
+    const matching = ORDERS.filter((o) => input.title === undefined || o.title === input.title);
+    return Promise.resolve(
+      HttpList.of(matching.slice(input.offset, input.offset + input.limit), {
+        total: matching.length,
+        offset: input.offset,
+      }),
+    );
+  }
+
+  override create(input: NewOrderDto, ctx?: HandlerContext): Promise<OrderDto> {
+    ctx?.find(HTTP_RESPONSE)?.setHeader('Content-Language', input.language ?? 'en');
+    return Promise.resolve(Object.assign(new OrderDto(), { id: 31, title: input.title }));
+  }
+
+  override remove(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  override avatar(input: AvatarDto): Promise<{ size: number }> {
+    return Promise.resolve({ size: input.image.size });
+  }
+}
+
+const file = (size: number, type: string): HttpFile => new File(['x'.repeat(size)], 'a', { type });
+
+function server(): MemoryHttpProvider {
+  const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+  httpServer.mount({ controllers: [OrderController] });
+  return memory;
+}
+
+afterEach(() => {
+  httpServer.$testReset();
+  provider.$testClear('http-server');
+});
+
+/** The error `fn` throws; a test without one fails here. */
+function thrown(fn: () => unknown): DeveloperError {
+  try {
+    fn();
+  } catch (e) {
+    return e as DeveloperError;
+  }
+  throw new DeveloperError('test.no-error', 'nothing was thrown');
+}
+
+describe('[1.1] contract', () => {
+  it('[1.1.1] routes carry the base path, method, parameters, status, errors and types', () => {
+    const routes = routesOf(OrderApi);
+    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([
+      'GET /orders/:orderId',
+      'GET /orders',
+      'POST /orders',
+      'DELETE /orders/:orderId',
+      'POST /orders/:orderId/avatar',
+    ]);
+    expect(routes[0]).toMatchObject({ params: ['orderId'], throws: [OrderLockedError] });
+    expect(routes[0]?.inputClass).toBe(OrderIdDto);
+    expect(routes[4]?.status).toBe(202);
+    // A controller inherits the routes of its contract.
+    expect(routesOf(OrderController)).toHaveLength(5);
+  });
+
+  it('[1.1.2] a field has one source, paths are checked, a contract method never runs', () => {
+    const twoSources = () => {
+      class Both {
+        @Query() @Body() @Field('text') x!: string;
+      }
+      return routesOf(Both);
+    };
+    expect(thrown(twoSources).code).toBe('leyyo.core.decorator.conflict');
+    expect(thrown(() => Get('orders/x y')).code).toBe('leyyo.http.invalid-path');
+    expect(thrown(() => contract()).code).toBe('leyyo.http.not-implemented');
+  });
+});
+
+describe('[1.2] server', () => {
+  it('[1.2.1] reads the path, the query and the body; statuses follow the method', async () => {
+    const memory = server();
+    expect(httpServer.routes[0]).toEqual({ method: 'GET', path: '/orders-api/orders/:orderId' });
+    expect(await memory.inject({ method: 'GET', path: '/orders-api/orders/2' })).toMatchObject({
+      status: 200,
+      body: { id: 2, title: 'order 2' },
+    });
+    expect(
+      await memory.inject({ method: 'POST', path: '/orders-api/orders', body: { title: 'new' } }),
+    ).toMatchObject({ status: 201, body: { id: 31, title: 'new' } });
+    expect(await memory.inject({ method: 'DELETE', path: '/orders-api/orders/2' })).toMatchObject({
+      status: 204,
+      body: undefined,
+    });
+  });
+
+  it('[1.2.2] headers come in by their source and go out from the handler; the correlation id is kept', async () => {
+    const memory = server();
+    const reply = await memory.inject({
+      method: 'POST',
+      path: '/orders-api/orders',
+      headers: { 'Accept-Language': 'tr', 'Correlation-Id': 'abc-123' },
+      body: { title: 'yeni' },
+    });
+    expect(reply.headers).toMatchObject({ 'Content-Language': 'tr', 'Correlation-Id': 'abc-123' });
+  });
+
+  it('[1.2.3] a list is a plain array with paging headers; paging is corrected, never refused', async () => {
+    const memory = server();
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders?limit=500&offset=25',
+    });
+    expect(reply.status).toBe(200);
+    expect((reply.body as unknown[]).length).toBe(5);
+    expect(reply.headers).toMatchObject({ 'Total-Count': '30', 'Result-Offset': '25' });
+    const first = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders?title=order%203',
+    });
+    expect(first.body).toEqual([{ id: 3, title: 'order 3' }]);
+    expect(first.headers['Total-Count']).toBe('1');
+  });
+
+  it('[1.2.4] errors answer with their status and public body', async () => {
+    const memory = server();
+    expect(await memory.inject({ method: 'GET', path: '/orders-api/orders/13' })).toMatchObject({
+      status: 409,
+      body: { params: { $code: 'http-test.order-locked' } },
+    });
+    expect((await memory.inject({ method: 'GET', path: '/orders-api/orders/x' })).status).toBe(422);
+    expect(await memory.inject({ method: 'GET', path: '/orders-api/nothing' })).toMatchObject({
+      status: 404,
+      body: { params: { $code: 'leyyo.http.route-not-found' } },
+    });
+  });
+
+  it('[1.2.5] uploads are checked for size and media type', async () => {
+    const memory = server();
+    const send = (image: HttpFile) =>
+      memory.inject({
+        method: 'POST',
+        path: '/orders-api/orders/1/avatar',
+        body: { caption: 'front' },
+        files: { image: [image] },
+      });
+    expect(await send(file(4, 'image/png'))).toMatchObject({ status: 202, body: { size: 4 } });
+    expect((await send(file(40, 'image/png'))).status).toBe(413);
+    expect((await send(file(4, 'text/plain'))).status).toBe(422);
+  });
+
+  it('[1.2.6] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    const lifecycle = new Lifecycle({
+      container: new Container({ classes: [HttpServerHost] }),
+      registry: new Registry(),
+    });
+    await lifecycle.start();
+    expect(httpServer.routes.length).toBeGreaterThan(0);
+    expect((await memory.inject({ method: 'GET', path: '/orders/1' })).status).toBe(200);
+    await lifecycle.stop();
+  });
+
+  it('[1.2.7] setup mistakes stop the start: no server, a route twice, an unknown path parameter', () => {
+    expect(thrown(() => httpServer.mount({ controllers: [OrderController] })).code).toBe(
+      'leyyo.http.no-server',
+    );
+    MemoryHttpProvider.create().attach();
+    @Controller()
+    class Twice extends OrderApi {}
+    expect(thrown(() => httpServer.mount({ controllers: [OrderController, Twice] })).code).toBe(
+      'leyyo.http.duplicate-route',
+    );
+    httpServer.$testReset();
+    class BadPathDto {
+      @Path() @Field('integer') id!: number;
+    }
+    @Controller({ path: '/bad' })
+    class Bad {
+      @Get('/:other')
+      @Input(BadPathDto)
+      one(): string {
+        return 'x';
+      }
+    }
+    expect(thrown(() => httpServer.mount({ controllers: [Bad] })).code).toBe(
+      'leyyo.http.unknown-path-param',
+    );
+  });
+});
+
+describe('[1.3] router', () => {
+  const route = (path: string): HttpProviderRoute => ({
+    method: 'GET',
+    path,
+    handle: () => Promise.reject(new DeveloperError('test.not-called', 'not called')),
+  });
+
+  it('[1.3.1] caches matches and misses per router; a new route drops the cache', () => {
+    const router = new HttpRouter();
+    const orders = route('/orders/:orderId');
+    router.add(orders);
+    const first = router.match('GET', '/orders/7');
+    expect(first).toMatchObject({ route: orders, params: { orderId: '7' } });
+    expect(router.match('GET', '/orders/7')).toBe(first);
+    expect(router.match('GET', '/users')).toBeUndefined();
+    expect(new HttpRouter().match('GET', '/orders/7')).toBeUndefined();
+    const users = route('/users');
+    router.add(users);
+    expect(router.match('GET', '/users')?.route).toBe(users);
+  });
+
+  it('[1.3.2] every caller gets its own copy of a cached query', () => {
+    const first = parseQuery('?tag=a&tag=b&q=x');
+    expect(first).toEqual({ tag: ['a', 'b'], q: 'x' });
+    first['q'] = 'changed';
+    expect(parseQuery('?tag=a&tag=b&q=x')).toEqual({ tag: ['a', 'b'], q: 'x' });
+  });
+});

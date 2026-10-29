@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-express",
-  "version": "4.1.7",
+  "version": "4.1.9",
   "description": "The Express server of the Leyyo platform: Express serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -61,12 +61,12 @@
     "x:prepublish": "node ../../commands/git-clean.cjs && npm test && npm run build"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.6",
-    "@leyyo/server": "^4.1.6"
+    "@leyyo/core": "^4.1.8",
+    "@leyyo/server": "*"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.6",
-    "@leyyo/server": "^4.1.6",
+    "@leyyo/core": "^4.1.8",
+    "@leyyo/server": "*",
     "@types/express": "^5.0.6"
   },
   "dependencies": {

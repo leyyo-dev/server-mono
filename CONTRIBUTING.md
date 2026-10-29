@@ -1,14 +1,17 @@
 # Contributing
 
-Leyyo monorepo of the HTTP server providers (the leyyo `prv` and `mon` rules). Every sub-project
-lives in `workspaces/{role}` and is published as `@leyyo/server-{role}`; a cloud has one package
+Leyyo monorepo of the HTTP server (the leyyo `prv` and `mon` rules). The base package of the
+`http-server` area, `@leyyo/server` (the contract, the server, the router, the function platforms
+and the shared provider tests), lives in `workspaces/base`; every provider lives in
+`workspaces/{role}` and is published as `@leyyo/server-{role}`; a cloud has one package
 (`workspaces/aws` is `@leyyo/server-aws`). The root `workspaces` field lists them in build order.
 `commands/` holds shared scripts copied verbatim; never edit them.
 
 ## Dependencies
 
-- `@leyyo/core` and `@leyyo/server` come from the registry (leyyo/common-mono publishes them); they
-  are peer dependencies of every provider, and dev dependencies for its own tests.
+- `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It and `@leyyo/server`
+  are peer dependencies of every provider, and dev dependencies for its own tests;
+  `@leyyo/server` is linked from `workspaces/base` (`"*"`).
 - The framework or SDK of a provider is installed by that provider only and re-exported from it.
 - Inside this repository packages resolve to their source through the `@leyyo/server-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

@@ -25,16 +25,17 @@
 
 # @leyyo/server-mono
 
-HTTP server providers of the Leyyo platform for Node.js: the frameworks and the clouds that serve
-the routes of `@leyyo/server`. The base package (`@leyyo/server`), the `node:http` provider
-(`@leyyo/server-node`) and the core live in leyyo/common-mono; this repository installs them from
-the registry. All workspaces share one version.
+The HTTP server of the Leyyo platform for Node.js: the contract and the server (`@leyyo/server`)
+and its providers, the frameworks and the clouds that serve its routes. The core (`@leyyo/core`)
+lives in leyyo/common-mono and is installed from the registry. All workspaces share one version.
 
-| Workspace | Folder               | Package                 | What it is                                 |
-| --------- | -------------------- | ----------------------- | ------------------------------------------ |
-| express   | `workspaces/express` | `@leyyo/server-express` | the Express server (`x-be-component`)      |
-| fastify   | `workspaces/fastify` | `@leyyo/server-fastify` | the Fastify server (`x-be-component`)      |
-| aws       | `workspaces/aws`     | `@leyyo/server-aws`     | the AWS servers: Lambda (`x-be-component`) |
+| Workspace | Folder               | Package                 | What it is                                                                  |
+| --------- | -------------------- | ----------------------- | --------------------------------------------------------------------------- |
+| base      | `workspaces/base`    | `@leyyo/server`         | the HTTP contract, the server and the `http-server` area (`x-be-component`) |
+| node      | `workspaces/node`    | `@leyyo/server-node`    | the `node:http` server (`x-be-component`)                                   |
+| express   | `workspaces/express` | `@leyyo/server-express` | the Express server (`x-be-component`)                                       |
+| fastify   | `workspaces/fastify` | `@leyyo/server-fastify` | the Fastify server (`x-be-component`)                                       |
+| aws       | `workspaces/aws`     | `@leyyo/server-aws`     | the AWS servers: Lambda (`x-be-component`)                                  |
 
 ## Commands
 
