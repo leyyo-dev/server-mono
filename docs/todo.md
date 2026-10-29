@@ -13,7 +13,7 @@
 - @leyyo/server-oci - OCI Functions @later if it's not started yet
 - @leyyo/server-cloudflare - Workers @later if it's not started yet
 - @leyyo/server-vercel - Vercel Functions @later if it's not started yet
-- @leyyo/server-netfly - Netlify Functions @later if it's not started yet
+- @leyyo/server-netlify - Netlify Functions @later if it's not started yet
 - @leyyo/server-tencent - Serverless Cloud Function @later if it's not started yet
 - @leyyo/server-huawei - FunctionGraph @later if it's not started yet
 - @leyyo/server-digital-ocean - App Platform @later if it's not started yet
