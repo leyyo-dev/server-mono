@@ -124,8 +124,9 @@ class OrderController extends OrderApi {
     const matching = ORDERS.filter((o) => input.title === undefined || o.title === input.title);
     return Promise.resolve(
       HttpList.of(matching.slice(input.offset, input.offset + input.limit), {
-        total: matching.length,
+        limit: input.limit,
         offset: input.offset,
+        total: matching.length,
       }),
     );
   }
@@ -195,6 +196,19 @@ describe('[1.1] contract', () => {
     expect(thrown(() => Get('orders/x y')).code).toBe('leyyo.http.invalid-path');
     expect(thrown(() => contract()).code).toBe('leyyo.http.not-implemented');
   });
+
+  it('[1.1.3] a list sends only the paging it is given; an unpaged list sends an empty pagination', () => {
+    const json = (list: HttpList<number>): unknown => JSON.parse(JSON.stringify(list));
+    expect(json(HttpList.of([1, 2]))).toEqual({ items: [1, 2], pagination: {} });
+    expect(json(HttpList.of([1], { limit: 5, more: true }))).toEqual({
+      items: [1],
+      pagination: { limit: 5, more: true },
+    });
+    expect(HttpList.of([], { limit: 5, offset: 0, total: 0 })).toMatchObject({
+      items: [],
+      pagination: { limit: 5, offset: 0, total: 0 },
+    });
+  });
 });
 
 describe('[1.2] server', () => {
@@ -225,21 +239,25 @@ describe('[1.2] server', () => {
     expect(reply.headers).toMatchObject({ 'Content-Language': 'tr', 'Correlation-Id': 'abc-123' });
   });
 
-  it('[1.2.3] a list is a plain array with paging headers; paging is corrected, never refused', async () => {
+  it('[1.2.3] a list is the items and pagination envelope; paging is corrected, never refused', async () => {
     const memory = server();
     const reply = await memory.inject({
       method: 'GET',
       path: '/orders-api/orders?limit=500&offset=25',
     });
     expect(reply.status).toBe(200);
-    expect((reply.body as unknown[]).length).toBe(5);
-    expect(reply.headers).toMatchObject({ 'Total-Count': '30', 'Result-Offset': '25' });
+    expect(reply.body).toMatchObject({ pagination: { limit: 100, offset: 25, total: 30 } });
+    expect((reply.body as { items: unknown[] }).items.length).toBe(5);
+    expect(reply.headers['Total-Count']).toBeUndefined();
+    expect(reply.headers['Result-Offset']).toBeUndefined();
     const first = await memory.inject({
       method: 'GET',
       path: '/orders-api/orders?title=order%203',
     });
-    expect(first.body).toEqual([{ id: 3, title: 'order 3' }]);
-    expect(first.headers['Total-Count']).toBe('1');
+    expect(first.body).toEqual({
+      items: [{ id: 3, title: 'order 3' }],
+      pagination: { limit: 20, offset: 0, total: 1 },
+    });
   });
 
   it('[1.2.4] errors answer with their status and public body', async () => {

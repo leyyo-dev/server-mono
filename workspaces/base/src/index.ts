@@ -3,7 +3,8 @@
 import '@leyyo/core';
 
 export { isHttpFile, type HttpFile } from './contract/file.ts';
-export { HttpList, PAGE_LIMITS, PageQuery } from './contract/list.ts';
+export { HttpList, HttpPagination, PAGE_LIMITS, PageQuery } from './contract/list.ts';
+export type { HttpPaging } from './contract/list.ts';
 export {
   contract,
   Delete,

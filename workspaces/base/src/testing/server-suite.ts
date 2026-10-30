@@ -100,7 +100,9 @@ class SuiteController extends SuiteApi {
 
   override list(input: PageQuery): Promise<HttpList<OrderDto>> {
     const items = [1, 2, 3].map((id) => Object.assign(new OrderDto(), { id, title: 't' }));
-    return Promise.resolve(HttpList.of(items.slice(0, input.limit), { total: 3, offset: 0 }));
+    return Promise.resolve(
+      HttpList.of(items.slice(0, input.limit), { limit: input.limit, offset: 0, total: 3 }),
+    );
   }
 
   override create(input: NewOrderDto, ctx?: HandlerContext): Promise<OrderDto> {
@@ -158,18 +160,21 @@ export function serverSuite(
   });
 
   describe(`${id(1)} HTTP server provider`, () => {
-    it(`${id(1, 1)} reads path and query; a list is an array with paging headers`, async () => {
+    it(`${id(1, 1)} reads path and query; a list is the items and pagination envelope`, async () => {
       const one = await call('/orders/7');
       expect(one.status).toBe(200);
       expect(one.headers.get('content-type')).toContain('application/json');
       expect(await one.json()).toEqual({ id: 7, title: 'one' });
       const list = await call('/orders?limit=2');
-      expect(await list.json()).toEqual([
-        { id: 1, title: 't' },
-        { id: 2, title: 't' },
-      ]);
-      expect(list.headers.get('total-count')).toBe('3');
-      expect(list.headers.get('result-offset')).toBe('0');
+      expect(await list.json()).toEqual({
+        items: [
+          { id: 1, title: 't' },
+          { id: 2, title: 't' },
+        ],
+        pagination: { limit: 2, offset: 0, total: 3 },
+      });
+      expect(list.headers.get('total-count')).toBeNull();
+      expect(list.headers.get('result-offset')).toBeNull();
     });
 
     it(`${id(1, 2)} reads a JSON body and headers; statuses and response headers follow the handler`, async () => {

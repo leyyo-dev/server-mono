@@ -1,7 +1,6 @@
 import {
   asl,
   builtin,
-  classNode,
   compileHandler,
   defineHost,
   fieldsOf,
@@ -15,10 +14,8 @@ import {
   token,
   type AnyClass,
   type CompileOptions,
-  type TypeNode,
 } from '@leyyo/core';
 import type { HttpFile } from '../contract/file.ts';
-import { HttpList } from '../contract/list.ts';
 import { joinPath, routesOf, type HttpMethod, type HttpRoute } from '../contract/route.ts';
 import { declaredSourcesOf, type FieldSource, type HttpSource } from '../contract/source.ts';
 import { UploadTooLargeError, UploadTypeError } from './errors.ts';
@@ -69,7 +66,6 @@ interface MountedRoute {
   readonly fullPath: string;
   readonly sources: readonly FieldSource[];
   readonly defaultSource: HttpSource;
-  readonly isList: boolean;
   readonly plan: ReturnType<typeof compileHandler>;
 }
 
@@ -178,7 +174,6 @@ export class HttpServer {
       fullPath,
       sources,
       defaultSource,
-      isList: isListType(route.output),
       plan: compileHandler(cls, route.member, options),
     };
   }
@@ -236,23 +231,14 @@ export class HttpServer {
     if (!result.ok) {
       return { status: result.status, headers, body: result.body };
     }
-    let body = result.body;
-    if (mounted.isList && isRecord(body)) {
-      headers['Total-Count'] = String(body['total']);
-      headers['Result-Offset'] = String(body['offset']);
-      body = body['items'];
-    }
+    // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
+    const body = result.body;
     const success =
       status ??
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
     return { status: success, headers, body };
   }
-}
-
-/** Whether an output type is `HttpList<T>`, sent as an array with paging headers. */
-function isListType(node: TypeNode | undefined): boolean {
-  return node?.kind === 'ref' && node.name === classNode(HttpList).name && node.args.length === 1;
 }
 
 /**

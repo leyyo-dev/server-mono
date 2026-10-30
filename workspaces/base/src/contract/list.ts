@@ -1,28 +1,47 @@
 import { definePipe, Dto, Field, generic, type TypeInput, type TypeNode } from '@leyyo/core';
 import { Query } from './source.ts';
 
-/** The page of a list: its records, the number of all matching records and the offset used. */
+/**
+ * How a list was cut: the paging the call really used and the number of matching records. A list
+ * that is not paged leaves every field out (`{}`).
+ */
+@Dto()
+export class HttpPagination {
+  /** The limit the call used. */
+  @Field('integer | undefined') limit?: number;
+  /** The offset the call really used (it may correct the asked one); `0` without an `offset`. */
+  @Field('integer | undefined') offset?: number;
+  /** All records that match the search and the filters. */
+  @Field('integer | undefined') total?: number;
+  /** Whether more records follow, for lists that don't count their records. */
+  @Field('boolean | undefined') more?: boolean;
+}
+
+/** The paging of a list answer, as given to `HttpList.of`. */
+export interface HttpPaging {
+  readonly limit?: number;
+  readonly offset?: number;
+  readonly total?: number;
+  readonly more?: boolean;
+}
+
+/** A list answer: its records in `items`, how the list was cut in `pagination`. */
 @Dto({ params: ['T'] })
 export class HttpList<T> {
   @Field('T[]') items: T[] = [];
-  /** All records that match the filters, sent as `Total-Count`. */
-  @Field('integer') total = 0;
-  /** The offset the call really used (it may correct the asked one), sent as `Result-Offset`. */
-  @Field('integer') offset = 0;
+  /** How the list was cut; always there, `{}` for a list that is not paged. */
+  @Field(HttpPagination) pagination: HttpPagination = new HttpPagination();
 
   /**
-   * A page of records: `return HttpList.of(orders, { total, offset })`. The route declares
-   * `@Output(HttpList.type(OrderDto))`; the server sends the records as a plain array and the
-   * numbers as headers.
+   * A list answer: `return HttpList.of(orders, { limit, offset, total })`, or `HttpList.of(pairs)`
+   * for a list that is not paged. The route declares `@Output(HttpList.type(OrderDto))`; the
+   * server sends `{ items, pagination }` as the body, never paging headers.
    */
-  static of<T>(
-    items: readonly T[],
-    paging: { readonly total: number; readonly offset: number },
-  ): HttpList<T> {
+  static of<T>(items: readonly T[], paging: HttpPaging = {}): HttpList<T> {
     const list = new HttpList<T>();
     list.items = [...items];
-    list.total = paging.total;
-    list.offset = paging.offset;
+    // Fields not given stay undefined and are left out of the JSON: an unpaged list sends `{}`.
+    list.pagination = Object.assign(new HttpPagination(), paging);
     return list;
   }
 

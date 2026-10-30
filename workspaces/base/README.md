@@ -63,8 +63,10 @@ class OrderController extends OrderApi {
 
 A field without a source decorator comes from the query (`GET`, `DELETE`) or the body (`POST`,
 `PUT`, `PATCH`), or from the path when the route has a parameter of its name. A list route
-declares `@Output(HttpList.type(OrderDto))` and returns `HttpList.of(items, { total, offset })`:
-the answer is a plain array with `Total-Count` and `Result-Offset` headers.
+declares `@Output(HttpList.type(OrderDto))` and returns `HttpList.of(items, { limit, offset, total })`:
+the answer is `{ items, pagination }`, with `pagination` always there (`{}` for a list that is not
+paged, `HttpList.of(items)`; `more` for a list that doesn't count its records). Paging is never sent
+in headers.
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.
