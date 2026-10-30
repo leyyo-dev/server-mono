@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BaseError,
+  ConflictError,
   Container,
   DeveloperError,
   ErrorDef,
@@ -41,8 +41,8 @@ import {
   type HttpProviderRoute,
 } from '@leyyo/server';
 
-@ErrorDef({ code: 'http-test.order-locked', status: 409, message: 'Order {{orderId}} is locked' })
-class OrderLockedError extends BaseError {}
+@ErrorDef({ message: 'Order {{orderId}} is locked' })
+class OrderLockedError extends ConflictError {}
 
 class OrderDto {
   @Field('integer') id!: number;
@@ -271,12 +271,12 @@ describe('[1.2] server', () => {
     const memory = server();
     expect(await memory.inject({ method: 'GET', path: '/orders-api/orders/13' })).toMatchObject({
       status: 409,
-      body: { params: { $code: 'http-test.order-locked' } },
+      body: { name: 'OrderLockedError' },
     });
     expect((await memory.inject({ method: 'GET', path: '/orders-api/orders/x' })).status).toBe(422);
     expect(await memory.inject({ method: 'GET', path: '/orders-api/nothing' })).toMatchObject({
       status: 404,
-      body: { params: { $code: 'leyyo.http.route-not-found' } },
+      body: { name: 'RouteNotFoundError' },
     });
   });
 

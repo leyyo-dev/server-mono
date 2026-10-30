@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BaseError, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
+import { ConflictError, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
 import {
   Body,
   contract,
@@ -27,8 +27,8 @@ import type { HandlerContext } from '@leyyo/core';
  * `serverSuite(1, (http) => FastifyProvider.create().http(http).attach())`.
  */
 
-@ErrorDef({ code: 'suite.order-locked', status: 409, message: 'Order {{orderId}} is locked' })
-class OrderLockedError extends BaseError {}
+@ErrorDef({ message: 'Order {{orderId}} is locked' })
+class OrderLockedError extends ConflictError {}
 
 class OrderDto {
   @Field('integer') id!: number;
@@ -199,11 +199,11 @@ export function serverSuite(
     it(`${id(1, 3)} errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
       const locked = await call('/orders/13');
       expect(locked.status).toBe(409);
-      expect(await locked.json()).toMatchObject({ params: { $code: 'suite.order-locked' } });
+      expect(await locked.json()).toMatchObject({ name: 'OrderLockedError' });
       const missing = await call('/nothing');
       expect(missing.status).toBe(404);
       expect(await missing.json()).toMatchObject({
-        params: { $code: 'leyyo.http.route-not-found' },
+        name: 'RouteNotFoundError',
       });
       const post = (body: string) =>
         call('/orders', {
@@ -213,11 +213,11 @@ export function serverSuite(
         });
       const broken = await post('{"title":');
       expect(broken.status).toBe(400);
-      expect(await broken.json()).toMatchObject({ params: { $code: 'leyyo.http.invalid-body' } });
+      expect(await broken.json()).toMatchObject({ name: 'InvalidBodyError' });
       const large = await post(JSON.stringify({ title: 'x'.repeat(500) }));
       expect(large.status).toBe(413);
       expect(await large.json()).toMatchObject({
-        params: { $code: 'leyyo.http.body-too-large' },
+        name: 'BodyTooLargeError',
       });
     });
 
