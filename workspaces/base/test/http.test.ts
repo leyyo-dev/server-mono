@@ -11,6 +11,7 @@ import {
   provider,
   Registry,
   type HandlerContext,
+  getFqn,
 } from '@leyyo/core';
 import {
   Body,
@@ -22,6 +23,7 @@ import {
   HTTP_RESPONSE,
   HttpApi,
   HttpList,
+  HttpPagination,
   HttpRouter,
   httpServer,
   HttpServerHost,
@@ -208,6 +210,11 @@ describe('[1.1] contract', () => {
       items: [],
       pagination: { limit: 5, offset: 0, total: 0 },
     });
+  });
+
+  it('[1.1.4] the list types have stable names', () => {
+    expect(getFqn(HttpList)).toBe('leyyo.http.HttpList');
+    expect(getFqn(HttpPagination)).toBe('leyyo.http.HttpPagination');
   });
 });
 

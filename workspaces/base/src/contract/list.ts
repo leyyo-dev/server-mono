@@ -1,10 +1,11 @@
-import { definePipe, Dto, Field, generic, type TypeInput, type TypeNode } from '@leyyo/core';
+import { definePipe, Dto, Field, Fqn, generic, type TypeInput, type TypeNode } from '@leyyo/core';
 import { Query } from './source.ts';
 
 /**
  * How a list was cut: the paging the call really used and the number of matching records. A list
  * that is not paged leaves every field out (`{}`).
  */
+@Fqn('leyyo.http.HttpPagination')
 @Dto()
 export class HttpPagination {
   /** The limit the call used. */
@@ -26,6 +27,7 @@ export interface HttpPaging {
 }
 
 /** A list answer: its records in `items`, how the list was cut in `pagination`. */
+@Fqn('leyyo.http.HttpList')
 @Dto({ params: ['T'] })
 export class HttpList<T> {
   @Field('T[]') items: T[] = [];
