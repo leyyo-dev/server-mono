@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  config,
   ConflictError,
   Container,
+  correlation,
   DeveloperError,
   ErrorDef,
   Field,
@@ -158,6 +160,8 @@ function server(): MemoryHttpProvider {
 }
 
 afterEach(() => {
+  correlation.$testReset();
+  config.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');
 });
@@ -388,5 +392,41 @@ describe('[1.4] dispatch', () => {
     });
     expect(missing.status).toBe(404);
     expect(missing.body).toMatchObject({ name: 'RouteNotFoundError' });
+  });
+});
+
+describe('[1.5] correlation header', () => {
+  it('[1.5.1] a renamed header is read and written under its name; the default one is not read', async () => {
+    correlation.configure({ header: 'Request-Id' });
+    const memory = server();
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders/2',
+      headers: { 'request-id': 'req-9' },
+    });
+    expect(reply.headers['Request-Id']).toBe('req-9');
+    expect(reply.headers['Correlation-Id']).toBeUndefined();
+    const other = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders/2',
+      headers: { 'Correlation-Id': 'abc-123' },
+    });
+    expect(other.headers['Request-Id']).not.toBe('abc-123');
+  });
+
+  it('[1.5.2] CORRELATION=off reads nothing and writes no header; error bodies still carry the id', async () => {
+    const env: Record<string, string> = { CORRELATION: 'off' };
+    config.load({ sources: [{ name: 'test', keys: () => Object.keys(env), get: (k) => env[k] }] });
+    const memory = server();
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders/13',
+      headers: { 'Correlation-Id': 'abc-123' },
+    });
+    expect(reply.status).toBe(409);
+    expect(reply.headers['Correlation-Id']).toBeUndefined();
+    const body = reply.body as { correlationId?: unknown };
+    expect(typeof body.correlationId).toBe('string');
+    expect(body.correlationId).not.toBe('abc-123');
   });
 });

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ConflictError, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
+import { ConflictError, correlation, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
 import {
   Body,
   contract,
@@ -262,6 +262,22 @@ export function serverSuite(
       const wrong = await call('/orders/13/label');
       expect(wrong.status).toBe(500);
       expect(wrong.headers.get('content-type')).toContain('application/json');
+    });
+
+    it(`${id(1, 6)} reads and writes the correlation id under the configured header; off writes none`, async () => {
+      try {
+        correlation.configure({ header: 'Request-Id' });
+        const renamed = await call('/orders/2', { headers: { 'request-id': 'suite-2' } });
+        expect(renamed.headers.get('request-id')).toBe('suite-2');
+        expect(renamed.headers.get('correlation-id')).toBeNull();
+        correlation.configure({ isEnabled: false });
+        const off = await call('/orders/2', { headers: { 'request-id': 'suite-3' } });
+        expect(off.status).toBe(200);
+        expect(off.headers.get('request-id')).toBeNull();
+        expect(off.headers.get('correlation-id')).toBeNull();
+      } finally {
+        correlation.$testReset();
+      }
     });
   });
 }

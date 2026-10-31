@@ -1,4 +1,4 @@
-import { BaseError, provider, type ProviderFactory } from '@leyyo/core';
+import { BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import type { HttpMethod } from '@leyyo/common-http';
 import {
   errorReply,
@@ -203,12 +203,14 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
   async invoke(event: AwsLambdaEvent, context?: AwsLambdaContext): Promise<AwsLambdaResult> {
     const headers = headersOf(event);
     const requestId = context?.awsRequestId ?? event.requestContext?.requestId;
+    const header = correlation.header;
     if (
       this.#correlateRequestId &&
-      headers['correlation-id'] === undefined &&
+      header !== undefined &&
+      correlation.fromHeaders(headers) === undefined &&
       requestId !== undefined
     ) {
-      headers['correlation-id'] = requestId;
+      headers[header.toLowerCase()] = requestId;
     }
     const raw = event.body ?? '';
     const bytes =

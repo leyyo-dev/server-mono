@@ -2,6 +2,7 @@ import {
   asl,
   builtin,
   compileHandler,
+  correlation,
   defineHost,
   DeveloperError,
   Injectable,
@@ -71,8 +72,6 @@ const controllerDef = builtin('leyyo.http.Controller', () =>
 export const Controller = controllerDef.factory((options?: ControllerOptions) =>
   controllerDef.decorate(options),
 );
-
-const CORRELATION_ID = /^[\w.:-]{1,128}$/;
 
 /** Methods whose input comes from the query by default; the others read the body. */
 const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
@@ -248,21 +247,19 @@ export class HttpServer {
         contentType = type;
       },
     };
-    let correlationId: string | undefined;
+    const correlationHeaders: Record<string, string> = {};
     const raw = mounted.route.inputClass === undefined ? request : inputOf(mounted, request);
     const result = await mounted.plan.invoke(raw, (ctx) => {
-      const given = request.headers['correlation-id'];
-      if (given !== undefined && CORRELATION_ID.test(given)) {
+      const given = correlation.fromHeaders(request.headers);
+      if (given !== undefined) {
         asl.setCorrelationId(given);
       }
-      correlationId = asl.correlationId;
+      correlation.toHeaders(correlationHeaders);
       ctx.set(HTTP_REQUEST, request);
       ctx.set(HTTP_RESPONSE, control);
       checkUploads(mounted.sources, request);
     });
-    if (correlationId !== undefined) {
-      headers['Correlation-Id'] = correlationId;
-    }
+    Object.assign(headers, correlationHeaders);
     if (!result.ok) {
       return { status: result.status, headers, body: result.body };
     }
