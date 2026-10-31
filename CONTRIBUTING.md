@@ -5,7 +5,7 @@ Leyyo monorepo of the HTTP server (the leyyo `prv` and `mon` rules). The base pa
 and the shared provider tests), lives in `workspaces/base`; every provider lives in
 `workspaces/{role}` and is published as `@leyyo/server-{role}`; a cloud has one package
 (`workspaces/aws` is `@leyyo/server-aws`). The root `workspaces` field lists them in build order.
-`commands/` holds shared scripts copied verbatim; never edit them.
+The developer tools come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`, the leyyo `cli` rule); nothing a CI runs needs it.
 
 ## Dependencies
 
@@ -33,6 +33,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Before committing
 
-`npm run check` must pass. Every commit raises the version, the same in every workspace: run
-`npm run version:bump`. The pre-commit hook refuses a commit whose version is not greater than the
-one in `HEAD`.
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like for
+a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not greater
+than the one in `HEAD`. `leyyo publish` publishes to Verdaccio.

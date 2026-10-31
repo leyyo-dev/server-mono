@@ -39,12 +39,12 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 
 ## Commands
 
-| Command                     | What it does                                              |
-| --------------------------- | --------------------------------------------------------- |
-| `npm run check`             | typecheck, lint, format check, knip and the tests         |
-| `npm run build`             | builds every workspace into its `dist/`                   |
-| `npm test`                  | runs the tests of every workspace                         |
-| `npm run test:dist`         | runs the tests against the built `dist/` output           |
-| `npm run fix`               | formats and fixes lint problems                           |
-| `npm run version:bump`      | raises the version of every workspace (the last number)   |
-| `npm run publish:verdaccio` | publishes every workspace that is not in the registry yet |
+| Command                    | What it does                                             |
+| -------------------------- | -------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests        |
+| `npm run build`            | builds every workspace into its `dist/`                  |
+| `npm test`                 | runs the tests of every workspace                        |
+| `npm run test:dist`        | runs the tests against the built `dist/` output          |
+| `npm run fix`              | formats and fixes lint problems                          |
+| `leyyo commit "<message>"` | commits everything, raising the build number when needed |
+| `leyyo publish`            | pushes, tests, builds and publishes what Verdaccio lacks |
