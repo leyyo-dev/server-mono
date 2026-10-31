@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  callLanguage,
   config,
   ConflictError,
   Container,
   correlation,
   DeveloperError,
   ErrorDef,
+  errorTexts,
   Field,
   Input,
   Lifecycle,
+  MapErrorTextSource,
+  MultipleError,
   Output,
   provider,
   Registry,
@@ -36,6 +40,7 @@ import {
 } from '@leyyo/common-http';
 import {
   Controller,
+  errorReply,
   HTTP_RESPONSE,
   HttpRouter,
   httpServer,
@@ -161,6 +166,8 @@ function server(): MemoryHttpProvider {
 }
 
 afterEach(() => {
+  errorTexts.$testReset();
+  callLanguage.$testReset();
   correlation.$testReset();
   config.$testReset();
   httpServer.$testReset();
@@ -469,5 +476,94 @@ describe('[1.6] middleware options', () => {
     });
     expect(reply.headers['Strict-Transport-Security']).toBeUndefined();
     expect(reply.headers['Access-Control-Allow-Credentials']).toBeUndefined();
+  });
+});
+
+class LangDto {
+  @Path() @Field('text') lang!: string;
+  @Query() @Field('boolean | undefined') multi?: boolean;
+}
+
+/** Sets the call's language as a caller middleware would, then fails. */
+@Controller({ path: '/lang' })
+class LangController {
+  @Get('/:lang')
+  @Input(LangDto)
+  fail(input: LangDto): Promise<void> {
+    callLanguage.set(input.lang);
+    if (input.multi === true) {
+      return Promise.reject(
+        MultipleError.of([
+          new OrderLockedError({ orderId: 1 }),
+          new OrderLockedError({ orderId: 2 }),
+        ]),
+      );
+    }
+    return Promise.reject(new OrderLockedError({ orderId: 5 }));
+  }
+}
+
+const TEXTS = new MapErrorTextSource({
+  tr: {
+    OrderLockedError: 'Sipariş {{orderId}} kilitli',
+    MultipleError: 'Birden çok hata',
+    'leyyo.http.RouteNotFoundError': '{{method}} {{path}} için yol yok',
+  },
+});
+
+function langServer(): MemoryHttpProvider {
+  const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+  httpServer.mount({ controllers: [LangController] });
+  return memory;
+}
+
+describe('[1.7] error texts', () => {
+  it("[1.7.1] an error answers in the call's language, with Content-Language", async () => {
+    errorTexts.use(TEXTS);
+    const memory = langServer();
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr-TR' });
+    expect(reply.status).toBe(409);
+    expect(reply.headers['Content-Language']).toBe('tr-TR');
+    expect(reply.body).toMatchObject({
+      name: 'OrderLockedError',
+      message: 'Sipariş 5 kilitli',
+      params: { orderId: 5 },
+    });
+    const english = await memory.inject({ method: 'GET', path: '/orders-api/lang/de' });
+    expect(english.body).toMatchObject({ message: 'Order 5 is locked' });
+  });
+
+  it('[1.7.2] the items of a multiple error are localized one by one', async () => {
+    errorTexts.use(TEXTS);
+    const reply = await langServer().inject({
+      method: 'GET',
+      path: '/orders-api/lang/tr?multi=true',
+    });
+    expect(reply.body).toMatchObject({
+      message: 'Birden çok hata',
+      items: [{ message: 'Sipariş 1 kilitli' }, { message: 'Sipariş 2 kilitli' }],
+    });
+  });
+
+  it('[1.7.3] without error texts the answer is as before; no route answers in the default language', async () => {
+    const memory = langServer();
+    const plain = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr' });
+    expect(plain.headers['Content-Language']).toBeUndefined();
+    expect(plain.body).toMatchObject({ message: 'Order 5 is locked' });
+    errorTexts.use(TEXTS);
+    callLanguage.setDefault('tr');
+    const missing = await memory.inject({ method: 'GET', path: '/orders-api/nothing' });
+    expect(missing.status).toBe(404);
+    expect(missing.headers['Content-Language']).toBe('tr');
+    expect(missing.body).toMatchObject({ message: 'GET /orders-api/nothing için yol yok' });
+  });
+
+  it('[1.7.4] 5xx answers keep their hidden message', () => {
+    errorTexts.use(new MapErrorTextSource({ tr: { DeveloperError: 'Geliştirici hatası' } }));
+    callLanguage.setDefault('tr');
+    const reply = errorReply(new DeveloperError('test.broken'));
+    expect(reply.status).toBe(500);
+    expect(reply.headers['Content-Language']).toBeUndefined();
+    expect(reply.body).toMatchObject({ name: 'InternalError', message: 'Internal error' });
   });
 });

@@ -14,6 +14,7 @@ import {
   setupError,
   token,
   type AnyClass,
+  type BaseError,
   type CompileOptions,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
@@ -27,7 +28,13 @@ import {
   type HttpRoute,
   type HttpSource,
 } from '@leyyo/common-http';
-import { errorReply, RouteNotFoundError, UploadTooLargeError, UploadTypeError } from './errors.ts';
+import {
+  errorReply,
+  localizeErrorReply,
+  RouteNotFoundError,
+  UploadTooLargeError,
+  UploadTypeError,
+} from './errors.ts';
 import type { FunctionRequest } from './function.ts';
 import {
   HttpServerProvider,
@@ -262,8 +269,12 @@ export class HttpServer {
       },
     };
     const correlationHeaders: Record<string, string> = {};
+    // The call's context ends with `invoke`; its error answer is localized in it, in the language
+    // the call's middleware set (`callLanguage`).
+    let localize: (reply: HttpReply, error: BaseError) => HttpReply = localizeErrorReply;
     const raw = mounted.route.inputClass === undefined ? request : inputOf(mounted, request);
     const result = await mounted.plan.invoke(raw, (ctx) => {
+      localize = asl.bind(localizeErrorReply);
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
         asl.setCorrelationId(given);
@@ -277,7 +288,10 @@ export class HttpServer {
     const replyHeaders: Record<string, string | readonly string[]> =
       cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
-      return { status: result.status, headers: replyHeaders, body: result.body };
+      return localize(
+        { status: result.status, headers: replyHeaders, body: result.body },
+        result.error,
+      );
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;

@@ -97,10 +97,18 @@ FastifyProvider.create()
 default) and `maxAgeSeconds`. Both go on every answer, errors and unknown routes included; the
 handler's own headers win.
 
+Error answers carry their message in the language of the call (`callLanguage` of `@leyyo/core`,
+set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
+application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.
+The items of a `MultipleError` are localized one by one, and such answers carry `Content-Language`.
+Without error texts the message is the error's own; 5xx messages stay hidden either way. Errors
+before a route runs (no route, an unreadable body) use the default language
+(`callLanguage.setDefault`).
+
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs.
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs (`localizeErrorReply` localizes an error reply built another way).

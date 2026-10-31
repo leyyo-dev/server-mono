@@ -17,6 +17,7 @@ export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export {
   BodyTooLargeError,
   errorReply,
+  localizeErrorReply,
   InvalidBodyError,
   RouteNotFoundError,
   UploadTooLargeError,
