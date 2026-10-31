@@ -50,4 +50,5 @@ export const handler = AwsLambdaProvider.handler();
 - The answer has the shape of the event: API Gateway, or ALB with its status text (and multi-value headers when they are on).
 - A request without a correlation header (`Correlation-Id` unless `CORRELATION_HEADER` renames it; none with `CORRELATION=off`) takes the Lambda request id (`.lambda({ correlateRequestId: false })` turns it off).
 - Base64 bodies and multipart forms are read like on a server, within `bodyLimitBytes` and `uploadLimitBytes`.
+- Cookies set by a handler go out one header each: `cookies` for HTTP APIs and function URLs, multi-value headers for REST APIs and for ALB when they are on. ALB without multi-value headers sends only the last one.
 - Lambda ends the environment without a signal, so shutdown hooks are not guaranteed to run.

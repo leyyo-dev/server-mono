@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-aws",
-  "version": "4.1.14",
+  "version": "4.1.15",
   "description": "The AWS servers of the Leyyo platform: Lambda behind API Gateway, function URLs and ALB serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -63,13 +63,13 @@
     "x:prepublish": "node ../../commands/git-clean.cjs && npm test && npm run build"
   },
   "peerDependencies": {
-    "@leyyo/common-http": "^4.1.18",
-    "@leyyo/core": "^4.1.29",
+    "@leyyo/common-http": "^4.1.30",
+    "@leyyo/core": "^4.1.30",
     "@leyyo/server": "*"
   },
   "devDependencies": {
-    "@leyyo/common-http": "^4.1.18",
-    "@leyyo/core": "^4.1.29",
+    "@leyyo/common-http": "^4.1.30",
+    "@leyyo/core": "^4.1.30",
     "@leyyo/server": "*"
   }
 }

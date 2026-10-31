@@ -9,6 +9,7 @@ import {
   parseQuery,
   readBody,
   RouteNotFoundError,
+  replyHeaders,
   replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
@@ -48,11 +49,11 @@ function headersOf(req: IncomingMessage): Record<string, string> {
 function write(res: ServerResponse, reply: HttpReply): void {
   const payload = replyPayload(reply);
   if (payload === undefined) {
-    res.writeHead(reply.status, reply.headers).end();
+    res.writeHead(reply.status, replyHeaders(reply)).end();
     return;
   }
   res
-    .writeHead(reply.status, { ...reply.headers, 'Content-Type': payload.contentType })
+    .writeHead(reply.status, { ...replyHeaders(reply), 'Content-Type': payload.contentType })
     .end(payload.text);
 }
 
@@ -120,10 +121,22 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
   async #serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const method = req.method ?? 'GET';
+    const preflight = this.preflight(method, req.headers);
+    if (preflight !== undefined) {
+      req.resume();
+      write(res, preflight);
+      return;
+    }
     const found = this.#router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
-      write(res, errorReply(new RouteNotFoundError({ method, path: url.pathname })));
+      write(
+        res,
+        this.finish(
+          errorReply(new RouteNotFoundError({ method, path: url.pathname })),
+          req.headers.origin,
+        ),
+      );
       return;
     }
     const headers = headersOf(req);
@@ -143,6 +156,6 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     } catch (e) {
       answer = errorReply(BaseError.cast(e));
     }
-    write(res, answer);
+    write(res, this.finish(answer, req.headers.origin));
   }
 }

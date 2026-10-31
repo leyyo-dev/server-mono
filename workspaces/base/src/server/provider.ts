@@ -1,5 +1,7 @@
 import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
+import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
+import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -25,7 +27,8 @@ export interface HttpRequest {
 /** What the server answers; providers write it with their framework. */
 export interface HttpReply {
   readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
+  /** A list only for headers that are sent once per value: `Set-Cookie`. */
+  readonly headers: Readonly<Record<string, string | readonly string[]>>;
   /** JSON-ready data, or the text of `contentType`; `undefined` sends no body. */
   readonly body: unknown;
   /**
@@ -53,6 +56,19 @@ export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
     return { contentType: reply.contentType, text: reply.body };
   }
   return { contentType: 'application/json; charset=utf-8', text: JSON.stringify(reply.body) };
+}
+
+/**
+ * The headers of a reply as frameworks take them: a mutable copy, lists (`Set-Cookie`) as
+ * arrays, so each value goes out as a header of its own.
+ */
+export function replyHeaders(reply: HttpReply): Record<string, string | string[]> {
+  return Object.fromEntries(
+    Object.entries(reply.headers).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : [...value],
+    ]),
+  );
 }
 
 /** A route as a provider registers it: the full path and how to answer. */
@@ -84,6 +100,10 @@ export interface HttpServerOptions {
   readonly bodyLimitBytes?: number;
   /** The largest multipart request (all its files); 10 MB by default. */
   readonly uploadLimitBytes?: number;
+  /** Cross-origin requests from browsers; off by default (a gateway in front answers them). */
+  readonly cors?: CorsOptions;
+  /** Security headers on every answer, by helmet; off by default. */
+  readonly securityHeaders?: SecurityHeadersOptions;
 }
 
 /** Options an HTTP server setup collects, by setup method. */
@@ -117,10 +137,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly contextPath: string;
   readonly bodyLimitBytes: number;
   readonly uploadLimitBytes: number;
+  readonly #cors: CorsPolicy | undefined;
+  readonly #security: SecurityHeaders | undefined;
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
-   * @throws {DeveloperError} `leyyo.http.invalid-context-path`.
+   * @throws {DeveloperError} `leyyo.http.invalid-context-path`,
+   * `leyyo.http.cors-credentials-any-origin`, `leyyo.http.security-headers`.
    */
   protected constructor(tech: string, name: string | undefined, options: HttpServerOptions = {}) {
     super(tech, name);
@@ -137,6 +160,40 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.contextPath = contextPath === false ? '' : `/${contextPath}`;
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
+    this.#cors = options.cors === undefined ? undefined : new CorsPolicy(options.cors);
+    this.#security =
+      options.securityHeaders === undefined
+        ? undefined
+        : new SecurityHeaders(options.securityHeaders);
+  }
+
+  /**
+   * The answer to a CORS preflight, before any route is looked up; `undefined` when CORS is off
+   * or the request is not a preflight. Every provider asks it first.
+   */
+  protected preflight(method: string, headers: RequestHeaders): HttpReply | undefined {
+    const cors = this.#cors?.preflight(method, headers);
+    return cors === undefined
+      ? undefined
+      : this.finish({ status: 204, headers: cors, body: undefined });
+  }
+
+  /**
+   * Adds the security and CORS headers to an answer, for the request's `Origin`; every provider
+   * writes its answers through it, error answers too. The handler's own headers win.
+   */
+  protected finish(reply: HttpReply, origin?: string): HttpReply {
+    if (this.#cors === undefined && this.#security === undefined) {
+      return reply;
+    }
+    return {
+      ...reply,
+      headers: {
+        ...this.#security?.headers,
+        ...this.#cors?.answer(origin),
+        ...reply.headers,
+      },
+    };
   }
 
   /** Registers a route; called for every route before `listen`. */

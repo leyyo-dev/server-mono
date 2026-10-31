@@ -42,6 +42,7 @@ import {
   HttpServerHost,
   MemoryHttpProvider,
   parseQuery,
+  readBody,
   type HttpProviderRoute,
 } from '@leyyo/server';
 
@@ -428,5 +429,45 @@ describe('[1.5] correlation header', () => {
     const body = reply.body as { correlationId?: unknown };
     expect(typeof body.correlationId).toBe('string');
     expect(body.correlationId).not.toBe('abc-123');
+  });
+});
+
+describe('[1.6] middleware options', () => {
+  it('[1.6.1] url-encoded bodies are fields like a query; repeated fields are lists', async () => {
+    const read = await readBody(
+      new TextEncoder().encode('tag=a&tag=b&title=x+y&empty='),
+      { 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' },
+      { bodyLimitBytes: 100, uploadLimitBytes: 100 },
+    );
+    expect(read.body).toEqual({ tag: ['a', 'b'], title: 'x y', empty: '' });
+  });
+
+  it('[1.6.2] CORS credentials with any origin stop the start', () => {
+    const setup = MemoryHttpProvider.create().http({ cors: { origins: '*', credentials: true } });
+    expect(thrown(() => setup.attach()).code).toBe('leyyo.http.cors-credentials-any-origin');
+  });
+
+  it("[1.6.3] helmet's options pass through; the handler's own headers win", async () => {
+    const memory = MemoryHttpProvider.create()
+      .http({
+        contextPath: 'orders-api',
+        securityHeaders: { frameguard: { action: 'deny' }, hsts: false },
+        cors: { origins: (origin) => origin.endsWith('.example.com') },
+      })
+      .attach();
+    httpServer.mount({ controllers: [OrderController] });
+    const reply = await memory.inject({
+      method: 'POST',
+      path: '/orders-api/orders',
+      headers: { Origin: 'https://app.example.com', 'Accept-Language': 'tr' },
+      body: { title: 'x' },
+    });
+    expect(reply.headers).toMatchObject({
+      'X-Frame-Options': 'DENY',
+      'Access-Control-Allow-Origin': 'https://app.example.com',
+      'Content-Language': 'tr',
+    });
+    expect(reply.headers['Strict-Transport-Security']).toBeUndefined();
+    expect(reply.headers['Access-Control-Allow-Credentials']).toBeUndefined();
   });
 });

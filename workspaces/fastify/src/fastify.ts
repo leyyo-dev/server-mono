@@ -14,8 +14,10 @@ import {
   HttpServerProvider,
   HttpServerSetup,
   InvalidBodyError,
+  parseForm,
   RouteNotFoundError,
   UploadTooLargeError,
+  replyHeaders,
   replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
@@ -51,7 +53,7 @@ function headersOf(req: FastifyRequest): Record<string, string> {
 }
 
 function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
-  void reply.code(answer.status).headers(answer.headers);
+  void reply.code(answer.status).headers(replyHeaders(answer));
   const payload = replyPayload(answer);
   return payload === undefined ? reply.send() : reply.type(payload.contentType).send(payload.text);
 }
@@ -89,10 +91,30 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     }
     this.native = Fastify({ ...options.fastify, bodyLimit: this.bodyLimitBytes });
     void this.native.register(multipart, { limits: { fileSize: this.uploadLimitBytes } });
-    this.native.setNotFoundHandler((req, reply) =>
-      write(reply, errorReply(new RouteNotFoundError({ method: req.method, path: req.url }))),
+    this.native.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string', bodyLimit: this.bodyLimitBytes },
+      (_req, text, done) => {
+        done(null, parseForm(text as string));
+      },
     );
-    this.native.setErrorHandler((error, _req, reply) => {
+    this.native.addHook('onRequest', async (req, reply) => {
+      const preflight = this.preflight(req.method, req.headers);
+      if (preflight !== undefined) {
+        return write(reply, preflight);
+      }
+      return undefined;
+    });
+    this.native.setNotFoundHandler((req, reply) =>
+      write(
+        reply,
+        this.finish(
+          errorReply(new RouteNotFoundError({ method: req.method, path: req.url })),
+          req.headers.origin,
+        ),
+      ),
+    );
+    this.native.setErrorHandler((error, req, reply) => {
       const status = statusOf(error);
       const mapped =
         status === 413
@@ -100,7 +122,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           : status !== undefined && status >= 400 && status < 500
             ? InvalidBodyError.from(error)
             : BaseError.cast(error);
-      return write(reply, errorReply(mapped));
+      return write(reply, this.finish(errorReply(mapped), req.headers.origin));
     });
   }
 
@@ -114,7 +136,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
         try {
           read = await this.#read(req);
         } catch (e) {
-          return write(reply, errorReply(BaseError.cast(e)));
+          return write(reply, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
         }
         const answer = await route.handle({
           method: route.method,
@@ -126,7 +148,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           files: read.files,
           ip: req.ip,
         });
-        return write(reply, answer);
+        return write(reply, this.finish(answer, req.headers.origin));
       },
     });
   }

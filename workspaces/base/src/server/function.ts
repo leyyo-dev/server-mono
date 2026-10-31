@@ -9,8 +9,8 @@ import {
 } from './provider.ts';
 import { HttpRouter } from './router.ts';
 
-/** A request a function platform hands over, before its route is known. */
-export type FunctionRequest = Omit<HttpRequest, 'params'>;
+/** A request a function platform hands over, before its route is known (`OPTIONS` included). */
+export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };
 
 /**
  * Base of the HTTP servers of function platforms (AWS Lambda, Azure Functions, ...) and of the
@@ -35,15 +35,25 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     return Promise.resolve();
   }
 
-  /** Answers one request through the routes; 404 when none matches. */
-  dispatch(request: FunctionRequest): Promise<HttpReply> {
-    const found = this.#router.match(request.method, request.path);
-    if (found === undefined) {
-      return Promise.resolve(
-        errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
-      );
+  /**
+   * Answers one request through the routes, with the security and CORS headers; a preflight
+   * when CORS is on; 404 when no route matches.
+   */
+  async dispatch(request: FunctionRequest): Promise<HttpReply> {
+    const preflight = this.preflight(request.method, request.headers);
+    if (preflight !== undefined) {
+      return preflight;
     }
-    return found.route.handle({ ...request, params: found.params });
+    const found = this.#router.match(request.method, request.path);
+    const reply =
+      found === undefined
+        ? errorReply(new RouteNotFoundError({ method: request.method, path: request.path }))
+        : await found.route.handle({
+            ...request,
+            method: found.route.method,
+            params: found.params,
+          });
+    return this.finish(reply, request.headers['origin']);
   }
 }
 

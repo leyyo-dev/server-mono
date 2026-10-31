@@ -16,6 +16,7 @@ import {
   type AnyClass,
   type CompileOptions,
 } from '@leyyo/core';
+import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
   joinPath,
   routesOf,
@@ -48,7 +49,16 @@ export interface HttpResponseControl {
    * Errors are still JSON.
    */
   setContentType(type: string): void;
+  /**
+   * Sets a cookie in the answer (`Set-Cookie`), e.g.
+   * `setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`.
+   * Setting the same name again replaces it; `maxAge: 0` deletes it in the browser.
+   */
+  setCookie(name: string, value: string, options?: CookieOptions): void;
 }
+
+/** The attributes of a cookie the answer sets (`maxAge` in seconds, as the header has it). */
+export type CookieOptions = Readonly<Omit<SetCookie, 'name' | 'value'>>;
 
 /** The request of the running HTTP call, for middleware (e.g. the `Authorization` header). */
 export const HTTP_REQUEST = token<HttpRequest>('leyyo.http.Request');
@@ -182,7 +192,7 @@ export class HttpServer {
         errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
       );
     }
-    return found.route.handle({ ...request, params: found.params });
+    return found.route.handle({ ...request, method: found.route.method, params: found.params });
   }
 
   /** Stops taking requests and waits for the running ones. */
@@ -236,6 +246,7 @@ export class HttpServer {
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;
+    const cookies = new Map<string, string>();
     const control: HttpResponseControl = {
       setStatus: (value) => {
         status = value;
@@ -245,6 +256,9 @@ export class HttpServer {
       },
       setContentType: (type) => {
         contentType = type;
+      },
+      setCookie: (name, value, options) => {
+        cookies.set(name, stringifySetCookie({ ...options, name, value }));
       },
     };
     const correlationHeaders: Record<string, string> = {};
@@ -260,8 +274,10 @@ export class HttpServer {
       checkUploads(mounted.sources, request);
     });
     Object.assign(headers, correlationHeaders);
+    const replyHeaders: Record<string, string | readonly string[]> =
+      cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
-      return { status: result.status, headers, body: result.body };
+      return { status: result.status, headers: replyHeaders, body: result.body };
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;
@@ -281,8 +297,8 @@ export class HttpServer {
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
     return contentType === undefined
-      ? { status: success, headers, body }
-      : { status: success, headers, body, contentType };
+      ? { status: success, headers: replyHeaders, body }
+      : { status: success, headers: replyHeaders, body, contentType };
   }
 }
 
@@ -319,6 +335,8 @@ function valueOf(source: FieldSource, request: HttpRequest): unknown {
       return request.query[source.key];
     case 'header':
       return request.headers[source.key];
+    case 'cookie':
+      return cookiesOf(request)[source.key];
     case 'body':
       return isRecord(request.body) ? request.body[source.key] : undefined;
     case 'upload': {
@@ -326,6 +344,18 @@ function valueOf(source: FieldSource, request: HttpRequest): unknown {
       return files.length <= 1 ? files[0] : files;
     }
   }
+}
+
+const parsedCookies = new WeakMap<HttpRequest, Cookies>();
+
+/** The cookies of the `Cookie` header, parsed once per request. */
+function cookiesOf(request: HttpRequest): Cookies {
+  let cookies = parsedCookies.get(request);
+  if (cookies === undefined) {
+    cookies = parseCookie(request.headers['cookie'] ?? '');
+    parsedCookies.set(request, cookies);
+  }
+  return cookies;
 }
 
 /** The size and media type limits of the upload fields. */

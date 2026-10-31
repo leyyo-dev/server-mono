@@ -3,6 +3,7 @@ import { ConflictError, correlation, ErrorDef, Field, Input, Output, provider } 
 import {
   Body,
   contract,
+  Cookie,
   Delete,
   Get,
   Header,
@@ -54,6 +55,12 @@ class AvatarDto {
   image!: HttpFile;
 }
 
+class NoteDto {
+  @Path() @Field('integer') orderId!: number;
+  @Field('text') text!: string;
+  @Cookie('Theme') @Field('text | undefined') theme?: string;
+}
+
 @HttpApi('/orders')
 class SuiteApi {
   @Get('/:orderId')
@@ -93,6 +100,13 @@ class SuiteApi {
   @Get('/:orderId/label')
   @Input(OrderIdDto)
   label(input: OrderIdDto): Promise<string> {
+    return contract(input);
+  }
+
+  @Post('/:orderId/notes')
+  @Input(NoteDto)
+  @Status(200)
+  note(input: NoteDto): Promise<{ orderId: number; text: string; theme: string | undefined }> {
     return contract(input);
   }
 }
@@ -138,7 +152,19 @@ class SuiteController extends SuiteApi {
     ctx?.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8');
     return Promise.resolve(`order_label{id="${String(input.orderId)}"} 1\n`);
   }
+
+  override note(
+    input: NoteDto,
+    ctx?: HandlerContext,
+  ): Promise<{ orderId: number; text: string; theme: string | undefined }> {
+    const res = ctx?.find(HTTP_RESPONSE);
+    res?.setCookie('seen', String(input.orderId), { httpOnly: true, sameSite: 'lax', path: '/' });
+    res?.setCookie('flash', '', { maxAge: 0 });
+    return Promise.resolve({ orderId: input.orderId, text: input.text, theme: input.theme });
+  }
 }
+
+const APP = 'https://app.test';
 
 /**
  * Sends a request to a provider without a network (a function platform): it builds the
@@ -165,7 +191,14 @@ export function serverSuite(
       : send(server, new Request(`http://function.test/suite${path}`, init));
 
   beforeAll(async () => {
-    server = attach({ port: 0, host: '127.0.0.1', contextPath: 'suite', bodyLimitBytes: 200 });
+    server = attach({
+      port: 0,
+      host: '127.0.0.1',
+      contextPath: 'suite',
+      bodyLimitBytes: 200,
+      cors: { origins: [APP], credentials: true, maxAgeSeconds: 600 },
+      securityHeaders: true,
+    });
     httpServer.mount({ controllers: [SuiteController] });
     const address = await server.listen();
     origin = `http://127.0.0.1:${String(address.port)}`;
@@ -278,6 +311,62 @@ export function serverSuite(
       } finally {
         correlation.$testReset();
       }
+    });
+
+    it(`${id(1, 7)} reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
+      const noted = await call('/orders/4/notes', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          cookie: 'Theme=dark; other=1',
+        },
+        body: 'text=hello+world%21',
+      });
+      expect(noted.status).toBe(200);
+      expect(await noted.json()).toEqual({ orderId: 4, text: 'hello world!', theme: 'dark' });
+      const cookies = noted.headers.getSetCookie();
+      expect(cookies).toHaveLength(2);
+      expect(cookies[0]).toMatch(/^seen=4; Path=\/; HttpOnly; SameSite=Lax$/);
+      expect(cookies[1]).toMatch(/^flash=; Max-Age=0$/);
+      const large = await call('/orders/4/notes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: `text=${'x'.repeat(300)}`,
+      });
+      expect(large.status).toBe(413);
+    });
+
+    it(`${id(1, 8)} answers CORS preflights and writes CORS and security headers on every answer`, async () => {
+      const preflight = await call('/orders/2', {
+        method: 'OPTIONS',
+        headers: {
+          origin: APP,
+          'access-control-request-method': 'DELETE',
+          'access-control-request-headers': 'authorization',
+        },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(APP);
+      expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
+      expect(preflight.headers.get('access-control-allow-methods')).toContain('DELETE');
+      expect(preflight.headers.get('access-control-allow-headers')).toBe('authorization');
+      expect(preflight.headers.get('access-control-max-age')).toBe('600');
+      const refused = await call('/orders/2', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.test', 'access-control-request-method': 'GET' },
+      });
+      expect(refused.status).toBe(204);
+      expect(refused.headers.get('access-control-allow-origin')).toBeNull();
+      const one = await call('/orders/2', { headers: { origin: APP } });
+      expect(one.status).toBe(200);
+      expect(one.headers.get('access-control-allow-origin')).toBe(APP);
+      expect(one.headers.get('access-control-expose-headers')).toBe('Correlation-Id');
+      expect(one.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(one.headers.get('strict-transport-security')).toContain('max-age=');
+      const missing = await call('/nothing', { headers: { origin: APP } });
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get('access-control-allow-origin')).toBe(APP);
+      expect(missing.headers.get('x-frame-options')).toBe('SAMEORIGIN');
     });
   });
 }

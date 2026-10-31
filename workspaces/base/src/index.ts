@@ -3,7 +3,15 @@
 import '@leyyo/core';
 
 // The server: the http-server area, its providers' base, the router and the function platforms.
-export { readBody, type BodyLimits, type BodySource, type ReadBody } from './server/body.ts';
+export {
+  parseForm,
+  readBody,
+  type BodyLimits,
+  type BodySource,
+  type ReadBody,
+} from './server/body.ts';
+export type { CorsOptions, RequestHeaders } from './server/cors.ts';
+export type { SecurityHeadersOptions } from './server/security-headers.ts';
 export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
 export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export {
@@ -18,6 +26,7 @@ export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './ser
 export {
   HttpServerProvider,
   HttpServerSetup,
+  replyHeaders,
   replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
@@ -35,5 +44,6 @@ export {
   HttpServerHost,
   httpServer,
   type ControllerOptions,
+  type CookieOptions,
   type HttpResponseControl,
 } from './server/server.ts';

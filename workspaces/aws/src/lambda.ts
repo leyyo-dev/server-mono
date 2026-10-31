@@ -1,5 +1,4 @@
 import { BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
-import type { HttpMethod } from '@leyyo/common-http';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -56,8 +55,10 @@ export interface AwsLambdaResult {
   /** ALB only. */
   readonly statusDescription?: string;
   readonly headers?: Readonly<Record<string, string>>;
-  /** ALB with multi-value headers on. */
+  /** REST APIs with a header sent more than once (`Set-Cookie`), and ALB with multi-value headers on. */
   readonly multiValueHeaders?: Readonly<Record<string, readonly string[]>>;
+  /** HTTP APIs and function URLs (payload 2.0): the `Set-Cookie` values. */
+  readonly cookies?: readonly string[];
   readonly body: string;
   readonly isBase64Encoded: boolean;
 }
@@ -223,7 +224,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         http?.sourceIp ??
         (isHttpEvent(event) ? undefined : event.requestContext?.identity?.sourceIp);
       reply = await this.dispatch({
-        method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase() as HttpMethod,
+        method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase(),
         path: isHttpEvent(event) ? event.rawPath : event.path,
         query: queryOf(event),
         headers,
@@ -232,31 +233,63 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         ...(ip === undefined ? {} : { ip }),
       });
     } catch (e) {
-      reply = errorReply(BaseError.cast(e));
+      reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
     return this.#result(event, reply);
   }
 
   #result(event: AwsLambdaEvent, reply: HttpReply): AwsLambdaResult {
     const payload = replyPayload(reply);
-    const headers: Record<string, string> =
+    const all: Record<string, string | readonly string[]> =
       payload === undefined
         ? { ...reply.headers }
         : { ...reply.headers, 'Content-Type': payload.contentType };
-    const body = payload?.text ?? '';
-    if (isHttpEvent(event) || event.requestContext?.elb === undefined) {
-      return { statusCode: reply.status, headers, body, isBase64Encoded: false };
+    const headers: Record<string, string> = {};
+    const lists: Record<string, readonly string[]> = {};
+    for (const [name, value] of Object.entries(all)) {
+      if (typeof value === 'string') {
+        headers[name] = value;
+      } else {
+        lists[name] = value;
+      }
     }
-    // ALB answers with a status text, and with multi-value headers when they are on.
+    const body = payload?.text ?? '';
+    if (isHttpEvent(event)) {
+      // Payload 2.0 carries cookies apart; other lists are joined.
+      const { 'Set-Cookie': cookies, ...rest } = lists;
+      for (const [name, values] of Object.entries(rest)) {
+        headers[name] = values.join(', ');
+      }
+      return cookies === undefined
+        ? { statusCode: reply.status, headers, body, isBase64Encoded: false }
+        : { statusCode: reply.status, headers, cookies, body, isBase64Encoded: false };
+    }
+    const multi: Record<string, readonly string[]> = {
+      ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]])),
+      ...lists,
+    };
+    if (event.requestContext?.elb === undefined) {
+      return Object.keys(lists).length === 0
+        ? { statusCode: reply.status, headers, body, isBase64Encoded: false }
+        : { statusCode: reply.status, multiValueHeaders: multi, body, isBase64Encoded: false };
+    }
+    // ALB answers with a status text, and with multi-value headers when they are on; without
+    // them a header goes out once, so only the last value of a list is sent.
     const statusDescription = `${String(reply.status)} ${STATUS_TEXT[reply.status] ?? ''}`.trim();
     if (event.multiValueHeaders !== undefined && event.multiValueHeaders !== null) {
       return {
         statusCode: reply.status,
         statusDescription,
-        multiValueHeaders: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]])),
+        multiValueHeaders: multi,
         body,
         isBase64Encoded: false,
       };
+    }
+    for (const [name, values] of Object.entries(lists)) {
+      const last = values.at(-1);
+      if (last !== undefined) {
+        headers[name] = last;
+      }
     }
     return { statusCode: reply.status, statusDescription, headers, body, isBase64Encoded: false };
   }

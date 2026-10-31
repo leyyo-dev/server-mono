@@ -25,7 +25,7 @@
 
 The Leyyo server for Node.js: it serves the HTTP contract of `@leyyo/common-http` (leyyo/common-mono:
 `@HttpApi`, `@Get` / `@Post` / `@Put` / `@Patch` / `@Delete`, the field sources `@Path`, `@Query`,
-`@Header`, `@Body`, `@Upload`, `@Status`, `@Throws`, `HttpList` and `PageQuery`), the same contract
+`@Header`, `@Cookie`, `@Body`, `@Upload`, `@Status`, `@Throws`, `HttpList` and `PageQuery`), the same contract
 the remote client of leyyo/http-mono calls. This package holds `@Controller`, the http-server
 provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
 Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
@@ -71,10 +71,36 @@ A handler answers text instead of JSON (e.g. Prometheus metrics) by setting its 
 returning a string: `ctx.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8')`.
 Errors are still JSON. Providers write every reply through `replyPayload(reply)`.
 
+Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
+field is a list); multipart forms within `uploadLimitBytes`. `@Cookie('SessionId')` reads a field
+from the `Cookie` header; a handler sets cookies with
+`ctx.find(HTTP_RESPONSE)?.setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`,
+each sent as a `Set-Cookie` header of its own.
+
+Two options of `.http(...)`, both off by default, as an API gateway in front usually does the
+same:
+
+```ts
+FastifyProvider.create()
+  .http({
+    contextPath: 'orders-api',
+    // Preflights are answered before any route; refused origins get no CORS headers.
+    cors: { origins: ['https://app.example.com'], credentials: true, maxAgeSeconds: 600 },
+    // helmet's headers (HSTS, nosniff, frame options, referrer policy, CSP...): true or helmet's options.
+    securityHeaders: { frameguard: { action: 'deny' } },
+  })
+  .attach();
+```
+
+`cors` takes `origins` (a list, `'*'` or a check; not `'*'` with `credentials`), `methods`,
+`headers` (the ones the browser asks for by default), `exposeHeaders` (the correlation header by
+default) and `maxAgeSeconds`. Both go on every answer, errors and unknown routes included; the
+handler's own headers win.
+
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, `startFunction()` starts the application on the first call). `readBody` reads JSON and multipart bodies within the limits, `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs.
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs.

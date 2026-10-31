@@ -86,6 +86,14 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     }
     // Query values are strings or lists of strings; the input pipeline casts them.
     this.native.set('query parser', 'simple');
+    this.native.use((req, res, next) => {
+      const preflight = this.preflight(req.method, req.headers);
+      if (preflight === undefined) {
+        next();
+      } else {
+        write(res, preflight);
+      }
+    });
   }
 
   /** Registers a route; called for every route before `listen`. */
@@ -98,7 +106,13 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
     this.native.use((req, res) => {
-      write(res, errorReply(new RouteNotFoundError({ method: req.method, path: req.path })));
+      write(
+        res,
+        this.finish(
+          errorReply(new RouteNotFoundError({ method: req.method, path: req.path })),
+          req.headers.origin,
+        ),
+      );
     });
     const server = createServer(this.native);
     this.#server = server;
@@ -133,7 +147,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     try {
       read = await readBody(req, headers, this);
     } catch (e) {
-      write(res, errorReply(BaseError.cast(e)));
+      write(res, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
       return;
     }
     const request: HttpRequest = {
@@ -146,6 +160,6 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       files: read.files,
       ...(req.ip === undefined ? {} : { ip: req.ip }),
     };
-    write(res, await route.handle(request));
+    write(res, this.finish(await route.handle(request), req.headers.origin));
   }
 }

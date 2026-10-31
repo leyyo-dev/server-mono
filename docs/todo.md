@@ -19,3 +19,7 @@
 - @leyyo/server-digital-ocean - App Platform @later if it's not started yet
 - @leyyo/server-scaleway - Serverless Containers @later if it's not started yet
 - @leyyo/server-ibm - Code Engine @later if it's not started yet
+
+## Not ported from the legacy middleware
+
+- Nested `qs`-style queries (`a[b]=1`) for `parseQuery` @later when a real need comes; filters go in the body of `POST .../filter`

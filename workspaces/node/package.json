@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "4.1.14",
+  "version": "4.1.15",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",
@@ -61,13 +61,13 @@
     "x:prepublish": "node ../../commands/git-clean.cjs && npm test && npm run build"
   },
   "peerDependencies": {
-    "@leyyo/common-http": "^4.1.18",
-    "@leyyo/core": "^4.1.29",
+    "@leyyo/common-http": "^4.1.30",
+    "@leyyo/core": "^4.1.30",
     "@leyyo/server": "*"
   },
   "devDependencies": {
-    "@leyyo/common-http": "^4.1.18",
-    "@leyyo/core": "^4.1.29",
+    "@leyyo/common-http": "^4.1.30",
+    "@leyyo/core": "^4.1.30",
     "@leyyo/server": "*"
   }
 }

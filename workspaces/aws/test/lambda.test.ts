@@ -16,9 +16,13 @@ async function send(server: HttpServerProvider, request: Request): Promise<Respo
     requestContext: { requestId: 'api-1', http: { method: request.method, sourceIp: '10.0.0.1' } },
   };
   const result = await (server as AwsLambdaProvider).invoke(event, { awsRequestId: 'aws-1' });
+  const headers = new Headers(result.headers ?? {});
+  for (const cookie of result.cookies ?? []) {
+    headers.append('Set-Cookie', cookie);
+  }
   return new Response(result.body === '' ? null : result.body, {
     status: result.statusCode,
-    headers: result.headers ?? {},
+    headers,
   });
 }
 

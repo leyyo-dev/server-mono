@@ -112,7 +112,8 @@ function readMultipart(
 
 /**
  * Reads a request body for providers without a body parser of their own: JSON within
- * `bodyLimitBytes` (400 when it is not JSON), multipart forms within `uploadLimitBytes`, other
+ * `bodyLimitBytes` (400 when it is not JSON), url-encoded forms within `bodyLimitBytes` (like a
+ * query: repeated fields as lists), multipart forms within `uploadLimitBytes`, other
  * bodies as text. Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413.
  */
@@ -129,6 +130,9 @@ export async function readBody(
   if (text === '') {
     return NO_BODY;
   }
+  if (type.startsWith('application/x-www-form-urlencoded')) {
+    return { body: parseForm(text), files: {} };
+  }
   if (!type.includes('json')) {
     return { body: text, files: {} };
   }
@@ -137,4 +141,18 @@ export async function readBody(
   } catch (e) {
     throw InvalidBodyError.from(e);
   }
+}
+
+/**
+ * An `application/x-www-form-urlencoded` body as fields, like a query: a repeated field is a
+ * list. Providers with a parser of their own (Fastify) use it too.
+ */
+export function parseForm(text: string): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  for (const [key, value] of new URLSearchParams(text)) {
+    const known = out[key];
+    out[key] =
+      known === undefined ? value : Array.isArray(known) ? [...known, value] : [known, value];
+  }
+  return out;
 }
