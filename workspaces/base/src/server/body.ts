@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import busboy from 'busboy';
 import type { BaseError } from '@leyyo/core';
-import type { HttpFile } from '../contract/file.ts';
+import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError, InvalidBodyError, UploadTooLargeError } from './errors.ts';
 
 /** A request body as `HttpRequest` takes it: JSON (or form fields) and the files of a form. */

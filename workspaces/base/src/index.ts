@@ -2,39 +2,6 @@
 // call scope the server's requests run in.
 import '@leyyo/core';
 
-export { isHttpFile, type HttpFile } from './contract/file.ts';
-export { HttpList, HttpPagination, PAGE_LIMITS, PageQuery } from './contract/list.ts';
-export type { HttpPaging } from './contract/list.ts';
-export {
-  contract,
-  Delete,
-  Get,
-  HTTP_CONTEXTS,
-  HttpApi,
-  joinPath,
-  Patch,
-  Post,
-  Put,
-  routesOf,
-  Status,
-  Throws,
-  type ErrorClass,
-  type HttpMethod,
-  type HttpRoute,
-  type RouteOptions,
-} from './contract/route.ts';
-export {
-  Body,
-  declaredSourcesOf,
-  Header,
-  Path,
-  Query,
-  Upload,
-  type FieldSource,
-  type HttpSource,
-  type UploadOptions,
-} from './contract/source.ts';
-
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export { readBody, type BodyLimits, type BodySource, type ReadBody } from './server/body.ts';
 export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
@@ -51,9 +18,11 @@ export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './ser
 export {
   HttpServerProvider,
   HttpServerSetup,
+  replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,
+  type HttpReplyPayload,
   type HttpRequest,
   type HttpServerOptions,
   type HttpServerSetupOptions,

@@ -7,6 +7,7 @@ import Fastify, {
   type FastifyServerOptions,
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
+import type { HttpFile } from '@leyyo/common-http';
 import {
   BodyTooLargeError,
   errorReply,
@@ -15,8 +16,8 @@ import {
   InvalidBodyError,
   RouteNotFoundError,
   UploadTooLargeError,
+  replyPayload,
   type HttpAddress,
-  type HttpFile,
   type HttpProviderRoute,
   type HttpReply,
   type HttpServerSetupOptions,
@@ -51,9 +52,8 @@ function headersOf(req: FastifyRequest): Record<string, string> {
 
 function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   void reply.code(answer.status).headers(answer.headers);
-  return answer.body === undefined
-    ? reply.send()
-    : reply.type('application/json').send(JSON.stringify(answer.body));
+  const payload = replyPayload(answer);
+  return payload === undefined ? reply.send() : reply.type(payload.contentType).send(payload.text);
 }
 
 /** The status of an error Fastify raised itself (body parsing), if it has one. */

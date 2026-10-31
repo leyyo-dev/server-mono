@@ -3,20 +3,22 @@ import { ConflictError, ErrorDef, Field, Input, Output, provider } from '@leyyo/
 import {
   Body,
   contract,
-  Controller,
   Delete,
   Get,
   Header,
-  HTTP_RESPONSE,
   HttpApi,
   HttpList,
-  httpServer,
   PageQuery,
   Path,
   Post,
   Status,
   Upload,
   type HttpFile,
+} from '@leyyo/common-http';
+import {
+  Controller,
+  HTTP_RESPONSE,
+  httpServer,
   type HttpServerOptions,
   type HttpServerProvider,
 } from '@leyyo/server';
@@ -87,6 +89,12 @@ class SuiteApi {
   avatar(input: AvatarDto): Promise<{ size: number; caption: string; text: string }> {
     return contract(input);
   }
+
+  @Get('/:orderId/label')
+  @Input(OrderIdDto)
+  label(input: OrderIdDto): Promise<string> {
+    return contract(input);
+  }
 }
 
 @Controller()
@@ -119,6 +127,16 @@ class SuiteController extends SuiteApi {
   ): Promise<{ size: number; caption: string; text: string }> {
     const text = new TextDecoder().decode(await input.image.arrayBuffer());
     return { size: input.image.size, caption: input.caption, text };
+  }
+
+  override label(input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
+    if (input.orderId === 13) {
+      // Text is promised but an object comes back: a mistake in the handler.
+      ctx?.find(HTTP_RESPONSE)?.setContentType('text/plain; charset=utf-8');
+      return Promise.resolve({ id: 13 } as unknown as string);
+    }
+    ctx?.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8');
+    return Promise.resolve(`order_label{id="${String(input.orderId)}"} 1\n`);
   }
 }
 
@@ -233,6 +251,17 @@ export function serverSuite(
       expect(await ok.json()).toEqual({ size: 4, caption: 'front', text: 'png!' });
       expect((await send('x'.repeat(40), 'image/png')).status).toBe(413);
       expect((await send('txt', 'text/plain')).status).toBe(422);
+    });
+
+    it(`${id(1, 5)} answers text as it is when the handler sets its media type`, async () => {
+      const text = await call('/orders/7/label');
+      expect(text.status).toBe(200);
+      expect(text.headers.get('content-type')).toContain('text/plain');
+      expect(text.headers.get('content-type')).toContain('version=0.0.4');
+      expect(await text.text()).toBe('order_label{id="7"} 1\n');
+      const wrong = await call('/orders/13/label');
+      expect(wrong.status).toBe(500);
+      expect(wrong.headers.get('content-type')).toContain('application/json');
     });
   });
 }

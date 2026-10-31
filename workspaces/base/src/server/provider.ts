@@ -1,6 +1,5 @@
 import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
-import type { HttpFile } from '../contract/file.ts';
-import type { HttpMethod } from '../contract/route.ts';
+import type { HttpFile, HttpMethod } from '@leyyo/common-http';
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -27,8 +26,33 @@ export interface HttpRequest {
 export interface HttpReply {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
-  /** JSON-ready data; `undefined` sends no body. */
+  /** JSON-ready data, or the text of `contentType`; `undefined` sends no body. */
   readonly body: unknown;
+  /**
+   * Set when the handler answers text instead of JSON (`setContentType`): `body` is then a string
+   * sent as it is, with this media type.
+   */
+  readonly contentType?: string;
+}
+
+/** What a provider writes for a reply: the media type and the bytes as text. */
+export interface HttpReplyPayload {
+  readonly contentType: string;
+  readonly text: string;
+}
+
+/**
+ * The body of a reply as providers write it: the handler's text with its own media type, or the
+ * JSON of the body; `undefined` when the reply has no body.
+ */
+export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
+  if (reply.body === undefined) {
+    return undefined;
+  }
+  if (reply.contentType !== undefined && typeof reply.body === 'string') {
+    return { contentType: reply.contentType, text: reply.body };
+  }
+  return { contentType: 'application/json; charset=utf-8', text: JSON.stringify(reply.body) };
 }
 
 /** A route as a provider registers it: the full path and how to answer. */

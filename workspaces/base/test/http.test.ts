@@ -16,20 +16,13 @@ import {
 import {
   Body,
   contract,
-  Controller,
   Delete,
   Get,
   Header,
-  HTTP_RESPONSE,
   HttpApi,
   HttpList,
   HttpPagination,
-  HttpRouter,
-  httpServer,
-  HttpServerHost,
-  MemoryHttpProvider,
   PageQuery,
-  parseQuery,
   Path,
   Post,
   Query,
@@ -38,6 +31,15 @@ import {
   Throws,
   Upload,
   type HttpFile,
+} from '@leyyo/common-http';
+import {
+  Controller,
+  HTTP_RESPONSE,
+  HttpRouter,
+  httpServer,
+  HttpServerHost,
+  MemoryHttpProvider,
+  parseQuery,
   type HttpProviderRoute,
 } from '@leyyo/server';
 
@@ -360,5 +362,31 @@ describe('[1.3] router', () => {
     expect(first).toEqual({ tag: ['a', 'b'], q: 'x' });
     first['q'] = 'changed';
     expect(parseQuery('?tag=a&tag=b&q=x')).toEqual({ tag: ['a', 'b'], q: 'x' });
+  });
+});
+
+describe('[1.4] dispatch', () => {
+  it('[1.4.1] answers a request through the mounted routes without a network; 404 without a route', async () => {
+    server();
+    const reply = await httpServer.dispatch({
+      method: 'GET',
+      path: '/orders-api/orders/2',
+      query: {},
+      headers: { 'correlation-id': 'bulk-1' },
+      body: undefined,
+      files: {},
+    });
+    expect(reply).toMatchObject({ status: 200, body: { id: 2, title: 'order 2' } });
+    expect(reply.headers['Correlation-Id']).toBe('bulk-1');
+    const missing = await httpServer.dispatch({
+      method: 'GET',
+      path: '/orders-api/nothing',
+      query: {},
+      headers: {},
+      body: undefined,
+      files: {},
+    });
+    expect(missing.status).toBe(404);
+    expect(missing.body).toMatchObject({ name: 'RouteNotFoundError' });
   });
 });

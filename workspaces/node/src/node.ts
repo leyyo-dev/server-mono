@@ -9,6 +9,7 @@ import {
   parseQuery,
   readBody,
   RouteNotFoundError,
+  replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,
@@ -45,16 +46,14 @@ function headersOf(req: IncomingMessage): Record<string, string> {
 }
 
 function write(res: ServerResponse, reply: HttpReply): void {
-  if (reply.body === undefined) {
+  const payload = replyPayload(reply);
+  if (payload === undefined) {
     res.writeHead(reply.status, reply.headers).end();
     return;
   }
   res
-    .writeHead(reply.status, {
-      ...reply.headers,
-      'Content-Type': 'application/json; charset=utf-8',
-    })
-    .end(JSON.stringify(reply.body));
+    .writeHead(reply.status, { ...reply.headers, 'Content-Type': payload.contentType })
+    .end(payload.text);
 }
 
 /**

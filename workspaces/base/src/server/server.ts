@@ -3,7 +3,7 @@ import {
   builtin,
   compileHandler,
   defineHost,
-  fieldsOf,
+  DeveloperError,
   Injectable,
   logger,
   OnDrain,
@@ -15,11 +15,25 @@ import {
   type AnyClass,
   type CompileOptions,
 } from '@leyyo/core';
-import type { HttpFile } from '../contract/file.ts';
-import { joinPath, routesOf, type HttpMethod, type HttpRoute } from '../contract/route.ts';
-import { declaredSourcesOf, type FieldSource, type HttpSource } from '../contract/source.ts';
-import { UploadTooLargeError, UploadTypeError } from './errors.ts';
-import { HttpServerProvider, type HttpReply, type HttpRequest } from './provider.ts';
+import {
+  joinPath,
+  routesOf,
+  sourcesOf,
+  type FieldSource,
+  type HttpFile,
+  type HttpMethod,
+  type HttpRoute,
+  type HttpSource,
+} from '@leyyo/common-http';
+import { errorReply, RouteNotFoundError, UploadTooLargeError, UploadTypeError } from './errors.ts';
+import type { FunctionRequest } from './function.ts';
+import {
+  HttpServerProvider,
+  type HttpProviderRoute,
+  type HttpReply,
+  type HttpRequest,
+} from './provider.ts';
+import { HttpRouter } from './router.ts';
 
 /** Sets the status and headers of the answer from a handler or a middleware. */
 export interface HttpResponseControl {
@@ -27,6 +41,12 @@ export interface HttpResponseControl {
   setStatus(status: number): void;
   /** A response header, e.g. `setHeader('Cache-Control', 'no-store')`. */
   setHeader(name: string, value: string): void;
+  /**
+   * Answers text instead of JSON: the handler returns a string, sent as it is with this media
+   * type, e.g. `setContentType('text/plain; version=0.0.4; charset=utf-8')` for Prometheus.
+   * Errors are still JSON.
+   */
+  setContentType(type: string): void;
 }
 
 /** The request of the running HTTP call, for middleware (e.g. the `Authorization` header). */
@@ -77,6 +97,7 @@ interface MountedRoute {
 export class HttpServer {
   #provider: HttpServerProvider | undefined;
   #mounted: MountedRoute[] = [];
+  #router = new HttpRouter();
 
   /** The routes mounted so far, with their full paths. */
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
@@ -123,11 +144,13 @@ export class HttpServer {
         known.set(shape, where);
         const mounted = this.#mountRoute(route, fullPath, cls, options, where);
         this.#mounted.push(mounted);
-        server.addRoute({
+        const providerRoute: HttpProviderRoute = {
           method: route.method,
           path: fullPath,
           handle: (request) => this.#handle(mounted, request),
-        });
+        };
+        this.#router.add(providerRoute);
+        server.addRoute(providerRoute);
       }
     }
     this.#provider = server;
@@ -148,6 +171,21 @@ export class HttpServer {
     });
   }
 
+  /**
+   * Answers a request through the mounted routes without a network, with the same input
+   * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
+   * The path is full, context path included. Used to run requests inside a request (bulk).
+   */
+  dispatch(request: FunctionRequest): Promise<HttpReply> {
+    const found = this.#router.match(request.method, request.path);
+    if (found === undefined) {
+      return Promise.resolve(
+        errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
+      );
+    }
+    return found.route.handle({ ...request, params: found.params });
+  }
+
   /** Stops taking requests and waits for the running ones. */
   async close(): Promise<void> {
     await this.#provider?.close();
@@ -157,6 +195,7 @@ export class HttpServer {
   $testReset(): void {
     this.#provider = undefined;
     this.#mounted = [];
+    this.#router = new HttpRouter();
   }
 
   #mountRoute(
@@ -178,39 +217,35 @@ export class HttpServer {
     };
   }
 
-  /** The source of every field of the input: declared, a path parameter, or the method's default. */
+  /** The source of every field of the input (`sourcesOf`), with the controller in the error. */
   #sourcesOf(route: HttpRoute, cls: AnyClass, where: string): FieldSource[] {
-    const declared = declaredSourcesOf(cls);
-    const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
-    for (const source of declared.values()) {
-      if (source.source === 'path' && !route.params.includes(source.field)) {
-        throw setupError(
-          'leyyo.http.unknown-path-param',
-          `${cls.name}.${source.field} is a path parameter, but ${route.path} has no :${source.field}: ${where}`,
-          { field: source.field, path: route.path, target: where },
-        );
+    try {
+      return sourcesOf(route, cls);
+    } catch (e) {
+      if (e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param') {
+        throw setupError(e.code, `${e.message}: ${where}`, {
+          field: e.params['field'],
+          path: route.path,
+          target: where,
+        });
       }
+      throw e;
     }
-    return fieldsOf(cls).map(
-      (field) =>
-        declared.get(field.name) ?? {
-          field: field.name,
-          key: field.name,
-          source: route.params.includes(field.name) ? 'path' : defaultSource,
-          isExplicit: false,
-        },
-    );
   }
 
   async #handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
     const headers: Record<string, string> = {};
     let status: number | undefined;
+    let contentType: string | undefined;
     const control: HttpResponseControl = {
       setStatus: (value) => {
         status = value;
       },
       setHeader: (name, value) => {
         headers[name] = value;
+      },
+      setContentType: (type) => {
+        contentType = type;
       },
     };
     let correlationId: string | undefined;
@@ -233,11 +268,24 @@ export class HttpServer {
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;
+    if (contentType !== undefined && typeof body !== 'string') {
+      return {
+        ...errorReply(
+          new DeveloperError('leyyo.http.text-body', {
+            target: mounted.route.member,
+            path: mounted.fullPath,
+          }),
+        ),
+        headers,
+      };
+    }
     const success =
       status ??
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
-    return { status: success, headers, body };
+    return contentType === undefined
+      ? { status: success, headers, body }
+      : { status: success, headers, body, contentType };
   }
 }
 

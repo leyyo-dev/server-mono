@@ -1,4 +1,5 @@
 import { BaseError, provider, type ProviderFactory } from '@leyyo/core';
+import type { HttpMethod } from '@leyyo/common-http';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -6,7 +7,7 @@ import {
   parseQuery,
   readBody,
   startFunction,
-  type HttpMethod,
+  replyPayload,
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
@@ -235,11 +236,12 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
   }
 
   #result(event: AwsLambdaEvent, reply: HttpReply): AwsLambdaResult {
+    const payload = replyPayload(reply);
     const headers: Record<string, string> =
-      reply.body === undefined
+      payload === undefined
         ? { ...reply.headers }
-        : { ...reply.headers, 'Content-Type': 'application/json; charset=utf-8' };
-    const body = reply.body === undefined ? '' : JSON.stringify(reply.body);
+        : { ...reply.headers, 'Content-Type': payload.contentType };
+    const body = payload?.text ?? '';
     if (isHttpEvent(event) || event.requestContext?.elb === undefined) {
       return { statusCode: reply.status, headers, body, isBase64Encoded: false };
     }

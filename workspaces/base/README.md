@@ -23,25 +23,24 @@
 
 # @leyyo/server
 
-The Leyyo server for Node.js:
-
-- the HTTP contract: `@HttpApi`, `@Get` / `@Post` / `@Put` / `@Patch` / `@Delete`, the field
-  sources `@Path`, `@Query`, `@Header`, `@Body`, `@Upload`, `@Status`, `@Throws`, `HttpList`
-  and `PageQuery`;
-- `@Controller`, the http-server provider area and the server itself, the router and the
-  function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
-  Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
-  run the shared tests of `@leyyo/server/testing` (`serverSuite`).
+The Leyyo server for Node.js: it serves the HTTP contract of `@leyyo/common-http` (leyyo/common-mono:
+`@HttpApi`, `@Get` / `@Post` / `@Put` / `@Patch` / `@Delete`, the field sources `@Path`, `@Query`,
+`@Header`, `@Body`, `@Upload`, `@Status`, `@Throws`, `HttpList` and `PageQuery`), the same contract
+the remote client of leyyo/http-mono calls. This package holds `@Controller`, the http-server
+provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
+Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
+run the shared tests of `@leyyo/server/testing` (`serverSuite`).
 
 Front ends never use this package; they share only types with the backend (the leyyo `web`
 rule).
 
 ```bash
-npm install @leyyo/server @leyyo/core
+npm install @leyyo/server @leyyo/common-http @leyyo/core
 ```
 
 ```ts
-import { contract, Controller, Get, HttpApi, Path, Post } from '@leyyo/server';
+import { contract, Get, HttpApi, Path, Post } from '@leyyo/common-http';
+import { Controller } from '@leyyo/server';
 
 class OrderIdDto {
   @Path() @Field('integer') orderId!: number;
@@ -67,6 +66,13 @@ declares `@Output(HttpList.type(OrderDto))` and returns `HttpList.of(items, { li
 the answer is `{ items, pagination }`, with `pagination` always there (`{}` for a list that is not
 paged, `HttpList.of(items)`; `more` for a list that doesn't count its records). Paging is never sent
 in headers.
+
+A handler answers text instead of JSON (e.g. Prometheus metrics) by setting its media type and
+returning a string: `ctx.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8')`.
+Errors are still JSON. Providers write every reply through `replyPayload(reply)`.
+
+`httpServer.dispatch(request)` answers a request through the mounted routes without a network
+(the full path, context path included), e.g. the entries of a bulk request.
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.

@@ -1,6 +1,5 @@
 import type { ProviderFactory } from '@leyyo/core';
-import type { HttpFile } from '../contract/file.ts';
-import type { HttpMethod } from '../contract/route.ts';
+import type { HttpFile, HttpMethod } from '@leyyo/common-http';
 import { HttpFunctionProvider } from './function.ts';
 import { HttpServerSetup, type HttpReply, type HttpServerSetupOptions } from './provider.ts';
 import { parseQuery } from './router.ts';
