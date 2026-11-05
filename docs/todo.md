@@ -7,7 +7,7 @@
 - @leyyo/server-elysia - npm > elysia @later if it's not started yet
 - @leyyo/server-aws - Lambda
 - @leyyo/server-azure - Azure Functions
-- @leyyo/server-gcp - Cloud Run
+- @leyyo/server-gcp - Cloud Run functions; a Cloud Run service (container) runs @leyyo/server-node, express or fastify as it is
 - @leyyo/server-yandex - Serverless Containers @later if it's not started yet
 - @leyyo/server-aliyun - Function Compute, Serverless App Engine @later if it's not started yet
 - @leyyo/server-oci - OCI Functions @later if it's not started yet

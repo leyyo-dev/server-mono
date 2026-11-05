@@ -1,0 +1,13 @@
+// @leyyo/server first: it loads @leyyo/core and the http-server area.
+import '@leyyo/server';
+
+export {
+  AzureFunctionsProvider,
+  AzureFunctionsSetup,
+  type AzureFunctionsOptions,
+  type AzureFunctionsSetupOptions,
+  type AzureRegisterOptions,
+} from './functions.ts';
+
+/** The Azure Functions library this package installs; applications take it from here. */
+export * as azureFunctions from '@azure/functions';

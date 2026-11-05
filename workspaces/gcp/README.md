@@ -1,0 +1,56 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+ ░███████  ░███████ ░██░████░██    ░██ ░███████ ░██░████
+░██       ░██    ░██░███    ░██    ░██░██    ░██░███
+ ░███████ ░█████████░██      ░██  ░██ ░█████████░██
+       ░██░██       ░██       ░██░██  ░██       ░██
+ ░███████  ░███████ ░██        ░███    ░███████ ░██
+
+ ░████████ ░███████ ░████████
+░██    ░██░██    ░██░██    ░██
+░██    ░██░██       ░██    ░██
+░██   ░███░██    ░██░███   ░██
+ ░█████░██ ░███████ ░██░█████
+       ░██          ░██
+ ░███████           ░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 server
+🟩 gcp
+🟩 google-cloud
+🟩 cloud-run
+🟩 serverless
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/server-gcp
+
+The Google Cloud HTTP server of the Leyyo platform: Cloud Run functions (Cloud Functions 2nd gen) through the Functions Framework, answered by the routes of `@leyyo/server` with the same input pipeline, errors and answers as a listening server.
+
+```bash
+npm install @leyyo/server-gcp @leyyo/server @leyyo/common-http @leyyo/core
+```
+
+The entry module attaches the provider and registers the function under the deployment's entry point:
+
+```ts
+import { GcpFunctionsProvider } from '@leyyo/server-gcp';
+import './orders.controller.ts';
+
+GcpFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
+GcpFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
+```
+
+- The first call starts the application (the cold start: config, bootstrap, routes); later calls reuse it.
+- A request without a correlation header (`Correlation-Id` unless `CORRELATION_HEADER` renames it; none with `CORRELATION=off`) takes the Cloud Trace id of `traceparent` or `X-Cloud-Trace-Context`, else the execution id (`.functions({ correlateTraceId: false })` turns it off).
+- The Functions Framework parses the body first; Leyyo reads it again from its raw bytes within `bodyLimitBytes` and `uploadLimitBytes`. A malformed JSON body is refused by the framework itself, with its own 400 answer.
+- A Cloud Run service (a container) needs no provider of its own: `@leyyo/server-node`, Express or Fastify run there as they are, with the container port set to 8040 (`--port 8040`).
+- `functionsFramework` is the `@google-cloud/functions-framework` library this package installs; applications take it from here and never install it themselves.

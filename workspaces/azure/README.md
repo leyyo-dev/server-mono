@@ -1,0 +1,55 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+ ░███████  ░███████ ░██░████░██    ░██ ░███████ ░██░████
+░██       ░██    ░██░███    ░██    ░██░██    ░██░███
+ ░███████ ░█████████░██      ░██  ░██ ░█████████░██
+       ░██░██       ░██       ░██░██  ░██       ░██
+ ░███████  ░███████ ░██        ░███    ░███████ ░██
+
+ ░██████  ░█████████░██    ░██░██░████░███████
+      ░██      ░███ ░██    ░██░███   ░██    ░██
+ ░███████    ░███   ░██    ░██░██    ░█████████
+░██   ░██  ░███     ░██   ░███░██    ░██
+ ░█████░██░█████████ ░█████░██░██     ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 server
+🟩 azure
+🟩 azure-functions
+🟩 serverless
+🟩 provider
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/server-azure
+
+The Azure Functions HTTP server of the Leyyo platform (the v4 programming model): one HTTP function answers every request through the routes of `@leyyo/server`, with the same input pipeline, errors and answers as a listening server.
+
+```bash
+npm install @leyyo/server-azure @leyyo/server @leyyo/common-http @leyyo/core
+```
+
+The entry module attaches the provider and registers the function:
+
+```ts
+import { AzureFunctionsProvider } from '@leyyo/server-azure';
+import './orders.controller.ts';
+
+AzureFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
+AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; register('name', { authLevel: 'function' })
+```
+
+- The function takes every method and every path (`route: '{*path}'`). The path comes from that parameter, so `routePrefix` of `host.json` (`api` by default) only moves the URL: `https://<app>.azurewebsites.net/api/orders-api/orders`. Set `"routePrefix": ""` in `host.json` for URLs without it.
+- The first call starts the application (the cold start: config, bootstrap, routes); later calls reuse it.
+- A request without a correlation header (`Correlation-Id` unless `CORRELATION_HEADER` renames it; none with `CORRELATION=off`) takes the invocation id (`.functions({ correlateInvocationId: false })` turns it off).
+- Bodies and multipart forms are read like on a server, within `bodyLimitBytes` and `uploadLimitBytes`.
+- Cookies set by a handler go out through Azure's `cookies`, one each; Azure has no `Priority` and `Partitioned`, so they are left out.
+- Azure has no client address in the request, so `ip` is not set.
+- `azureFunctions` is the `@azure/functions` library this package installs; applications take it from here and never install it themselves.

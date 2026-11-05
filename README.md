@@ -29,13 +29,15 @@ The HTTP server of the Leyyo platform for Node.js: the server (`@leyyo/server`) 
 the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) and the HTTP contract
 (`@leyyo/common-http`) live in leyyo/common-mono and are installed from the registry. All workspaces share one version.
 
-| Workspace | Folder               | Package                 | What it is                                               |
-| --------- | -------------------- | ----------------------- | -------------------------------------------------------- |
-| base      | `workspaces/base`    | `@leyyo/server`         | the server and the `http-server` area (`x-be-component`) |
-| node      | `workspaces/node`    | `@leyyo/server-node`    | the `node:http` server (`x-be-component`)                |
-| express   | `workspaces/express` | `@leyyo/server-express` | the Express server (`x-be-component`)                    |
-| fastify   | `workspaces/fastify` | `@leyyo/server-fastify` | the Fastify server (`x-be-component`)                    |
-| aws       | `workspaces/aws`     | `@leyyo/server-aws`     | the AWS servers: Lambda (`x-be-component`)               |
+| Workspace | Folder               | Package                 | What it is                                                       |
+| --------- | -------------------- | ----------------------- | ---------------------------------------------------------------- |
+| base      | `workspaces/base`    | `@leyyo/server`         | the server and the `http-server` area (`x-be-component`)         |
+| node      | `workspaces/node`    | `@leyyo/server-node`    | the `node:http` server (`x-be-component`)                        |
+| express   | `workspaces/express` | `@leyyo/server-express` | the Express server (`x-be-component`)                            |
+| fastify   | `workspaces/fastify` | `@leyyo/server-fastify` | the Fastify server (`x-be-component`)                            |
+| aws       | `workspaces/aws`     | `@leyyo/server-aws`     | the AWS servers: Lambda (`x-be-component`)                       |
+| azure     | `workspaces/azure`   | `@leyyo/server-azure`   | the Azure servers: Azure Functions (`x-be-component`)            |
+| gcp       | `workspaces/gcp`     | `@leyyo/server-gcp`     | the Google Cloud servers: Cloud Run functions (`x-be-component`) |
 
 ## Commands
 

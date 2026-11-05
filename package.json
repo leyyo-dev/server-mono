@@ -26,7 +26,9 @@
     "workspaces/node",
     "workspaces/express",
     "workspaces/fastify",
-    "workspaces/aws"
+    "workspaces/aws",
+    "workspaces/azure",
+    "workspaces/gcp"
   ],
   "engines": {
     "node": ">=26"

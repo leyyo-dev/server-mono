@@ -29,7 +29,8 @@ The Leyyo server for Node.js: it serves the HTTP contract of `@leyyo/common-http
 the remote client of leyyo/http-mono calls. This package holds `@Controller`, the http-server
 provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
 Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
-run the shared tests of `@leyyo/server/testing` (`serverSuite`).
+run the shared tests of `@leyyo/server/testing` (`serverSuite`); a platform that refuses
+malformed JSON itself says so with `{ isJsonRefusedByPlatform: true }`.
 
 Front ends never use this package; they share only types with the backend (the leyyo `web`
 rule).

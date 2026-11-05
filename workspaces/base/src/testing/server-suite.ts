@@ -172,6 +172,15 @@ const APP = 'https://app.test';
  */
 export type SuiteSender = (server: HttpServerProvider, request: Request) => Promise<Response>;
 
+/** What a platform does on its own, before Leyyo sees the request. */
+export interface SuiteOptions {
+  /**
+   * The platform parses JSON bodies itself and answers a malformed one with its own 400 (Cloud
+   * Run functions); the status is still checked, the body is not.
+   */
+  readonly isJsonRefusedByPlatform?: boolean;
+}
+
 /**
  * Runs the shared tests as file `file` of the provider's tests: over the network with `fetch`,
  * or through `send` for providers without a port.
@@ -180,6 +189,7 @@ export function serverSuite(
   file: number,
   attach: (http: HttpServerOptions) => HttpServerProvider,
   send?: SuiteSender,
+  options: SuiteOptions = {},
 ): void {
   const id = (suite: number, test?: number): string =>
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
@@ -264,7 +274,9 @@ export function serverSuite(
         });
       const broken = await post('{"title":');
       expect(broken.status).toBe(400);
-      expect(await broken.json()).toMatchObject({ name: 'InvalidBodyError' });
+      if (options.isJsonRefusedByPlatform !== true) {
+        expect(await broken.json()).toMatchObject({ name: 'InvalidBodyError' });
+      }
       const large = await post(JSON.stringify({ title: 'x'.repeat(500) }));
       expect(large.status).toBe(413);
       expect(await large.json()).toMatchObject({
