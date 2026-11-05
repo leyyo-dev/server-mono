@@ -2,10 +2,10 @@
 import '@leyyo/server';
 
 export {
-  GcpFunctionsProvider,
-  GcpFunctionsSetup,
-  type GcpFunctionsOptions,
-  type GcpFunctionsSetupOptions,
+  GoogleFunctionsProvider,
+  GoogleFunctionsSetup,
+  type GoogleFunctionsOptions,
+  type GoogleFunctionsSetupOptions,
 } from './functions.ts';
 
 /** The Functions Framework this package installs; applications take it from here. */

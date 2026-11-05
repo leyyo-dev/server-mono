@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Field, Input, lifecycle, Output } from '@leyyo/core';
 import { Get, Query } from '@leyyo/common-http';
 import { Controller } from '@leyyo/server';
-import { GcpFunctionsProvider } from '@leyyo/server-gcp';
+import { GoogleFunctionsProvider } from '@leyyo/server-gcp';
 import { getTestServer } from '@google-cloud/functions-framework/testing';
 
 class EchoQuery {
@@ -25,8 +25,8 @@ class EchoController {
 }
 
 // The entry module of a function: attach, then register under the deployment's target.
-GcpFunctionsProvider.create().http({ contextPath: 'fn' }).attach();
-GcpFunctionsProvider.register();
+GoogleFunctionsProvider.create().http({ contextPath: 'fn' }).attach();
+GoogleFunctionsProvider.register();
 
 const server = getTestServer('leyyo-http');
 let origin = '';

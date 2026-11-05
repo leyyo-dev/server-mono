@@ -42,11 +42,11 @@ npm install @leyyo/server-gcp @leyyo/server @leyyo/common-http @leyyo/core
 The entry module attaches the provider and registers the function under the deployment's entry point:
 
 ```ts
-import { GcpFunctionsProvider } from '@leyyo/server-gcp';
+import { GoogleFunctionsProvider } from '@leyyo/server-gcp';
 import './orders.controller.ts';
 
-GcpFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
-GcpFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
+GoogleFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
+GoogleFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
 ```
 
 - The first call starts the application (the cold start: config, bootstrap, routes); later calls reuse it.

@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll } from 'vitest';
 import type { HttpServerProvider } from '@leyyo/server';
-import { functionsFramework, GcpFunctionsProvider } from '@leyyo/server-gcp';
+import { functionsFramework, GoogleFunctionsProvider } from '@leyyo/server-gcp';
 import { getTestServer } from '@google-cloud/functions-framework/testing';
 import { serverSuite } from '@leyyo/server/testing';
 
@@ -13,7 +13,7 @@ let testServer: Server | undefined;
 function originOf(server: HttpServerProvider): Promise<string> {
   listening ??= new Promise((resolve) => {
     functionsFramework.http('suite', (req, res) =>
-      (server as GcpFunctionsProvider).invoke(req, res),
+      (server as GoogleFunctionsProvider).invoke(req, res),
     );
     const created = getTestServer('suite');
     testServer = created;
@@ -40,6 +40,6 @@ afterAll(() => {
 });
 
 // The Functions Framework parses JSON first and answers a malformed body with its own 400.
-serverSuite(1, (http) => GcpFunctionsProvider.create().http(http).attach(), send, {
+serverSuite(1, (http) => GoogleFunctionsProvider.create().http(http).attach(), send, {
   isJsonRefusedByPlatform: true,
 });

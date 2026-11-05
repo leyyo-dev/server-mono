@@ -14,7 +14,7 @@ import {
 } from '@leyyo/server';
 
 /** Options of `.functions(...)`. */
-export interface GcpFunctionsOptions {
+export interface GoogleFunctionsOptions {
   /**
    * The Cloud Trace id (`traceparent`, `X-Cloud-Trace-Context`), else the execution id, is the
    * correlation id of a request without one; true by default.
@@ -23,17 +23,17 @@ export interface GcpFunctionsOptions {
 }
 
 /** Options a Cloud Run functions server setup collects. */
-export interface GcpFunctionsSetupOptions extends HttpServerSetupOptions {
-  readonly functions?: GcpFunctionsOptions;
+export interface GoogleFunctionsSetupOptions extends HttpServerSetupOptions {
+  readonly functions?: GoogleFunctionsOptions;
 }
 
-/** The setup of `GcpFunctionsProvider`. */
-export class GcpFunctionsSetup extends HttpServerSetup<
-  GcpFunctionsProvider,
-  GcpFunctionsSetupOptions
+/** The setup of `GoogleFunctionsProvider`. */
+export class GoogleFunctionsSetup extends HttpServerSetup<
+  GoogleFunctionsProvider,
+  GoogleFunctionsSetupOptions
 > {
   /** The function's own options. */
-  functions(options: GcpFunctionsOptions): this {
+  functions(options: GoogleFunctionsOptions): this {
     return this.set('functions', options);
   }
 }
@@ -67,43 +67,43 @@ function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): str
  * and registers the function the deployment names as its target:
  *
  * ```ts
- * GcpFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
- * GcpFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
+ * GoogleFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
+ * GoogleFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
  * ```
  *
  * The framework reads the body; Leyyo reads it again from its raw bytes, within its own limits.
  * The first call starts the application (its cold start). A Cloud Run service (a container) needs
  * no provider of its own: `@leyyo/server-node` or any listening server runs there as it is.
  */
-export class GcpFunctionsProvider extends HttpFunctionProvider {
+export class GoogleFunctionsProvider extends HttpFunctionProvider {
   readonly native = undefined;
   readonly #correlateTraceId: boolean;
 
   /** The setup of a Cloud Run functions server: `.functions(...)`, `.http(...)`, `.attach()`. */
-  static create(name?: string): GcpFunctionsSetup {
-    const factory: ProviderFactory<GcpFunctionsProvider, GcpFunctionsSetupOptions> = (o, n) =>
-      new GcpFunctionsProvider(n, o);
-    return new GcpFunctionsSetup(name, factory);
+  static create(name?: string): GoogleFunctionsSetup {
+    const factory: ProviderFactory<GoogleFunctionsProvider, GoogleFunctionsSetupOptions> = (o, n) =>
+      new GoogleFunctionsProvider(n, o);
+    return new GoogleFunctionsSetup(name, factory);
   }
 
   /**
    * The function's handler: starts the application on the first call, then answers every request
-   * with the attached `GcpFunctionsProvider`.
+   * with the attached `GoogleFunctionsProvider`.
    */
   static handler(): (req: Request, res: Response) => Promise<void> {
     return async (req, res) => {
       await startFunction();
-      await provider.get(GcpFunctionsProvider).invoke(req, res);
+      await provider.get(GoogleFunctionsProvider).invoke(req, res);
     };
   }
 
   /** Registers the HTTP function with the Functions Framework, under the deployment's target. */
   static register(name = 'leyyo-http'): void {
-    http(name, GcpFunctionsProvider.handler());
+    http(name, GoogleFunctionsProvider.handler());
   }
 
-  protected constructor(name: string | undefined, options: Readonly<GcpFunctionsSetupOptions>) {
-    super('gcp-functions', name, options.http);
+  protected constructor(name: string | undefined, options: Readonly<GoogleFunctionsSetupOptions>) {
+    super('google-functions', name, options.http);
     this.#correlateTraceId = options.functions?.correlateTraceId ?? true;
   }
 
