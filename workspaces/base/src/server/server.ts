@@ -12,6 +12,7 @@ import {
   provider,
   registry,
   setupError,
+  stereotypes,
   token,
   type AnyClass,
   type BaseError,
@@ -78,8 +79,27 @@ export interface ControllerOptions {
   readonly path?: string;
 }
 
+declare module '@leyyo/core' {
+  interface StereotypeMap {
+    controller: true;
+  }
+}
+
+// The registry is global and tests load this module again; the kind is defined once.
+if (!stereotypes.has('controller')) {
+  stereotypes.define('controller', {
+    description: 'A class that serves a contract',
+    suffix: 'controller',
+    overrides: ['service', 'host'],
+  });
+}
+
 const controllerDef = builtin('leyyo.http.Controller', () =>
-  defineHost<ControllerOptions | undefined>({ fqn: 'leyyo.http.Controller', context: 'http' }),
+  defineHost<ControllerOptions | undefined>({
+    fqn: 'leyyo.http.Controller',
+    context: 'http',
+    stereotype: 'controller',
+  }),
 );
 
 /**

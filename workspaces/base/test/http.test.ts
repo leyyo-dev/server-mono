@@ -16,6 +16,7 @@ import {
   Output,
   provider,
   Registry,
+  stereotypes,
   type HandlerContext,
   getFqn,
 } from '@leyyo/core';
@@ -565,5 +566,12 @@ describe('[1.7] error texts', () => {
     expect(reply.status).toBe(500);
     expect(reply.headers['Content-Language']).toBeUndefined();
     expect(reply.body).toMatchObject({ name: 'InternalError', message: 'Internal error' });
+  });
+});
+
+describe('[1.8] stereotypes', () => {
+  it('[1.8.1] a controller has the stereotype controller, also when it extends a contract', () => {
+    expect(stereotypes.of(OrderController)?.kind).toBe('controller');
+    expect(stereotypes.of(LangController)?.kind).toBe('controller');
   });
 });
