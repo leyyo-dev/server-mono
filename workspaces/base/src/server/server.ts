@@ -110,6 +110,11 @@ export const Controller = controllerDef.factory((options?: ControllerOptions) =>
   controllerDef.decorate(options),
 );
 
+/** The shape of a route, its path parameters unnamed: `GET /orders/:` for `/orders/:orderId`. */
+function shapeOf(method: HttpMethod, path: string): string {
+  return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
+}
+
 /** Methods whose input comes from the query by default; the others read the body. */
 const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
 
@@ -134,10 +139,46 @@ export class HttpServer {
   #provider: HttpServerProvider | undefined;
   #mounted: MountedRoute[] = [];
   #router = new HttpRouter();
+  /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
+  #added = new Map<string, HttpProviderRoute>();
 
-  /** The routes mounted so far, with their full paths. */
+  /** The routes mounted so far, with their full paths: the controllers', then the added ones. */
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
-    return this.#mounted.map((m) => ({ method: m.route.method, path: m.fullPath }));
+    return [
+      ...this.#mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
+      ...[...this.#added.values()].map((r) => ({ method: r.method, path: r.path })),
+    ];
+  }
+
+  /**
+   * Adds a route that is not a controller's (a GraphQL endpoint, a document) to the attached
+   * HTTP server and to the router, so `dispatch` (bulk) answers it like a controller's route.
+   * Called before the server starts; its path is full, context path included.
+   * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
+   * `leyyo.http.duplicate-route` for a route added already.
+   */
+  addRoute(route: HttpProviderRoute): void {
+    const server = provider.find(HttpServerProvider);
+    if (server === undefined) {
+      throw setupError(
+        'leyyo.http.no-server',
+        `${route.method} ${route.path} needs an HTTP server; attach one, e.g. FastifyProvider.create().attach()`,
+        { route: `${route.method} ${route.path}` },
+      );
+    }
+    const shape = shapeOf(route.method, route.path);
+    if (this.#added.has(shape)) {
+      throw setupError(
+        'leyyo.http.duplicate-route',
+        `${route.method} ${route.path} is added twice`,
+        {
+          route: `${route.method} ${route.path}`,
+        },
+      );
+    }
+    this.#added.set(shape, route);
+    this.#router.add(route);
+    server.addRoute(route);
   }
 
   /**
@@ -161,13 +202,15 @@ export class HttpServer {
       }
       return undefined;
     }
-    const known = new Map<string, string>();
+    const known = new Map<string, string>(
+      [...this.#added.keys()].map((shape) => [shape, 'httpServer.addRoute']),
+    );
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
       const basePath = (host?.options as ControllerOptions | undefined)?.path ?? '';
       for (const route of routesOf(cls, basePath)) {
         const fullPath = joinPath(server.contextPath, route.path);
-        const shape = `${route.method} ${fullPath.replaceAll(/:[^/]+/g, ':')}`;
+        const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
         const other = known.get(shape);
         if (other !== undefined) {
@@ -232,6 +275,7 @@ export class HttpServer {
     this.#provider = undefined;
     this.#mounted = [];
     this.#router = new HttpRouter();
+    this.#added = new Map();
   }
 
   #mountRoute(

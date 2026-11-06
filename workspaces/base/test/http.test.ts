@@ -402,6 +402,49 @@ describe('[1.4] dispatch', () => {
     expect(missing.status).toBe(404);
     expect(missing.body).toMatchObject({ name: 'RouteNotFoundError' });
   });
+
+  it('[1.4.2] answers a route added with addRoute, through the provider and dispatch alike', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.addRoute({
+      method: 'POST',
+      path: '/orders-api/graphql',
+      handle: () => Promise.resolve({ status: 200, headers: {}, body: { data: 'ok' } }),
+    });
+    httpServer.mount({ controllers: [OrderController] });
+    expect(httpServer.routes).toContainEqual({ method: 'POST', path: '/orders-api/graphql' });
+    expect((await memory.inject({ method: 'POST', path: '/orders-api/graphql' })).body).toEqual({
+      data: 'ok',
+    });
+    const reply = await httpServer.dispatch({
+      method: 'POST',
+      path: '/orders-api/graphql',
+      query: {},
+      headers: {},
+      body: {},
+      files: {},
+    });
+    expect(reply.body).toEqual({ data: 'ok' });
+  });
+
+  it('[1.4.3] refuses an added route twice, or one without a server', () => {
+    const route = {
+      method: 'POST' as const,
+      path: '/graphql',
+      handle: () => Promise.resolve({ status: 200, headers: {}, body: undefined }),
+    };
+    expect(
+      thrown(() => {
+        httpServer.addRoute(route);
+      }).code,
+    ).toBe('leyyo.http.no-server');
+    MemoryHttpProvider.create().attach();
+    httpServer.addRoute(route);
+    expect(
+      thrown(() => {
+        httpServer.addRoute(route);
+      }).code,
+    ).toBe('leyyo.http.duplicate-route');
+  });
 });
 
 describe('[1.5] correlation header', () => {
