@@ -36,7 +36,8 @@ import {
   UploadTooLargeError,
   UploadTypeError,
 } from './errors.ts';
-import { faasCall, httpCall } from './calls.ts';
+import { faasCall } from './faas-call.ctx.ts';
+import { httpCall } from './http-call.ctx.ts';
 import type { FunctionRequest } from './function.ts';
 import {
   HttpServerProvider,
