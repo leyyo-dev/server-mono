@@ -1,6 +1,7 @@
-// @leyyo/core first: it loads the Symbol.metadata polyfill the decorators below need and the
-// call scope the server's requests run in.
-import '@leyyo/core';
+// The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
+// loads the Symbol.metadata polyfill the decorators below need and the call scope the server's
+// requests run in.
+import './guard.ts';
 
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
