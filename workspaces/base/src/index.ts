@@ -18,6 +18,14 @@ export { httpCall, type HttpCallFields } from './server/http-call.ctx.ts';
 export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
 export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export {
+  bufferReply,
+  encodeStream,
+  pipeStream,
+  streamFormatOf,
+  type HttpReplyStream,
+  type StreamFormat,
+} from './server/stream.ts';
+export {
   BodyTooLargeError,
   errorReply,
   localizeErrorReply,

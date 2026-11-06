@@ -46,6 +46,7 @@ import {
   type HttpRequest,
 } from './provider.ts';
 import { HttpRouter } from './router.ts';
+import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
 /** Sets the status and headers of the answer from a handler or a middleware. */
 export interface HttpResponseControl {
@@ -264,7 +265,9 @@ export class HttpServer {
         errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
       );
     }
-    return found.route.handle({ ...request, method: found.route.method, params: found.params });
+    return found.route
+      .handle({ ...request, method: found.route.method, params: found.params })
+      .then(bufferReply);
   }
 
   /** Stops taking requests and waits for the running ones. */
@@ -363,6 +366,15 @@ export class HttpServer {
         { status: result.status, headers: replyHeaders, body: result.body },
         result.error,
       );
+    }
+    if (result.stream !== undefined) {
+      const stream = encodeStream(
+        result.stream,
+        streamFormatOf(request.headers['accept'], contentType),
+      );
+      const streamHeaders =
+        stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...replyHeaders } : replyHeaders;
+      return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;

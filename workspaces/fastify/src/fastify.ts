@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 import multipart from '@fastify/multipart';
 import Fastify, {
   type FastifyInstance,
@@ -54,6 +55,10 @@ function headersOf(req: FastifyRequest): Record<string, string> {
 
 function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   void reply.code(answer.status).headers(replyHeaders(answer));
+  if (answer.stream !== undefined) {
+    // Fastify pipes the stream and destroys it when the client goes away (`return()`).
+    return reply.type(answer.stream.contentType).send(Readable.from(answer.stream.chunks));
+  }
   const payload = replyPayload(answer);
   return payload === undefined ? reply.send() : reply.type(payload.contentType).send(payload.text);
 }

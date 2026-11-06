@@ -8,6 +8,7 @@ import {
   type HttpRequest,
 } from './provider.ts';
 import { HttpRouter } from './router.ts';
+import { bufferReply } from './stream.ts';
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
 export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };
@@ -55,12 +56,14 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     const reply =
       found === undefined
         ? errorReply(new RouteNotFoundError({ method: request.method, path: request.path }))
-        : await found.route.handle({
-            ...request,
-            method: found.route.method,
-            params: found.params,
-            ...(faas === undefined ? {} : { faas }),
-          });
+        : await found.route
+            .handle({
+              ...request,
+              method: found.route.method,
+              params: found.params,
+              ...(faas === undefined ? {} : { faas }),
+            })
+            .then(bufferReply);
     return this.finish(reply, request.headers['origin']);
   }
 }

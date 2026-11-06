@@ -9,6 +9,7 @@ import {
   parseQuery,
   readBody,
   RouteNotFoundError,
+  pipeStream,
   replyHeaders,
   replyPayload,
   type HttpAddress,
@@ -47,6 +48,14 @@ function headersOf(req: IncomingMessage): Record<string, string> {
 }
 
 function write(res: ServerResponse, reply: HttpReply): void {
+  if (reply.stream !== undefined) {
+    res.writeHead(reply.status, {
+      ...replyHeaders(reply),
+      'Content-Type': reply.stream.contentType,
+    });
+    pipeStream(reply.stream, res);
+    return;
+  }
   const payload = replyPayload(reply);
   if (payload === undefined) {
     res.writeHead(reply.status, replyHeaders(reply)).end();

@@ -8,6 +8,7 @@ import {
   HttpServerSetup,
   readBody,
   RouteNotFoundError,
+  pipeStream,
   replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
@@ -50,6 +51,11 @@ function write(res: Response, reply: HttpReply): void {
   res.status(reply.status);
   for (const [name, value] of Object.entries(reply.headers)) {
     res.setHeader(name, value);
+  }
+  if (reply.stream !== undefined) {
+    res.setHeader('Content-Type', reply.stream.contentType);
+    pipeStream(reply.stream, res);
+    return;
   }
   const payload = replyPayload(reply);
   if (payload === undefined) {

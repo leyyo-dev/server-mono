@@ -4,6 +4,7 @@ import { DeveloperError, provider, Provider, ProviderSetup, setupError } from '@
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
+import type { HttpReplyStream } from './stream.ts';
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -48,6 +49,12 @@ export interface HttpReply {
    * sent as it is, with this media type.
    */
   readonly contentType?: string;
+  /**
+   * Set when the handler returned an async iterable: its items as SSE or NDJSON, written as they
+   * come (`pipeStream`) or read to the end where the platform cannot (`bufferReply`); `body` is
+   * `undefined` then.
+   */
+  readonly stream?: HttpReplyStream;
 }
 
 /** What a provider writes for a reply: the media type and the bytes as text. */

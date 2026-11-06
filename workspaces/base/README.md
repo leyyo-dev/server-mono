@@ -72,6 +72,16 @@ A handler answers text instead of JSON (e.g. Prometheus metrics) by setting its 
 returning a string: `ctx.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8')`.
 Errors are still JSON. Providers write every reply through `replyPayload(reply)`.
 
+A handler that returns an async iterable streams its items, each through the output pipeline
+(`@Output` is the item type): newline-delimited JSON (`application/x-ndjson`) by default,
+server-sent events (`text/event-stream`, `data: <json>` per item) when the client asks for them
+(`Accept: text/event-stream`, as `EventSource` does) or the handler sets that media type before it
+returns its items (the body of an `async *` method runs only when the stream is read). A failure
+ends an SSE stream with an `event: error` holding the public error, and breaks an NDJSON answer;
+a client that goes away stops the handler's stream (`return()`). Function platforms and
+`dispatch` cannot send an answer in parts: they read the stream to its end and send it as one
+text (an NDJSON failure answers its error instead).
+
 Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
 field is a list); multipart forms within `uploadLimitBytes`. `@Cookie('SessionId')` reads a field
 from the `Cookie` header; a handler sets cookies with
@@ -119,4 +129,4 @@ context: middleware and handlers read them through the handler context,
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs (`localizeErrorReply` localizes an error reply built another way).
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs (`localizeErrorReply` localizes an error reply built another way).

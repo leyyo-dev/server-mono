@@ -110,7 +110,17 @@ class SuiteApi {
   note(input: NoteDto): Promise<{ orderId: number; text: string; theme: string | undefined }> {
     return contract(input);
   }
+
+  @Get('/:orderId/events')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  events(input: OrderIdDto): AsyncIterable<OrderDto> {
+    return contract(input);
+  }
 }
+
+/** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
+const endless = { isStopped: false };
 
 @Controller()
 class SuiteController extends SuiteApi {
@@ -162,6 +172,37 @@ class SuiteController extends SuiteApi {
     res?.setCookie('seen', String(input.orderId), { httpOnly: true, sameSite: 'lax', path: '/' });
     res?.setCookie('flash', '', { maxAge: 0 });
     return Promise.resolve({ orderId: input.orderId, text: input.text, theme: input.theme });
+  }
+
+  /**
+   * 13 fails after its first item, 14 asks for SSE itself (before it returns its items: the body
+   * of an `async *` method runs only when the stream is read), 99 never ends.
+   */
+  override events(input: OrderIdDto, ctx?: HandlerContext): AsyncIterable<OrderDto> {
+    if (input.orderId === 14) {
+      ctx?.find(HTTP_RESPONSE)?.setContentType('text/event-stream');
+    }
+    return this._items(input);
+  }
+
+  private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
+    if (input.orderId === 99) {
+      try {
+        for (let index = 1; ; index++) {
+          yield Object.assign(new OrderDto(), { id: index, title: 'endless' });
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      } finally {
+        endless.isStopped = true;
+      }
+    }
+    for (const id of [1, 2]) {
+      await Promise.resolve();
+      if (input.orderId === 13 && id === 2) {
+        throw new OrderLockedError({ orderId: 13 });
+      }
+      yield Object.assign(new OrderDto(), { id, title: `event ${String(id)}` });
+    }
   }
 }
 
@@ -380,6 +421,53 @@ export function serverSuite(
       expect(missing.status).toBe(404);
       expect(missing.headers.get('access-control-allow-origin')).toBe(APP);
       expect(missing.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    });
+
+    it(`${id(1, 10)} streams the items of an async iterable as NDJSON or as server-sent events`, async () => {
+      const ndjson = await call('/orders/7/events');
+      expect(ndjson.status).toBe(200);
+      expect(ndjson.headers.get('content-type')).toContain('application/x-ndjson');
+      expect(await ndjson.text()).toBe('{"id":1,"title":"event 1"}\n{"id":2,"title":"event 2"}\n');
+      const sse = await call('/orders/7/events', { headers: { accept: 'text/event-stream' } });
+      expect(sse.headers.get('content-type')).toContain('text/event-stream');
+      expect(sse.headers.get('cache-control')).toBe('no-cache');
+      expect(await sse.text()).toBe(
+        'data: {"id":1,"title":"event 1"}\n\ndata: {"id":2,"title":"event 2"}\n\n',
+      );
+      const own = await call('/orders/14/events');
+      expect(own.headers.get('content-type')).toContain('text/event-stream');
+    });
+
+    it(`${id(1, 11)} a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {
+      const sse = await call('/orders/13/events', { headers: { accept: 'text/event-stream' } });
+      const text = await sse.text();
+      expect(text).toContain('data: {"id":1,"title":"event 1"}\n\n');
+      expect(text).toMatch(/event: error\ndata: \{"name":"OrderLockedError"/);
+      if (send !== undefined) {
+        // A platform that buffers the answer sends the error instead.
+        const ndjson = await call('/orders/13/events');
+        expect(ndjson.status).toBe(409);
+        return;
+      }
+      const ndjson = await call('/orders/13/events');
+      expect(ndjson.status).toBe(200);
+      await expect(ndjson.text()).rejects.toThrow();
+    });
+
+    it(`${id(1, 12)} stops the handler's stream when the client goes away`, async () => {
+      if (send !== undefined) {
+        // Buffering platforms read every item; an endless stream has no place there.
+        return;
+      }
+      const abort = new AbortController();
+      const res = await fetch(`${origin}/suite/orders/99/events`, { signal: abort.signal });
+      const reader = res.body?.getReader();
+      expect((await reader?.read())?.done).toBe(false);
+      abort.abort();
+      for (let tries = 0; tries < 100 && !endless.isStopped; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(endless.isStopped).toBe(true);
     });
 
     it(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
