@@ -6,6 +6,7 @@ import {
   ConflictError,
   Container,
   correlation,
+  defineAslRules,
   DeveloperError,
   ErrorDef,
   errorTexts,
@@ -636,9 +637,15 @@ class CallController {
       requestInScope: asl.find(HTTP_REQUEST) !== undefined,
       requestInCtx: ctx.get(HTTP_REQUEST).path,
       responseInCtx: ctx.find(HTTP_RESPONSE) !== undefined,
+      tenantId: callTenant.tenantId ?? null,
     });
   }
 }
+
+/** A propagated field, as a service declares one. */
+const callTenant = defineAslRules<{ tenantId: string }>('test.server.Tenant', {
+  tenantId: { type: 'text', propagate: true },
+});
 
 describe('[1.9] call fields', () => {
   it('[1.9.1] the method, the route template and the raw path are in the context', async () => {
@@ -686,5 +693,18 @@ describe('[1.9] call fields', () => {
       invocationId: 'inv-2',
       isColdStart: false,
     });
+  });
+});
+
+describe('[1.10] propagation', () => {
+  it('[1.10.1] the fields of the baggage header are set in the call context', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/calls/7',
+      headers: { baggage: 'test.server.Tenant.tenantId=%22t-3%22,other=1' },
+    });
+    expect(reply.body).toMatchObject({ tenantId: 't-3' });
   });
 });

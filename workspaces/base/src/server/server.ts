@@ -1,7 +1,10 @@
 import {
+  type AnyClass,
   asl,
+  type BaseError,
   builtin,
   compileHandler,
+  type CompileOptions,
   correlation,
   defineHost,
   DeveloperError,
@@ -9,14 +12,12 @@ import {
   logger,
   OnDrain,
   OnReady,
+  propagation,
   provider,
   registry,
   setupError,
   stereotypes,
   token,
-  type AnyClass,
-  type BaseError,
-  type CompileOptions,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
@@ -349,6 +350,8 @@ export class HttpServer {
         asl.setCorrelationId(given);
       }
       correlation.toHeaders(correlationHeaders);
+      // The fields another service propagated (W3C baggage), through their rules.
+      propagation.fromHeaders(request.headers);
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
       if (request.faas !== undefined) {
         faasCall.setAll(request.faas);
