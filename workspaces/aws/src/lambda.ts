@@ -231,6 +231,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         body: read.body,
         files: read.files,
         ...(ip === undefined ? {} : { ip }),
+        faas: requestId === undefined ? {} : { invocationId: requestId },
       });
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);

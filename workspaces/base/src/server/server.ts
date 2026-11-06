@@ -36,6 +36,7 @@ import {
   UploadTooLargeError,
   UploadTypeError,
 } from './errors.ts';
+import { faasCall, httpCall } from './calls.ts';
 import type { FunctionRequest } from './function.ts';
 import {
   HttpServerProvider,
@@ -344,8 +345,13 @@ export class HttpServer {
         asl.setCorrelationId(given);
       }
       correlation.toHeaders(correlationHeaders);
-      ctx.set(HTTP_REQUEST, request);
-      ctx.set(HTTP_RESPONSE, control);
+      httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
+      if (request.faas !== undefined) {
+        faasCall.setAll(request.faas);
+      }
+      // The request and the answer stay in the handler context, never in the call scope.
+      ctx.setLocal(HTTP_REQUEST, request);
+      ctx.setLocal(HTTP_RESPONSE, control);
       checkUploads(mounted.sources, request);
     });
     Object.assign(headers, correlationHeaders);

@@ -13,6 +13,7 @@ export {
 } from './server/body.ts';
 export type { CorsOptions, RequestHeaders } from './server/cors.ts';
 export type { SecurityHeadersOptions } from './server/security-headers.ts';
+export { faasCall, httpCall, type FaasCallFields, type HttpCallFields } from './server/calls.ts';
 export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
 export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export {
@@ -30,6 +31,7 @@ export {
   HttpServerSetup,
   replyHeaders,
   replyPayload,
+  type FaasRequest,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  asl,
   callLanguage,
   config,
   ConflictError,
@@ -42,7 +43,10 @@ import {
 import {
   Controller,
   errorReply,
+  faasCall,
+  HTTP_REQUEST,
   HTTP_RESPONSE,
+  httpCall,
   HttpRouter,
   httpServer,
   HttpServerHost,
@@ -616,5 +620,71 @@ describe('[1.8] stereotypes', () => {
   it('[1.8.1] a controller has the stereotype controller, also when it extends a contract', () => {
     expect(stereotypes.of(OrderController)?.kind).toBe('controller');
     expect(stereotypes.of(LangController)?.kind).toBe('controller');
+  });
+});
+
+@Controller({ path: '/calls' })
+class CallController {
+  @Get('/:callId')
+  read(_input: unknown, ctx: HandlerContext): Promise<Record<string, unknown>> {
+    return Promise.resolve({
+      method: httpCall.method,
+      route: httpCall.route,
+      path: httpCall.path,
+      invocationId: faasCall.invocationId ?? null,
+      isColdStart: faasCall.isColdStart ?? null,
+      requestInScope: asl.find(HTTP_REQUEST) !== undefined,
+      requestInCtx: ctx.get(HTTP_REQUEST).path,
+      responseInCtx: ctx.find(HTTP_RESPONSE) !== undefined,
+    });
+  }
+}
+
+describe('[1.9] call fields', () => {
+  it('[1.9.1] the method, the route template and the raw path are in the context', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/calls/7?x=1' });
+    expect(reply.body).toMatchObject({
+      method: 'GET',
+      route: '/orders-api/calls/:callId',
+      path: '/orders-api/calls/7',
+      invocationId: null,
+      isColdStart: null,
+    });
+  });
+
+  it('[1.9.2] the request and the answer are in the handler context only, not in the call scope', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/calls/7' });
+    expect(reply.body).toMatchObject({
+      requestInScope: false,
+      requestInCtx: '/orders-api/calls/7',
+      responseInCtx: true,
+    });
+  });
+
+  it('[1.9.3] a function invocation writes its id; only the first one is a cold start', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const invoke = (invocationId: string) =>
+      memory.dispatch({
+        method: 'GET',
+        path: '/orders-api/calls/7',
+        query: {},
+        headers: {},
+        body: undefined,
+        files: {},
+        faas: { invocationId },
+      });
+    expect((await invoke('inv-1')).body).toMatchObject({
+      invocationId: 'inv-1',
+      isColdStart: true,
+    });
+    expect((await invoke('inv-2')).body).toMatchObject({
+      invocationId: 'inv-2',
+      isColdStart: false,
+    });
   });
 });

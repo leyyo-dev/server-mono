@@ -160,6 +160,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
         headers,
         body: read.body,
         files: read.files,
+        faas: invocationId === undefined ? {} : { invocationId },
       });
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);

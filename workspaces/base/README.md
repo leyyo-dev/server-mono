@@ -106,10 +106,17 @@ Without error texts the message is the error's own; 5xx messages stay hidden eit
 before a route runs (no route, an unreadable body) use the default language
 (`callLanguage.setDefault`).
 
+Every call writes a few small values into the context when it starts, named after the
+OpenTelemetry conventions: `httpCall.method`, `httpCall.route` (the template,
+`/orders-api/orders/:orderId`) and `httpCall.path` (the raw path); on a function platform also
+`faasCall.invocationId` and `faasCall.isColdStart`. The request and the answer stay out of the
+context: middleware and handlers read them through the handler context,
+`ctx.get(HTTP_REQUEST)` and `ctx.find(HTTP_RESPONSE)`, never through `asl`.
+
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount()`, then `inject({ method, path })`.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs (`localizeErrorReply` localizes an error reply built another way).
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the public error body of errors that happen before a handler runs (`localizeErrorReply` localizes an error reply built another way).

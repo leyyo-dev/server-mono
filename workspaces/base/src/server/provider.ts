@@ -24,6 +24,16 @@ export interface HttpRequest {
   readonly files: Readonly<Record<string, readonly HttpFile[]>>;
   /** The client's address, when the framework knows it. */
   readonly ip?: string;
+  /** The invocation of a function platform; only its providers set it (`faasCall`). */
+  readonly faas?: FaasRequest;
+}
+
+/** What a function platform tells about one invocation. */
+export interface FaasRequest {
+  /** The platform's id of the invocation. */
+  readonly invocationId?: string;
+  /** Whether it is the first invocation of the process; `dispatch` sets it. */
+  readonly isColdStart?: boolean;
 }
 
 /** What the server answers; providers write it with their framework. */

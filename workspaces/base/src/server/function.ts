@@ -19,6 +19,8 @@ export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonl
  */
 export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProvider<N> {
   readonly #router = new HttpRouter();
+  /** Whether an invocation was answered; the platform runs one provider per process. */
+  #isWarm = false;
 
   /** Registers a route; called for every route before `listen`. */
   addRoute(route: HttpProviderRoute): void {
@@ -45,6 +47,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       return preflight;
     }
     const found = this.#router.match(request.method, request.path);
+    const faas =
+      request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this.#isWarm };
+    if (faas !== undefined) {
+      this.#isWarm = true;
+    }
     const reply =
       found === undefined
         ? errorReply(new RouteNotFoundError({ method: request.method, path: request.path }))
@@ -52,6 +59,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
             ...request,
             method: found.route.method,
             params: found.params,
+            ...(faas === undefined ? {} : { faas }),
           });
     return this.finish(reply, request.headers['origin']);
   }

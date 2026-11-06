@@ -131,6 +131,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         body: read.body,
         files: read.files,
         ...(req.ip === undefined ? {} : { ip: req.ip }),
+        faas: req.executionId === undefined ? {} : { invocationId: req.executionId },
       });
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
