@@ -1,0 +1,9 @@
+{
+  "leyyo.http.error": {
+    "BodyTooLargeError": "The request body is larger than {{limitBytes}} bytes",
+    "InvalidBodyError": "The request body cannot be read",
+    "RouteNotFoundError": "No route for {{method}} {{path}}",
+    "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",
+    "UploadTypeError": "The file of {{field}} must be one of {{types}}"
+  }
+}
