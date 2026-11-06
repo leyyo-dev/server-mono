@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-aws",
-  "version": "4.1.23",
+  "version": "4.1.24",
   "description": "The AWS servers of the Leyyo platform: Lambda behind API Gateway, function URLs and ALB serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -41,7 +41,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\"",
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
