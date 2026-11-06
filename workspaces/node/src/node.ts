@@ -65,6 +65,7 @@ function write(res: ServerResponse, reply: HttpReply): void {
  */
 export class NodeHttpProvider extends HttpServerProvider<Server> {
   readonly native: Server;
+  override readonly supportsUpgrade = true;
   readonly #router = new HttpRouter();
 
   /** The setup of a `node:http` server: `.node(...)`, `.http(...)`, `.attach()`. */
@@ -78,6 +79,9 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     super('node', name, options.http);
     this.native = createServer((req, res) => {
       void this.#serve(req, res);
+    });
+    this.native.on('upgrade', (req, socket, head) => {
+      this.upgrade(req, socket, head);
     });
     const { keepAliveTimeoutMs, requestTimeoutMs } = options.node ?? {};
     if (keepAliveTimeoutMs !== undefined) {

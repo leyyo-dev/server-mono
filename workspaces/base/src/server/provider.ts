@@ -1,4 +1,6 @@
-import { DeveloperError, provider, Provider, ProviderSetup } from '@leyyo/core';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { DeveloperError, provider, Provider, ProviderSetup, setupError } from '@leyyo/core';
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
@@ -79,6 +81,17 @@ export interface HttpProviderRoute {
   handle(request: HttpRequest): Promise<HttpReply>;
 }
 
+/**
+ * A protocol upgrade on one path (a WebSocket server), handed on from Node's `upgrade` event of
+ * the HTTP server, so the protocol shares the server's port.
+ */
+export interface HttpUpgrade {
+  /** The full path, context path included: `/orders-api/ws`. */
+  readonly path: string;
+  /** Takes over the socket; `head` is the first packet of the upgraded stream. */
+  handle(request: IncomingMessage, socket: Duplex, head: Buffer): void;
+}
+
 /** Where the server listens once it started. */
 export interface HttpAddress {
   readonly host: string;
@@ -137,6 +150,12 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly contextPath: string;
   readonly bodyLimitBytes: number;
   readonly uploadLimitBytes: number;
+  /**
+   * Whether the server hands protocol upgrades on (`addUpgrade`): the servers on `node:http` do,
+   * function platforms do not.
+   */
+  readonly supportsUpgrade: boolean = false;
+  readonly #upgrades = new Map<string, HttpUpgrade>();
   readonly #cors: CorsPolicy | undefined;
   readonly #security: SecurityHeaders | undefined;
 
@@ -194,6 +213,43 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         ...reply.headers,
       },
     };
+  }
+
+  /**
+   * Hands the upgrades of a path to `upgrade.handle` (a WebSocket server); called before `listen`.
+   * @throws {DeveloperError} `leyyo.http.upgrade-unsupported` when the server cannot,
+   * `leyyo.http.duplicate-upgrade` for a path taken already.
+   */
+  addUpgrade(upgrade: HttpUpgrade): void {
+    if (!this.supportsUpgrade) {
+      throw setupError(
+        'leyyo.http.upgrade-unsupported',
+        `The HTTP server ${this.label} cannot take protocol upgrades (WebSocket); run on a server of node:http (node, express, fastify)`,
+        { provider: this.label, path: upgrade.path },
+      );
+    }
+    if (this.#upgrades.has(upgrade.path)) {
+      throw setupError(
+        'leyyo.http.duplicate-upgrade',
+        `The upgrades of ${upgrade.path} are taken already`,
+        { path: upgrade.path },
+      );
+    }
+    this.#upgrades.set(upgrade.path, upgrade);
+  }
+
+  /**
+   * Passes an upgrade to the handler of its path; another path is answered with 404 and closed.
+   * Providers on `node:http` call it from the server's `upgrade` event.
+   */
+  protected upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    const found = this.#upgrades.get(path);
+    if (found === undefined) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    found.handle(request, socket, head);
   }
 
   /** Registers a route; called for every route before `listen`. */

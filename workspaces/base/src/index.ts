@@ -37,6 +37,7 @@ export {
   type HttpRequest,
   type HttpServerOptions,
   type HttpServerSetupOptions,
+  type HttpUpgrade,
 } from './server/provider.ts';
 export {
   Controller,

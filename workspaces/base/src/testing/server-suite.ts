@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConflictError, correlation, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
 import {
@@ -379,6 +380,50 @@ export function serverSuite(
       expect(missing.status).toBe(404);
       expect(missing.headers.get('access-control-allow-origin')).toBe(APP);
       expect(missing.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    });
+
+    it(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
+      const upgrade = {
+        path: '/suite/echo',
+        handle: (_request: unknown, socket: { end(text: string): void }) => {
+          socket.end(
+            'HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n',
+          );
+        },
+      };
+      if (!server.supportsUpgrade) {
+        expect(() => {
+          server.addUpgrade(upgrade);
+        }).toThrow(expect.objectContaining({ code: 'leyyo.http.upgrade-unsupported' }));
+        return;
+      }
+      server.addUpgrade(upgrade);
+      expect(() => {
+        server.addUpgrade(upgrade);
+      }).toThrow(expect.objectContaining({ code: 'leyyo.http.duplicate-upgrade' }));
+      expect(await upgradeTo(origin, '/suite/echo')).toMatch(/^HTTP\/1\.1 101 /);
+      expect(await upgradeTo(origin, '/suite/other')).toMatch(/^HTTP\/1\.1 404 /);
+    });
+  });
+}
+
+/** Sends an upgrade request with a raw socket and gives the first line of the answer. */
+function upgradeTo(origin: string, path: string): Promise<string> {
+  const url = new URL(origin);
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+      );
+    });
+    let text = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      text += chunk;
+    });
+    socket.on('error', reject);
+    socket.on('close', () => {
+      resolve(text.split('\r\n')[0] ?? '');
     });
   });
 }

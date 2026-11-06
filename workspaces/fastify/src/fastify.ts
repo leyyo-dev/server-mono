@@ -72,6 +72,7 @@ function statusOf(error: unknown): number | undefined {
  */
 export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   readonly native: FastifyInstance;
+  override readonly supportsUpgrade = true;
 
   /** The setup of a Fastify server: `.fastify(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): FastifySetup {
@@ -90,6 +91,9 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
         });
     }
     this.native = Fastify({ ...options.fastify, bodyLimit: this.bodyLimitBytes });
+    this.native.server.on('upgrade', (req, socket, head) => {
+      this.upgrade(req, socket, head);
+    });
     void this.native.register(multipart, { limits: { fileSize: this.uploadLimitBytes } });
     this.native.addContentTypeParser(
       'application/x-www-form-urlencoded',

@@ -68,6 +68,7 @@ function write(res: Response, reply: HttpReply): void {
  */
 export class ExpressProvider extends HttpServerProvider<Express> {
   readonly native: Express;
+  override readonly supportsUpgrade = true;
   #server: Server | undefined;
 
   /** The setup of an Express server: `.express(...)`, `.http(...)`, `.attach()`. */
@@ -115,6 +116,9 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       );
     });
     const server = createServer(this.native);
+    server.on('upgrade', (req, socket, head) => {
+      this.upgrade(req, socket, head);
+    });
     this.#server = server;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
