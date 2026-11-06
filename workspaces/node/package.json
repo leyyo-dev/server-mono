@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "4.1.24",
+  "version": "4.1.25",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",
@@ -55,13 +55,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/common-http": "^4.1.44",
-    "@leyyo/core": "^4.1.44",
+    "@leyyo/common-http": "^4.1.50",
+    "@leyyo/core": "^4.1.50",
     "@leyyo/server": "*"
   },
   "devDependencies": {
-    "@leyyo/common-http": "^4.1.44",
-    "@leyyo/core": "^4.1.44",
+    "@leyyo/common-http": "^4.1.50",
+    "@leyyo/core": "^4.1.50",
     "@leyyo/server": "*"
   }
 }
