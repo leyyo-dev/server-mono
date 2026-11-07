@@ -172,9 +172,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * function platforms do not.
    */
   readonly supportsUpgrade: boolean = false;
-  readonly #upgrades = new Map<string, HttpUpgrade>();
-  readonly #cors: CorsPolicy | undefined;
-  readonly #security: SecurityHeaders | undefined;
+  private readonly _upgrades = new Map<string, HttpUpgrade>();
+  private readonly _cors: CorsPolicy | undefined;
+  private readonly _security: SecurityHeaders | undefined;
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
@@ -196,8 +196,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.contextPath = contextPath === false ? '' : `/${contextPath}`;
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
-    this.#cors = options.cors === undefined ? undefined : new CorsPolicy(options.cors);
-    this.#security =
+    this._cors = options.cors === undefined ? undefined : new CorsPolicy(options.cors);
+    this._security =
       options.securityHeaders === undefined
         ? undefined
         : new SecurityHeaders(options.securityHeaders);
@@ -208,7 +208,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * or the request is not a preflight. Every provider asks it first.
    */
   protected preflight(method: string, headers: RequestHeaders): HttpReply | undefined {
-    const cors = this.#cors?.preflight(method, headers);
+    const cors = this._cors?.preflight(method, headers);
     return cors === undefined
       ? undefined
       : this.finish({ status: 204, headers: cors, body: undefined });
@@ -219,14 +219,14 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * writes its answers through it, error answers too. The handler's own headers win.
    */
   protected finish(reply: HttpReply, origin?: string): HttpReply {
-    if (this.#cors === undefined && this.#security === undefined) {
+    if (this._cors === undefined && this._security === undefined) {
       return reply;
     }
     return {
       ...reply,
       headers: {
-        ...this.#security?.headers,
-        ...this.#cors?.answer(origin),
+        ...this._security?.headers,
+        ...this._cors?.answer(origin),
         ...reply.headers,
       },
     };
@@ -245,14 +245,14 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         { provider: this.label, path: upgrade.path },
       );
     }
-    if (this.#upgrades.has(upgrade.path)) {
+    if (this._upgrades.has(upgrade.path)) {
       throw setupError(
         'leyyo.http.duplicate-upgrade',
         `The upgrades of ${upgrade.path} are taken already`,
         { path: upgrade.path },
       );
     }
-    this.#upgrades.set(upgrade.path, upgrade);
+    this._upgrades.set(upgrade.path, upgrade);
   }
 
   /**
@@ -261,7 +261,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   protected upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-    const found = this.#upgrades.get(path);
+    const found = this._upgrades.get(path);
     if (found === undefined) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;

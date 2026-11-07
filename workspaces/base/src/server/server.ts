@@ -140,17 +140,17 @@ interface MountedRoute {
  * input from the request's parts and turns the result into an answer.
  */
 export class HttpServer {
-  #provider: HttpServerProvider | undefined;
-  #mounted: MountedRoute[] = [];
-  #router = new HttpRouter();
+  private _provider: HttpServerProvider | undefined;
+  private _mounted: MountedRoute[] = [];
+  private _router = new HttpRouter();
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
-  #added = new Map<string, HttpProviderRoute>();
+  private _added = new Map<string, HttpProviderRoute>();
 
   /** The routes mounted so far, with their full paths: the controllers', then the added ones. */
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
     return [
-      ...this.#mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
-      ...[...this.#added.values()].map((r) => ({ method: r.method, path: r.path })),
+      ...this._mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
+      ...[...this._added.values()].map((r) => ({ method: r.method, path: r.path })),
     ];
   }
 
@@ -171,7 +171,7 @@ export class HttpServer {
       );
     }
     const shape = shapeOf(route.method, route.path);
-    if (this.#added.has(shape)) {
+    if (this._added.has(shape)) {
       throw setupError(
         'leyyo.http.duplicate-route',
         `${route.method} ${route.path} is added twice`,
@@ -180,8 +180,8 @@ export class HttpServer {
         },
       );
     }
-    this.#added.set(shape, route);
-    this.#router.add(route);
+    this._added.set(shape, route);
+    this._router.add(route);
     server.addRoute(route);
   }
 
@@ -207,7 +207,7 @@ export class HttpServer {
       return undefined;
     }
     const known = new Map<string, string>(
-      [...this.#added.keys()].map((shape) => [shape, 'httpServer.addRoute']),
+      [...this._added.keys()].map((shape) => [shape, 'httpServer.addRoute']),
     );
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
@@ -225,24 +225,24 @@ export class HttpServer {
           );
         }
         known.set(shape, where);
-        const mounted = this.#mountRoute(route, fullPath, cls, options, where);
-        this.#mounted.push(mounted);
+        const mounted = this._mountRoute(route, fullPath, cls, options, where);
+        this._mounted.push(mounted);
         const providerRoute: HttpProviderRoute = {
           method: route.method,
           path: fullPath,
-          handle: (request) => this.#handle(mounted, request),
+          handle: (request) => this._handle(mounted, request),
         };
-        this.#router.add(providerRoute);
+        this._router.add(providerRoute);
         server.addRoute(providerRoute);
       }
     }
-    this.#provider = server;
+    this._provider = server;
     return server;
   }
 
   /** Starts the HTTP server provider (after `mount`). */
   async listen(): Promise<void> {
-    const server = this.#provider;
+    const server = this._provider;
     if (server === undefined) {
       return;
     }
@@ -250,7 +250,7 @@ export class HttpServer {
     logger.named('leyyo.http.HttpServer').info('http server listening', {
       provider: server.label,
       port: address.port,
-      routes: this.#mounted.length,
+      routes: this._mounted.length,
     });
   }
 
@@ -260,7 +260,7 @@ export class HttpServer {
    * The path is full, context path included. Used to run requests inside a request (bulk).
    */
   dispatch(request: FunctionRequest): Promise<HttpReply> {
-    const found = this.#router.match(request.method, request.path);
+    const found = this._router.match(request.method, request.path);
     if (found === undefined) {
       return Promise.resolve(
         errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
@@ -273,18 +273,18 @@ export class HttpServer {
 
   /** Stops taking requests and waits for the running ones. */
   async close(): Promise<void> {
-    await this.#provider?.close();
+    await this._provider?.close();
   }
 
   /** Forgets the mounted routes. Only for tests. */
   $testReset(): void {
-    this.#provider = undefined;
-    this.#mounted = [];
-    this.#router = new HttpRouter();
-    this.#added = new Map();
+    this._provider = undefined;
+    this._mounted = [];
+    this._router = new HttpRouter();
+    this._added = new Map();
   }
 
-  #mountRoute(
+  private _mountRoute(
     route: HttpRoute,
     fullPath: string,
     cls: AnyClass,
@@ -293,7 +293,7 @@ export class HttpServer {
   ): MountedRoute {
     const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
     const sources =
-      route.inputClass === undefined ? [] : this.#sourcesOf(route, route.inputClass, where);
+      route.inputClass === undefined ? [] : this._sourcesOf(route, route.inputClass, where);
     return {
       route,
       fullPath,
@@ -304,7 +304,7 @@ export class HttpServer {
   }
 
   /** The source of every field of the input (`sourcesOf`), with the controller in the error. */
-  #sourcesOf(route: HttpRoute, cls: AnyClass, where: string): FieldSource[] {
+  private _sourcesOf(route: HttpRoute, cls: AnyClass, where: string): FieldSource[] {
     try {
       return sourcesOf(route, cls);
     } catch (e) {
@@ -319,7 +319,7 @@ export class HttpServer {
     }
   }
 
-  async #handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
+  private async _handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;

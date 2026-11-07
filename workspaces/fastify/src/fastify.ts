@@ -143,7 +143,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
       handler: async (req, reply) => {
         let read: ReadBody;
         try {
-          read = await this.#read(req);
+          read = await this._read(req);
         } catch (e) {
           return write(reply, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
         }
@@ -174,7 +174,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     await this.native.close();
   }
 
-  async #read(req: FastifyRequest): Promise<ReadBody> {
+  private async _read(req: FastifyRequest): Promise<ReadBody> {
     if (!req.isMultipart()) {
       return { body: req.body, files: {} };
     }

@@ -32,7 +32,7 @@ const first = (value: string | readonly string[] | undefined): string | undefine
 
 /** Answers preflights and writes the CORS headers of answers, by the options of the server. */
 export class CorsPolicy {
-  readonly #options: CorsOptions;
+  private readonly _options: CorsOptions;
 
   /** @throws {DeveloperError} `leyyo.http.cors-credentials-any-origin`. */
   constructor(options: CorsOptions) {
@@ -43,7 +43,7 @@ export class CorsPolicy {
         {},
       );
     }
-    this.#options = options;
+    this._options = options;
   }
 
   /**
@@ -58,17 +58,17 @@ export class CorsPolicy {
       return undefined;
     }
     const out: Record<string, string> = { Vary: 'Origin, Access-Control-Request-Headers' };
-    if (!this.#allow(first(headers['origin']), out)) {
+    if (!this._allow(first(headers['origin']), out)) {
       return out;
     }
-    out['Access-Control-Allow-Methods'] = (this.#options.methods ?? DEFAULT_METHODS).join(', ');
+    out['Access-Control-Allow-Methods'] = (this._options.methods ?? DEFAULT_METHODS).join(', ');
     const asked = first(headers['access-control-request-headers']);
-    const allowed = this.#options.headers?.join(', ') ?? asked;
+    const allowed = this._options.headers?.join(', ') ?? asked;
     if (allowed !== undefined && allowed !== '') {
       out['Access-Control-Allow-Headers'] = allowed;
     }
-    if (this.#options.maxAgeSeconds !== undefined) {
-      out['Access-Control-Max-Age'] = String(this.#options.maxAgeSeconds);
+    if (this._options.maxAgeSeconds !== undefined) {
+      out['Access-Control-Max-Age'] = String(this._options.maxAgeSeconds);
     }
     return out;
   }
@@ -76,11 +76,11 @@ export class CorsPolicy {
   /** The CORS headers of an answer to a request from `origin`. */
   answer(origin: string | undefined): Record<string, string> {
     const out: Record<string, string> = { Vary: 'Origin' };
-    if (!this.#allow(origin, out)) {
+    if (!this._allow(origin, out)) {
       return out;
     }
     const expose =
-      this.#options.exposeHeaders ?? (correlation.header === undefined ? [] : [correlation.header]);
+      this._options.exposeHeaders ?? (correlation.header === undefined ? [] : [correlation.header]);
     if (expose.length > 0) {
       out['Access-Control-Expose-Headers'] = expose.join(', ');
     }
@@ -88,11 +88,11 @@ export class CorsPolicy {
   }
 
   /** Writes the origin (and credentials) headers when `origin` may call. */
-  #allow(origin: string | undefined, out: Record<string, string>): boolean {
+  private _allow(origin: string | undefined, out: Record<string, string>): boolean {
     if (origin === undefined) {
       return false;
     }
-    const { origins, credentials } = this.#options;
+    const { origins, credentials } = this._options;
     const isAllowed =
       origins === '*'
         ? true

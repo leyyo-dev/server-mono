@@ -75,7 +75,7 @@ function write(res: ServerResponse, reply: HttpReply): void {
 export class NodeHttpProvider extends HttpServerProvider<Server> {
   readonly native: Server;
   override readonly supportsUpgrade = true;
-  readonly #router = new HttpRouter();
+  private readonly _router = new HttpRouter();
 
   /** The setup of a `node:http` server: `.node(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): NodeHttpSetup {
@@ -87,7 +87,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
   protected constructor(name: string | undefined, options: Readonly<NodeHttpSetupOptions>) {
     super('node', name, options.http);
     this.native = createServer((req, res) => {
-      void this.#serve(req, res);
+      void this._serve(req, res);
     });
     this.native.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
@@ -103,7 +103,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
 
   /** Registers a route; called for every route before `listen`. */
   addRoute(route: HttpProviderRoute): void {
-    this.#router.add(route);
+    this._router.add(route);
   }
 
   /** Starts listening; the routes are registered by then. */
@@ -131,7 +131,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     });
   }
 
-  async #serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async _serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const method = req.method ?? 'GET';
     const preflight = this.preflight(method, req.headers);
@@ -140,7 +140,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
       write(res, preflight);
       return;
     }
-    const found = this.#router.match(method, url.pathname);
+    const found = this._router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
       write(

@@ -77,7 +77,7 @@ function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): str
  */
 export class GoogleFunctionsProvider extends HttpFunctionProvider {
   readonly native = undefined;
-  readonly #correlateTraceId: boolean;
+  private readonly _correlateTraceId: boolean;
 
   /** The setup of a Cloud Run functions server: `.functions(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): GoogleFunctionsSetup {
@@ -104,14 +104,14 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
 
   protected constructor(name: string | undefined, options: Readonly<GoogleFunctionsSetupOptions>) {
     super('google-functions', name, options.http);
-    this.#correlateTraceId = options.functions?.correlateTraceId ?? true;
+    this._correlateTraceId = options.functions?.correlateTraceId ?? true;
   }
 
   /** Answers one request; the application must have started. */
   async invoke(req: Request, res: Response): Promise<void> {
     const headers = headersOf(req);
     const header = correlation.header;
-    const traceId = this.#correlateTraceId ? traceIdOf(req, headers) : undefined;
+    const traceId = this._correlateTraceId ? traceIdOf(req, headers) : undefined;
     if (
       header !== undefined &&
       traceId !== undefined &&

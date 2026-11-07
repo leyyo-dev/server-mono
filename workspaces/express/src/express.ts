@@ -75,7 +75,7 @@ function write(res: Response, reply: HttpReply): void {
 export class ExpressProvider extends HttpServerProvider<Express> {
   readonly native: Express;
   override readonly supportsUpgrade = true;
-  #server: Server | undefined;
+  private _server: Server | undefined;
 
   /** The setup of an Express server: `.express(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): ExpressSetup {
@@ -106,7 +106,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   /** Registers a route; called for every route before `listen`. */
   addRoute(route: HttpProviderRoute): void {
     this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
-      void this.#serve(route, req, res);
+      void this._serve(route, req, res);
     });
   }
 
@@ -125,7 +125,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });
-    this.#server = server;
+    this._server = server;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(this.port, this.host, () => {
@@ -138,7 +138,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
 
   /** Stops taking requests and waits for the running ones. */
   async close(): Promise<void> {
-    const server = this.#server;
+    const server = this._server;
     if (server === undefined) {
       return;
     }
@@ -148,10 +148,10 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       });
       server.closeIdleConnections();
     });
-    this.#server = undefined;
+    this._server = undefined;
   }
 
-  async #serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {
+  private async _serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {
     const headers = headersOf(req);
     let read: ReadBody;
     try {

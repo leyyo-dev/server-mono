@@ -19,13 +19,13 @@ export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonl
  * answered through the same routes, input pipeline and answers as a listening server.
  */
 export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProvider<N> {
-  readonly #router = new HttpRouter();
+  private readonly _router = new HttpRouter();
   /** Whether an invocation was answered; the platform runs one provider per process. */
-  #isWarm = false;
+  private _isWarm = false;
 
   /** Registers a route; called for every route before `listen`. */
   addRoute(route: HttpProviderRoute): void {
-    this.#router.add(route);
+    this._router.add(route);
   }
 
   /** There is nothing to listen on; the platform calls the function. */
@@ -47,11 +47,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     if (preflight !== undefined) {
       return preflight;
     }
-    const found = this.#router.match(request.method, request.path);
+    const found = this._router.match(request.method, request.path);
     const faas =
-      request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this.#isWarm };
+      request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this._isWarm };
     if (faas !== undefined) {
-      this.#isWarm = true;
+      this._isWarm = true;
     }
     const reply =
       found === undefined

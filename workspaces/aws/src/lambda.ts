@@ -172,7 +172,7 @@ function queryOf(event: AwsLambdaEvent): Record<string, string | readonly string
  */
 export class AwsLambdaProvider extends HttpFunctionProvider {
   readonly native = undefined;
-  readonly #correlateRequestId: boolean;
+  private readonly _correlateRequestId: boolean;
 
   /** The setup of a Lambda server: `.lambda(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): AwsLambdaSetup {
@@ -197,7 +197,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
 
   protected constructor(name: string | undefined, options: Readonly<AwsLambdaSetupOptions>) {
     super('aws-lambda', name, options.http);
-    this.#correlateRequestId = options.lambda?.correlateRequestId ?? true;
+    this._correlateRequestId = options.lambda?.correlateRequestId ?? true;
   }
 
   /** Answers one HTTP event; the application must have started. */
@@ -206,7 +206,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
     const requestId = context?.awsRequestId ?? event.requestContext?.requestId;
     const header = correlation.header;
     if (
-      this.#correlateRequestId &&
+      this._correlateRequestId &&
       header !== undefined &&
       correlation.fromHeaders(headers) === undefined &&
       requestId !== undefined
@@ -236,10 +236,10 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
-    return this.#result(event, reply);
+    return this._result(event, reply);
   }
 
-  #result(event: AwsLambdaEvent, reply: HttpReply): AwsLambdaResult {
+  private _result(event: AwsLambdaEvent, reply: HttpReply): AwsLambdaResult {
     const payload = replyPayload(reply);
     const all: Record<string, string | readonly string[]> =
       payload === undefined

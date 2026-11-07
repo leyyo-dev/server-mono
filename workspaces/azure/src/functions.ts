@@ -96,7 +96,7 @@ function cookieOf(header: string): Cookie {
  */
 export class AzureFunctionsProvider extends HttpFunctionProvider {
   readonly native = undefined;
-  readonly #correlateInvocationId: boolean;
+  private readonly _correlateInvocationId: boolean;
 
   /** The setup of an Azure Functions server: `.functions(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): AzureFunctionsSetup {
@@ -134,7 +134,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
 
   protected constructor(name: string | undefined, options: Readonly<AzureFunctionsSetupOptions>) {
     super('azure-functions', name, options.http);
-    this.#correlateInvocationId = options.functions?.correlateInvocationId ?? true;
+    this._correlateInvocationId = options.functions?.correlateInvocationId ?? true;
   }
 
   /** Answers one request; the application must have started. */
@@ -143,7 +143,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     const header = correlation.header;
     const invocationId = context?.invocationId;
     if (
-      this.#correlateInvocationId &&
+      this._correlateInvocationId &&
       header !== undefined &&
       correlation.fromHeaders(headers) === undefined &&
       invocationId !== undefined
@@ -165,10 +165,10 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
-    return this.#result(reply);
+    return this._result(reply);
   }
 
-  #result(reply: HttpReply): HttpResponseInit {
+  private _result(reply: HttpReply): HttpResponseInit {
     const payload = replyPayload(reply);
     const headers: Record<string, string> = {};
     let cookies: Cookie[] = [];

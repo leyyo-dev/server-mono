@@ -23,40 +23,40 @@ const CACHE_SIZE = 1000;
  * an unbounded cache would let them fill the memory with paths that do not exist.
  */
 class RecentCache<V> {
-  readonly #entries = new Map<string, V>();
+  private readonly _entries = new Map<string, V>();
 
   constructor(readonly limit: number) {}
 
   /** Whether `key` is cached; a cached value may be `null`. */
   has(key: string): boolean {
-    return this.#entries.has(key);
+    return this._entries.has(key);
   }
 
   /** The cached value of `key`, marked as recently used. */
   get(key: string): V | undefined {
-    const value = this.#entries.get(key);
-    if (value !== undefined || this.#entries.has(key)) {
-      this.#entries.delete(key);
-      this.#entries.set(key, value as V);
+    const value = this._entries.get(key);
+    if (value !== undefined || this._entries.has(key)) {
+      this._entries.delete(key);
+      this._entries.set(key, value as V);
     }
     return value;
   }
 
   /** Caches `value`, dropping the least recently used entry when the cache is full. */
   set(key: string, value: V): void {
-    this.#entries.delete(key);
-    this.#entries.set(key, value);
-    if (this.#entries.size > this.limit) {
-      const oldest = this.#entries.keys().next();
+    this._entries.delete(key);
+    this._entries.set(key, value);
+    if (this._entries.size > this.limit) {
+      const oldest = this._entries.keys().next();
       if (oldest.done !== true) {
-        this.#entries.delete(oldest.value);
+        this._entries.delete(oldest.value);
       }
     }
   }
 
   /** Removes every entry. */
   clear(): void {
-    this.#entries.clear();
+    this._entries.clear();
   }
 }
 
@@ -66,9 +66,9 @@ class RecentCache<V> {
  * cached per router, also "no route", so a repeated request skips the patterns.
  */
 export class HttpRouter {
-  readonly #routes: CompiledRoute[] = [];
+  private readonly _routes: CompiledRoute[] = [];
   /** Results by `method:path`; `null` is a request without a route. */
-  readonly #matches = new RecentCache<RouteMatch | null>(CACHE_SIZE);
+  private readonly _matches = new RecentCache<RouteMatch | null>(CACHE_SIZE);
 
   /** Adds a route; cached results are dropped, since the new route may match them. */
   add(route: HttpProviderRoute): void {
@@ -83,8 +83,8 @@ export class HttpRouter {
         return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
       })
       .join('/');
-    this.#routes.push({ route, pattern: new RegExp(`^${source}/?$`), names });
-    this.#matches.clear();
+    this._routes.push({ route, pattern: new RegExp(`^${source}/?$`), names });
+    this._matches.clear();
   }
 
   /**
@@ -94,17 +94,17 @@ export class HttpRouter {
    */
   match(method: string, path: string): RouteMatch | undefined {
     const key = `${method}:${path}`;
-    if (this.#matches.has(key)) {
-      return this.#matches.get(key) ?? undefined;
+    if (this._matches.has(key)) {
+      return this._matches.get(key) ?? undefined;
     }
-    const match = this.#find(method, path);
-    this.#matches.set(key, match ?? null);
+    const match = this._find(method, path);
+    this._matches.set(key, match ?? null);
     return match;
   }
 
   /** Runs the patterns of the method's routes. */
-  #find(method: string, path: string): RouteMatch | undefined {
-    for (const { route, pattern, names } of this.#routes) {
+  private _find(method: string, path: string): RouteMatch | undefined {
+    for (const { route, pattern, names } of this._routes) {
       const found = route.method === method ? pattern.exec(path) : null;
       if (found !== null) {
         return {
