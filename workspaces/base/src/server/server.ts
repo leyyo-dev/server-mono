@@ -19,6 +19,7 @@ import {
   setupError,
   stereotypes,
   token,
+  testResets,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
@@ -532,6 +533,12 @@ function checkUploads(sources: readonly FieldSource[], request: HttpRequest): vo
 
 /** The HTTP side of the process. */
 export const httpServer = new HttpServer();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.http-server.server', async () => {
+  await httpServer.close();
+  httpServer.$testReset();
+});
 
 /**
  * Puts the HTTP server into the lifecycle: routes are mounted and the server listens when the
