@@ -8,6 +8,7 @@ import {
   correlation,
   defineHost,
   DeveloperError,
+  getFqn,
   Injectable,
   logger,
   OnDrain,
@@ -119,6 +120,47 @@ function shapeOf(method: HttpMethod, path: string): string {
   return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
 }
 
+/** Leyyo's own prefix below the context path: every endpoint Leyyo defines is under it. */
+const RESERVED_PREFIX = '/leyyo';
+
+/**
+ * Whether a path below the context path is Leyyo's: `/leyyo` itself or under `/leyyo/`, in any
+ * case (some frameworks route without it). `/leyyoish` and `/api/leyyo` are not.
+ */
+function isReserved(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower === RESERVED_PREFIX || lower.startsWith(`${RESERVED_PREFIX}/`);
+}
+
+/**
+ * Refuses a route of the application under Leyyo's prefix (`isReserved`), so it never collides
+ * with an endpoint Leyyo defines (`/leyyo/scheduler/...`, `/leyyo/hooks/...`).
+ * @param below - The route's path below the context path.
+ * @param route - The method and the full path, for the error.
+ * @param route.method - The HTTP method.
+ * @param route.path - The full path, context path included.
+ * @param target - The controller's member or the API that added the route, for the error.
+ * @param owner - The controller class; a route of a class whose FQN starts with `leyyo.` is
+ * Leyyo's own. A route without a class (`addRoute`) is never Leyyo's.
+ * @throws {DeveloperError} `leyyo.server.reserved-path`.
+ */
+function checkReserved(
+  below: string,
+  route: { readonly method: HttpMethod; readonly path: string },
+  target: string,
+  owner?: AnyClass,
+): void {
+  // The FQN is read only for a reserved path: reading a missing one fixes it as missing.
+  if (!isReserved(below) || (owner !== undefined && getFqn(owner)?.startsWith('leyyo.') === true)) {
+    return;
+  }
+  throw setupError(
+    'leyyo.server.reserved-path',
+    `${route.method} ${route.path} of ${target} is under ${RESERVED_PREFIX}/, which is reserved for the endpoints of Leyyo; move the route`,
+    { path: route.path, method: route.method, target },
+  );
+}
+
 /** Methods whose input comes from the query by default; the others read the body. */
 const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
 
@@ -158,7 +200,9 @@ export class HttpServer {
    * Adds a route that is not a controller's (a GraphQL endpoint, a document) to the attached
    * HTTP server and to the router, so `dispatch` (bulk) answers it like a controller's route.
    * Called before the server starts; its path is full, context path included.
+   * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints).
    * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
+   * `leyyo.server.reserved-path` for a path under `/leyyo/`,
    * `leyyo.http.duplicate-route` for a route added already.
    */
   addRoute(route: HttpProviderRoute): void {
@@ -170,6 +214,13 @@ export class HttpServer {
         { route: `${route.method} ${route.path}` },
       );
     }
+    const own = server.contextPath;
+    const path = joinPath(route.path);
+    const below =
+      own !== '' && (path === own || path.startsWith(`${own}/`))
+        ? path.slice(own.length) || '/'
+        : path;
+    checkReserved(below, route, 'httpServer.addRoute');
     const shape = shapeOf(route.method, route.path);
     if (this._added.has(shape)) {
       throw setupError(
@@ -187,8 +238,11 @@ export class HttpServer {
 
   /**
    * Compiles the routes of every controller (or of `controllers`) and registers them with the
-   * attached HTTP server provider. The lifecycle does it when the application gets ready.
-   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.duplicate-route`,
+   * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
+   * whose path below the context path is under `/leyyo/` is refused unless its controller is
+   * Leyyo's (its FQN starts with `leyyo.`).
+   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.server.reserved-path`,
+   * `leyyo.http.duplicate-route`,
    * `leyyo.http.unknown-path-param`, and the errors of `compileHandler`.
    */
   mount(
@@ -216,6 +270,7 @@ export class HttpServer {
         const fullPath = joinPath(server.contextPath, route.path);
         const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
+        checkReserved(route.path, { method: route.method, path: fullPath }, where, cls);
         const other = known.get(shape);
         if (other !== undefined) {
           throw setupError(

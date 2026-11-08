@@ -123,6 +123,13 @@ OpenTelemetry conventions: `httpCall.method`, `httpCall.route` (the template,
 context: middleware and handlers read them through the handler context,
 `ctx.get(HTTP_REQUEST)` and `ctx.find(HTTP_RESPONSE)`, never through `asl`.
 
+`/leyyo/` is reserved for the endpoints Leyyo defines (`/leyyo/scheduler/...`,
+`/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,
+`/orders-api/leyyo/...` is Leyyo's, while `/leyyoish` and `/api/leyyo` (without that context path)
+are the application's. The start fails with `DeveloperError` `leyyo.server.reserved-path` for a
+route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`; a route
+added with `httpServer.addRoute` is never Leyyo's.
+
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.
 

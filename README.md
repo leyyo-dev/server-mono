@@ -39,6 +39,9 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 | azure     | `workspaces/azure`   | `@leyyo/server-azure`   | the Azure servers: Azure Functions (`x-be-component`)            |
 | gcp       | `workspaces/gcp`     | `@leyyo/server-gcp`     | the Google Cloud servers: Cloud Run functions (`x-be-component`) |
 
+`/leyyo/` (below the context path) is reserved for the endpoints Leyyo defines; `@leyyo/server`
+refuses a route of the application there at startup (see `workspaces/base/README.md`).
+
 ## Commands
 
 | Command                    | What it does                                             |

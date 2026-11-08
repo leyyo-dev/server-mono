@@ -20,6 +20,7 @@ import {
   Registry,
   stereotypes,
   type HandlerContext,
+  Fqn,
   getFqn,
 } from '@leyyo/core';
 import {
@@ -706,5 +707,114 @@ describe('[1.10] propagation', () => {
       headers: { baggage: 'test.server.Tenant.tenantId=%22t-3%22,other=1' },
     });
     expect(reply.body).toMatchObject({ tenantId: 't-3' });
+  });
+});
+
+describe('[1.11] reserved path', () => {
+  /** A controller of the application at `path`, with one `GET` route. */
+  const appController = (path: string) => {
+    @Controller({ path })
+    class AppController {
+      @Get()
+      one(): string {
+        return 'app';
+      }
+    }
+    return AppController;
+  };
+
+  const route = (path: string): HttpProviderRoute => ({
+    method: 'POST',
+    path,
+    handle: () => Promise.resolve({ status: 200, headers: {}, body: undefined }),
+  });
+
+  it('[1.11.1] a controller of the application under /leyyo/ stops the start, /leyyo itself too', () => {
+    MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    const error = thrown(() => httpServer.mount({ controllers: [appController('/leyyo/x')] }));
+    expect(error.code).toBe('leyyo.server.reserved-path');
+    expect(error.params).toMatchObject({
+      path: '/orders-api/leyyo/x',
+      method: 'GET',
+      target: 'AppController.one',
+    });
+    for (const path of ['/leyyo', '/leyyo/', '/Leyyo/x']) {
+      httpServer.$testReset();
+      expect(thrown(() => httpServer.mount({ controllers: [appController(path)] })).code).toBe(
+        'leyyo.server.reserved-path',
+      );
+    }
+  });
+
+  it('[1.11.2] /leyyoish and /api/leyyo are routes of the application', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [appController('/leyyoish'), appController('/api/leyyo')] });
+    expect((await memory.inject({ method: 'GET', path: '/leyyoish' })).body).toBe('app');
+    expect((await memory.inject({ method: 'GET', path: '/api/leyyo' })).body).toBe('app');
+  });
+
+  it('[1.11.3] the context path shifts the prefix: /leyyo/ is below it', () => {
+    MemoryHttpProvider.create().http({ contextPath: 'api' }).attach();
+    expect(thrown(() => httpServer.mount({ controllers: [appController('/leyyo')] })).code).toBe(
+      'leyyo.server.reserved-path',
+    );
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    MemoryHttpProvider.create().http({ contextPath: 'leyyo' }).attach();
+    httpServer.mount({ controllers: [appController('/orders')] });
+    expect(httpServer.routes).toEqual([{ method: 'GET', path: '/leyyo/orders' }]);
+  });
+
+  it('[1.11.4] a controller with an FQN under leyyo. may serve /leyyo/; another FQN may not', async () => {
+    // Made here, not in the suite: the lifecycle test mounts every controller of the registry.
+    @Fqn('leyyo.server.test.ReservedController')
+    @Controller({ path: '/leyyo/scheduler' })
+    class LeyyoController {
+      @Get('/jobs')
+      jobs(): string {
+        return 'leyyo';
+      }
+    }
+    @Fqn('com.acme.orders.LeyyoLikeController')
+    @Controller({ path: '/leyyo/orders' })
+    class AcmeController {
+      @Get()
+      one(): string {
+        return 'acme';
+      }
+    }
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [LeyyoController] });
+    expect(getFqn(LeyyoController)).toBe('leyyo.server.test.ReservedController');
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/leyyo/scheduler/jobs' });
+    expect(reply.body).toBe('leyyo');
+    httpServer.$testReset();
+    expect(thrown(() => httpServer.mount({ controllers: [AcmeController] })).code).toBe(
+      'leyyo.server.reserved-path',
+    );
+  });
+
+  it('[1.11.5] an added route under /leyyo/ (below the context path) is refused', () => {
+    MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    const error = thrown(() => {
+      httpServer.addRoute(route('/orders-api/leyyo/graphql'));
+    });
+    expect(error.code).toBe('leyyo.server.reserved-path');
+    expect(error.params).toMatchObject({
+      path: '/orders-api/leyyo/graphql',
+      method: 'POST',
+      target: 'httpServer.addRoute',
+    });
+    expect(
+      thrown(() => {
+        httpServer.addRoute(route('/orders-api/leyyo'));
+      }).code,
+    ).toBe('leyyo.server.reserved-path');
+    httpServer.addRoute(route('/orders-api/leyyoish'));
+    httpServer.addRoute(route('/orders-api/graphql'));
+    expect(httpServer.routes.map((r) => r.path)).toEqual([
+      '/orders-api/leyyoish',
+      '/orders-api/graphql',
+    ]);
   });
 });

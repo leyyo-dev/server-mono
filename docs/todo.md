@@ -23,3 +23,18 @@
 ## Not ported from the legacy middleware
 
 - Nested `qs`-style queries (`a[b]=1`) for `parseQuery` @later when a real need comes; filters go in the body of `POST .../filter`
+
+## Reserved `/leyyo/` prefix
+
+`HttpServer` refuses application routes under `/leyyo/` (below the context path) unless the
+controller's FQN starts with `leyyo.` (2026-11-08). Open points:
+
+- `@leyyo/core` does not stop an application from taking the `leyyo` FQN scope:
+  `defineFqnScope('leyyo.x')`, `@Fqn('leyyo.x.Y')` and `setFqn` accept any valid FQN, so the owner
+  check only holds by convention. Core should refuse `leyyo.` FQNs outside Leyyo's packages (e.g.
+  only for packages registered with `packageGuard` under `@leyyo/`); to do in leyyo/common-mono.
+- leyyo/scheduler-mono: `SchedulerController` (`@HttpApi('/leyyo/scheduler')`) has no FQN, so the
+  server now refuses it; it needs `@Fqn('leyyo.scheduler.SchedulerController')`.
+- Not covered: routes a package hands to the provider directly (`server.addRoute`, as
+  leyyo/doc-mono's OpenAPI documents do) and protocol upgrades (`addUpgrade`) skip the check;
+  their paths come from the application's options.
