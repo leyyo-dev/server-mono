@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import { DeveloperError, provider, Provider, ProviderSetup, setupError } from '@leyyo/core';
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
+import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
 import type { HttpReplyStream } from './stream.ts';
 
@@ -145,6 +146,15 @@ export interface HttpServerOptions {
    * ['2'] }`) before the input is built. Filters go in the body of `POST .../filter` anyway.
    */
   readonly query?: HttpQueryMode;
+  /**
+   * Compresses answers by `Accept-Encoding` (Brotli, zstd, gzip) above a size, for text and JSON;
+   * `true` for the defaults. Off by default (a gateway in front usually compresses).
+   */
+  readonly compression?: boolean | CompressionOptions;
+  /** A weak `ETag` on successful GET answers; `If-None-Match` with it answers 304. Off by default. */
+  readonly etag?: boolean;
+  /** `Server-Timing: app;dur=...` with the time the server spent on the call. Off by default. */
+  readonly serverTiming?: boolean;
 }
 
 /** How the query of a request is read: as flat keys, or nested by `qs`. */
@@ -183,6 +193,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly uploadLimitBytes: number;
   /** How the query is read (`HttpServerOptions.query`). */
   readonly queryMode: HttpQueryMode;
+  /** What the server does to an answer after the handler: compression, ETag, Server-Timing. */
+  readonly finishSettings: ReplyFinishSettings;
   /**
    * Whether the server hands protocol upgrades on (`addUpgrade`): the servers on `node:http` do,
    * function platforms do not.
@@ -213,6 +225,16 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
     this.queryMode = options.query ?? 'flat';
+    this.finishSettings = {
+      compression:
+        options.compression === undefined || options.compression === false
+          ? undefined
+          : options.compression === true
+            ? {}
+            : options.compression,
+      isEtag: options.etag === true,
+      isServerTiming: options.serverTiming === true,
+    };
     this._cors = options.cors === undefined ? undefined : new CorsPolicy(options.cors);
     this._security =
       options.securityHeaders === undefined

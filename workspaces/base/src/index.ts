@@ -69,3 +69,10 @@ export {
   type DownloadOptions,
   type HttpDownload,
 } from './server/download.ts';
+export {
+  replyFinisher,
+  type CompressionEncoding,
+  type CompressionOptions,
+  type ReplyFinisher,
+  type ReplyFinishSettings,
+} from './server/reply-finish.ts';

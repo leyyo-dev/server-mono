@@ -1,3 +1,4 @@
+import { brotliDecompressSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   asl,
@@ -925,5 +926,70 @@ describe('[1.13] downloads', () => {
     expect(reply.body).toEqual(new Uint8Array([1, 2, 3]));
     expect(reply.contentType).toBe('application/octet-stream');
     expect(reply.headers['Content-Disposition']).toBe('attachment; filename=export-3.bin');
+  });
+});
+
+@Controller({ path: '/big' })
+class BigController {
+  @Get()
+  big(): { items: string[] } {
+    return { items: Array.from({ length: 300 }, (_v, i) => `item-${String(i)}`) };
+  }
+}
+
+describe('[1.14] what the server does to an answer', () => {
+  function big(options: Record<string, unknown>): MemoryHttpProvider {
+    const memory = MemoryHttpProvider.create().http(options).attach();
+    httpServer.mount({ controllers: [BigController] });
+    return memory;
+  }
+
+  it('[1.14.1] compression picks the first offered encoding the client accepts', async () => {
+    const memory = big({ compression: true });
+    const brotli = await memory.inject({
+      method: 'GET',
+      path: '/big',
+      headers: { 'Accept-Encoding': 'gzip, br' },
+    });
+    expect(brotli.headers['Content-Encoding']).toBe('br');
+    expect(brotli.headers['Vary']).toBe('Accept-Encoding');
+    const text = brotliDecompressSync(brotli.body as Uint8Array).toString('utf8');
+    expect((JSON.parse(text) as { items: string[] }).items).toHaveLength(300);
+    const gzip = await memory.inject({
+      method: 'GET',
+      path: '/big',
+      headers: { 'Accept-Encoding': 'gzip, br;q=0' },
+    });
+    expect(gzip.headers['Content-Encoding']).toBe('gzip');
+    const none = await memory.inject({ method: 'GET', path: '/big' });
+    expect(none.headers['Content-Encoding']).toBeUndefined();
+  });
+
+  it('[1.14.2] etag answers 304 to If-None-Match with the same tag', async () => {
+    const memory = big({ etag: true });
+    const first = await memory.inject({ method: 'GET', path: '/big' });
+    const etag = first.headers['ETag'] as string;
+    expect(etag).toMatch(/^W\/"/);
+    const again = await memory.inject({
+      method: 'GET',
+      path: '/big',
+      headers: { 'If-None-Match': etag },
+    });
+    expect(again.status).toBe(304);
+    expect(again.body).toBeUndefined();
+  });
+
+  it('[1.14.3] serverTiming writes the time of the call', async () => {
+    const reply = await big({ serverTiming: true }).inject({ method: 'GET', path: '/big' });
+    expect(reply.headers['Server-Timing']).toMatch(/^app;dur=\d+\.\d$/);
+  });
+
+  it('[1.14.4] a body that is not text (a file) is read as bytes', async () => {
+    const read = await readBody(
+      new Uint8Array([0, 255, 1]),
+      { 'content-type': 'application/octet-stream' },
+      { bodyLimitBytes: 100, uploadLimitBytes: 100 },
+    );
+    expect(read.body).toEqual(new Uint8Array([0, 255, 1]));
   });
 });

@@ -27,13 +27,13 @@ function streamOf(source: BodySource): Readable {
   return source instanceof Uint8Array ? Readable.from([source]) : Readable.from(source);
 }
 
-/** The whole body as text, refusing more than `limitBytes`. */
-async function readText(source: BodySource, limitBytes: number): Promise<string> {
+/** The whole body as bytes, refusing more than `limitBytes`. */
+async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer> {
   if (source instanceof Uint8Array) {
     if (source.length > limitBytes) {
       throw new BodyTooLargeError({ limitBytes });
     }
-    return Buffer.from(source).toString('utf8');
+    return Buffer.from(source);
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -44,7 +44,18 @@ async function readText(source: BodySource, limitBytes: number): Promise<string>
     }
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+/** Whether a media type is text: JSON, forms, XML, `text/*`, or none given. */
+function isTextType(type: string): boolean {
+  return (
+    type === '' ||
+    type.startsWith('text/') ||
+    type.includes('json') ||
+    type.includes('xml') ||
+    type.startsWith('application/x-www-form-urlencoded')
+  );
 }
 
 /** A multipart form: fields into the body (repeated ones as lists), files buffered into `File`s. */
@@ -113,8 +124,9 @@ function readMultipart(
 /**
  * Reads a request body for providers without a body parser of their own: JSON within
  * `bodyLimitBytes` (400 when it is not JSON), url-encoded forms within `bodyLimitBytes` (like a
- * query: repeated fields as lists), multipart forms within `uploadLimitBytes`, other
- * bodies as text. Header names are lower case.
+ * query: repeated fields as lists), multipart forms within `uploadLimitBytes`, text bodies
+ * (`text/*`, XML) as text and any other body (a file: `application/octet-stream`) as bytes.
+ * Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413.
  */
 export async function readBody(
@@ -126,10 +138,15 @@ export async function readBody(
   if (type.startsWith('multipart/form-data')) {
     return readMultipart(source, headers, limits.uploadLimitBytes);
   }
-  const text = await readText(source, limits.bodyLimitBytes);
-  if (text === '') {
+  const bytes = await readBytes(source, limits.bodyLimitBytes);
+  if (bytes.length === 0) {
     return NO_BODY;
   }
+  if (!isTextType(type)) {
+    // A file sent as the body (`application/octet-stream`, `application/pdf`): bytes as they are.
+    return { body: new Uint8Array(bytes), files: {} };
+  }
+  const text = bytes.toString('utf8');
   if (type.startsWith('application/x-www-form-urlencoded')) {
     return { body: parseForm(text), files: {} };
   }

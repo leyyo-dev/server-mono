@@ -126,6 +126,16 @@ they are (the AWS ones as base64). `@Download(...)` names the file, fixed or fro
 invoice(input: InvoiceNoDto): Promise<Invoice> { ... }
 ```
 
+A body sent as a file (`application/octet-stream`, `application/pdf`, any type that is not text,
+JSON, XML or a form) reaches the handler as bytes (`Uint8Array`).
+
+Three options act on an answer after the handler (all off by default):
+
+- `compression: true` (or `{ thresholdBytes, encodings }`): Brotli, zstd or gzip by
+  `Accept-Encoding`, for text and JSON above 1 KB, with `Vary: Accept-Encoding`.
+- `etag: true`: a weak `ETag` on successful GET answers; `If-None-Match` with it answers 304.
+- `serverTiming: true`: `Server-Timing: app;dur=...`.
+
 Inside a handler, `httpDownload.attach(ctx, { fileName, contentType, isInline })` does the same.
 The name goes into `Content-Disposition` by `content-disposition` (non-ASCII names as `filename*`);
 bytes without a media type are `application/octet-stream`.

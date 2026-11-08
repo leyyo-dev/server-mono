@@ -49,6 +49,7 @@ import {
   type HttpRequest,
 } from './provider.ts';
 import { nestQuery } from './nested-query.ts';
+import { replyFinisher } from './reply-finish.ts';
 import { HttpRouter } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
@@ -377,6 +378,15 @@ export class HttpServer {
   }
 
   private async _handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
+    const started = performance.now();
+    const reply = await this._answer(mounted, request);
+    const server = this._provider;
+    return server === undefined
+      ? reply
+      : replyFinisher.finish(reply, request, server.finishSettings, performance.now() - started);
+  }
+
+  private async _answer(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;
