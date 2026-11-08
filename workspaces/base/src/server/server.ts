@@ -83,8 +83,12 @@ export const HTTP_RESPONSE = token<HttpResponseControl>('leyyo.http.Response');
 
 /** Options of `@Controller`. */
 export interface ControllerOptions {
-  /** The base path when the class has no `@HttpApi` (a controller without a contract). */
-  readonly path?: string;
+  /**
+   * The base path when the class has no `@HttpApi` (a controller without a contract); a function
+   * is read when the routes are mounted, after the config is loaded, so the path can come from it:
+   * `path: () => config.get(InfraConfig).healthPath`.
+   */
+  readonly path?: string | (() => string);
 }
 
 declare module '@leyyo/core' {
@@ -268,7 +272,10 @@ export class HttpServer {
     );
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
-      const basePath = (host?.options as ControllerOptions | undefined)?.path ?? '';
+      const given = (host?.options as ControllerOptions | undefined)?.path ?? '';
+      const read = typeof given === 'function' ? given() : given;
+      // A path from config may come without its leading slash: `infra/metrics`.
+      const basePath = read === '' || read.startsWith('/') ? read : `/${read}`;
       for (const route of routesOf(cls, basePath)) {
         const fullPath = joinPath(server.contextPath, route.path);
         const shape = shapeOf(route.method, fullPath);

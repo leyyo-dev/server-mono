@@ -993,3 +993,25 @@ describe('[1.14] what the server does to an answer', () => {
     expect(read.body).toEqual(new Uint8Array([0, 255, 1]));
   });
 });
+
+let probePath = 'ops/probes';
+
+@Controller({ path: () => probePath })
+class ProbeController {
+  @Get('/live')
+  live(): { status: string } {
+    return { status: 'UP' };
+  }
+}
+
+describe('[1.15] a base path read at mount', () => {
+  it('[1.15.1] a controller path given as a function is read when the routes are mounted', async () => {
+    probePath = 'k8s';
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [ProbeController] });
+    expect((await memory.inject({ method: 'GET', path: '/k8s/live' })).body).toEqual({
+      status: 'UP',
+    });
+    expect((await memory.inject({ method: 'GET', path: '/ops/probes/live' })).status).toBe(404);
+  });
+});
