@@ -46,6 +46,7 @@ export {
   type HttpReply,
   type HttpReplyPayload,
   type HttpRequest,
+  type HttpQueryMode,
   type HttpServerOptions,
   type HttpServerSetupOptions,
   type HttpUpgrade,
@@ -61,3 +62,10 @@ export {
   type CookieOptions,
   type HttpResponseControl,
 } from './server/server.ts';
+export {
+  Download,
+  httpDownload,
+  type DownloadDecoratorOptions,
+  type DownloadOptions,
+  type HttpDownload,
+} from './server/download.ts';

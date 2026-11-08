@@ -185,7 +185,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     return {
       status: reply.status,
       headers,
-      ...(payload === undefined ? {} : { body: payload.text }),
+      ...(payload === undefined ? {} : { body: payload.content }),
       ...(cookies.length === 0 ? {} : { cookies }),
     };
   }

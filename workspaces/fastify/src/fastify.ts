@@ -60,7 +60,11 @@ function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
     return reply.type(answer.stream.contentType).send(Readable.from(answer.stream.chunks));
   }
   const payload = replyPayload(answer);
-  return payload === undefined ? reply.send() : reply.type(payload.contentType).send(payload.text);
+  return payload === undefined
+    ? reply.send()
+    : reply
+        .type(payload.contentType)
+        .send(typeof payload.content === 'string' ? payload.content : Buffer.from(payload.content));
 }
 
 /** The status of an error Fastify raised itself (body parsing), if it has one. */

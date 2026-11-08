@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server",
-  "version": "4.1.38",
+  "version": "4.1.39",
   "description": "The Leyyo server for Node.js: the HTTP contract (routes, sources, statuses), the http-server area and its providers' base, the router and function platforms",
   "keywords": [
     "leyyo",
@@ -62,18 +62,21 @@
   },
   "peerDependencies": {
     "@leyyo/common-http": "^4.1.83",
-    "@leyyo/core": "^4.1.109",
+    "@leyyo/core": "^4.1.117",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
     "@leyyo/common-http": "^4.1.83",
-    "@leyyo/core": "^4.1.109",
-    "@types/busboy": "^1.5.5"
+    "@leyyo/core": "^4.1.117",
+    "@types/busboy": "^1.5.5",
+    "@types/qs": "^6.15.1"
   },
   "dependencies": {
     "busboy": "^1.6.0",
+    "content-disposition": "^2.0.1",
     "cookie": "^2.0.1",
-    "helmet": "^8.3.0"
+    "helmet": "^8.3.0",
+    "qs": "^6.17.1"
   },
   "peerDependenciesMeta": {
     "vitest": {

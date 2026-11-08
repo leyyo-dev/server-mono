@@ -48,6 +48,7 @@ import {
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
+import { nestQuery } from './nested-query.ts';
 import { HttpRouter } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
@@ -398,7 +399,11 @@ export class HttpServer {
     // The call's context ends with `invoke`; its error answer is localized in it, in the language
     // the call's middleware set (`callLanguage`).
     let localize: (reply: HttpReply, error: BaseError) => HttpReply = localizeErrorReply;
-    const raw = mounted.route.inputClass === undefined ? request : inputOf(mounted, request);
+    const read =
+      this._provider?.queryMode === 'nested'
+        ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
+        : request;
+    const raw = mounted.route.inputClass === undefined ? read : inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
       localize = asl.bind(localizeErrorReply);
       const given = correlation.fromHeaders(request.headers);
@@ -437,7 +442,7 @@ export class HttpServer {
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;
-    if (contentType !== undefined && typeof body !== 'string') {
+    if (contentType !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) {
       return {
         ...errorReply(
           new DeveloperError('leyyo.http.text-body', {

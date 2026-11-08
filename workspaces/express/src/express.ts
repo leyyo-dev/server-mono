@@ -62,7 +62,7 @@ function write(res: Response, reply: HttpReply): void {
     res.end();
   } else {
     res.setHeader('Content-Type', payload.contentType);
-    res.send(payload.text);
+    res.send(typeof payload.content === 'string' ? payload.content : Buffer.from(payload.content));
   }
 }
 

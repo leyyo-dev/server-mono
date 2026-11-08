@@ -108,6 +108,28 @@ FastifyProvider.create()
 default) and `maxAgeSeconds`. Both go on every answer, errors and unknown routes included; the
 handler's own headers win.
 
+`query: 'nested'` reads brackets and dots of the query into objects and lists by `qs`
+(`?filter[status]=open&tags[]=a` → `{ filter: { status: 'open' }, tags: ['a'] }`) before the input
+is built; the default `flat` keeps every key as it is.
+
+A handler answers a file with bytes (`Uint8Array`, `Buffer`) or text; every provider writes bytes as
+they are (the AWS ones as base64). `@Download(...)` names the file, fixed or from the result:
+
+```ts
+@Get('/invoices/:no')
+@Download({
+  fileName: (r: Invoice) => `invoice-${r.no}.pdf`, // made from what the method answers
+  content: (r: Invoice) => r.pdf, // the bytes to send; the result itself when left out
+  contentType: 'application/pdf',
+  isInline: false, // `attachment` (save); `true` shows it in the browser
+})
+invoice(input: InvoiceNoDto): Promise<Invoice> { ... }
+```
+
+Inside a handler, `httpDownload.attach(ctx, { fileName, contentType, isInline })` does the same.
+The name goes into `Content-Disposition` by `content-disposition` (non-ASCII names as `filename*`);
+bytes without a media type are `application/octet-stream`.
+
 Error answers carry their message in the language of the call (`callLanguage` of `@leyyo/core`,
 set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
 application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.

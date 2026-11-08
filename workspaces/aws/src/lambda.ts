@@ -254,7 +254,14 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         lists[name] = value;
       }
     }
-    const body = payload?.text ?? '';
+    // Bytes go out as base64, which API Gateway turns back into the file.
+    const isBase64Encoded = payload !== undefined && typeof payload.content !== 'string';
+    const body =
+      payload === undefined
+        ? ''
+        : typeof payload.content === 'string'
+          ? payload.content
+          : Buffer.from(payload.content).toString('base64');
     if (isHttpEvent(event)) {
       // Payload 2.0 carries cookies apart; other lists are joined.
       const { 'Set-Cookie': cookies, ...rest } = lists;
@@ -262,8 +269,8 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         headers[name] = values.join(', ');
       }
       return cookies === undefined
-        ? { statusCode: reply.status, headers, body, isBase64Encoded: false }
-        : { statusCode: reply.status, headers, cookies, body, isBase64Encoded: false };
+        ? { statusCode: reply.status, headers, body, isBase64Encoded }
+        : { statusCode: reply.status, headers, cookies, body, isBase64Encoded };
     }
     const multi: Record<string, readonly string[]> = {
       ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]])),
@@ -271,8 +278,8 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
     };
     if (event.requestContext?.elb === undefined) {
       return Object.keys(lists).length === 0
-        ? { statusCode: reply.status, headers, body, isBase64Encoded: false }
-        : { statusCode: reply.status, multiValueHeaders: multi, body, isBase64Encoded: false };
+        ? { statusCode: reply.status, headers, body, isBase64Encoded }
+        : { statusCode: reply.status, multiValueHeaders: multi, body, isBase64Encoded };
     }
     // ALB answers with a status text, and with multi-value headers when they are on; without
     // them a header goes out once, so only the last value of a list is sent.
@@ -283,7 +290,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         statusDescription,
         multiValueHeaders: multi,
         body,
-        isBase64Encoded: false,
+        isBase64Encoded,
       };
     }
     for (const [name, values] of Object.entries(lists)) {
@@ -292,6 +299,6 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         headers[name] = last;
       }
     }
-    return { statusCode: reply.status, statusDescription, headers, body, isBase64Encoded: false };
+    return { statusCode: reply.status, statusDescription, headers, body, isBase64Encoded };
   }
 }

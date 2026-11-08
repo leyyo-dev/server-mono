@@ -44,6 +44,7 @@ import {
 } from '@leyyo/common-http';
 import {
   Controller,
+  Download,
   errorReply,
   faasCall,
   HTTP_REQUEST,
@@ -52,6 +53,7 @@ import {
   HttpRouter,
   httpServer,
   HttpServerHost,
+  httpDownload,
   MemoryHttpProvider,
   parseQuery,
   readBody,
@@ -816,5 +818,112 @@ describe('[1.11] reserved path', () => {
       '/orders-api/leyyoish',
       '/orders-api/graphql',
     ]);
+  });
+});
+
+class SearchFilter {
+  @Field('text') status!: string;
+  @Field('text | undefined') city?: string;
+}
+
+class SearchInput {
+  @Field(SearchFilter) filter!: SearchFilter;
+  @Field('List<text>') tags!: string[];
+}
+
+@Controller({ path: '/search' })
+class SearchController {
+  @Get()
+  @Input(SearchInput)
+  @Output(SearchInput)
+  find(input: SearchInput): SearchInput {
+    return input;
+  }
+}
+
+describe('[1.12] nested query', () => {
+  it('[1.12.1] query: nested turns brackets and dots into objects and lists', async () => {
+    const memory = MemoryHttpProvider.create().http({ query: 'nested' }).attach();
+    httpServer.mount({ controllers: [SearchController] });
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/search?filter[status]=open&filter.city=izmir&tags[]=a&tags[]=b',
+    });
+    expect(reply.body).toEqual({ filter: { status: 'open', city: 'izmir' }, tags: ['a', 'b'] });
+  });
+
+  it('[1.12.2] a prototype key of the query is never set', async () => {
+    const memory = MemoryHttpProvider.create().http({ query: 'nested' }).attach();
+    httpServer.mount({ controllers: [SearchController] });
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/search?filter[status]=open&__proto__[polluted]=1&tags=a',
+    });
+    expect(reply.status).toBe(200);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+});
+
+interface Invoice {
+  readonly no: number;
+  readonly pdf: Uint8Array;
+}
+
+@Controller({ path: '/files' })
+class FileController {
+  @Get('/report')
+  @Download({ fileName: 'rapor ş.csv', contentType: 'text/csv' })
+  report(): string {
+    return 'a,b';
+  }
+
+  @Get('/invoice')
+  @Download({
+    fileName: (r: Invoice) => `invoice-${String(r.no)}.pdf`,
+    content: (r: Invoice) => r.pdf,
+    contentType: 'application/pdf',
+    isInline: true,
+  })
+  invoice(): Invoice {
+    return { no: 7, pdf: new Uint8Array([37, 80, 68, 70]) };
+  }
+
+  @Get('/export')
+  export(_input: unknown, ctx?: HandlerContext): Uint8Array {
+    if (ctx !== undefined) {
+      httpDownload.attach(ctx, { fileName: `export-${String(3)}.bin` });
+    }
+    return new Uint8Array([1, 2, 3]);
+  }
+}
+
+describe('[1.13] downloads', () => {
+  function files(): MemoryHttpProvider {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [FileController] });
+    return memory;
+  }
+
+  it('[1.13.1] @Download with a fixed name sends the text as a file, the name encoded', async () => {
+    const reply = await files().inject({ method: 'GET', path: '/files/report' });
+    expect(reply.body).toBe('a,b');
+    expect(reply.contentType).toBe('text/csv');
+    expect(reply.headers['Content-Disposition']).toBe(
+      `attachment; filename="rapor ?.csv"; filename*=UTF-8''rapor%20%C5%9F.csv`,
+    );
+  });
+
+  it('[1.13.2] the name and the bytes can come from the result of the method', async () => {
+    const reply = await files().inject({ method: 'GET', path: '/files/invoice' });
+    expect(reply.body).toEqual(new Uint8Array([37, 80, 68, 70]));
+    expect(reply.contentType).toBe('application/pdf');
+    expect(reply.headers['Content-Disposition']).toBe('inline; filename=invoice-7.pdf');
+  });
+
+  it('[1.13.3] httpDownload.attach names the file inside the handler; bytes default to octet-stream', async () => {
+    const reply = await files().inject({ method: 'GET', path: '/files/export' });
+    expect(reply.body).toEqual(new Uint8Array([1, 2, 3]));
+    expect(reply.contentType).toBe('application/octet-stream');
+    expect(reply.headers['Content-Disposition']).toBe('attachment; filename=export-3.bin');
   });
 });

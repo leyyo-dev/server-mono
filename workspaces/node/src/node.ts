@@ -63,7 +63,7 @@ function write(res: ServerResponse, reply: HttpReply): void {
   }
   res
     .writeHead(reply.status, { ...replyHeaders(reply), 'Content-Type': payload.contentType })
-    .end(payload.text);
+    .end(payload.content);
 }
 
 /**

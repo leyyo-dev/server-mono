@@ -15,11 +15,6 @@
 - [13][acc] Add `@leyyo/server-scaleway`: Serverless Containers
 - [14][acc] Add `@leyyo/server-ibm`: Code Engine
 
-## Not ported from the legacy middleware
-
-- [15][low] Support nested `qs`-style queries (`a[b]=1`) in `parseQuery` when a real need comes;
-  filters go in the body of `POST .../filter`
-
 ## Reserved `/leyyo/` prefix
 
 - [16][mid] Refuse the `leyyo` FQN scope outside Leyyo's packages, in leyyo/common-mono:

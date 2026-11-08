@@ -57,24 +57,29 @@ export interface HttpReply {
   readonly stream?: HttpReplyStream;
 }
 
-/** What a provider writes for a reply: the media type and the bytes as text. */
+/** What a provider writes for a reply: the media type and the content, text or bytes. */
 export interface HttpReplyPayload {
   readonly contentType: string;
-  readonly text: string;
+  /** Text, or bytes (a file to download) that the provider writes as they are. */
+  readonly content: string | Uint8Array;
 }
 
 /**
- * The body of a reply as providers write it: the handler's text with its own media type, or the
- * JSON of the body; `undefined` when the reply has no body.
+ * The body of a reply as providers write it: bytes as they are (`application/octet-stream` unless
+ * the handler set a media type), the handler's text with its own media type, or the JSON of the
+ * body; `undefined` when the reply has no body.
  */
 export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
   if (reply.body === undefined) {
     return undefined;
   }
-  if (reply.contentType !== undefined && typeof reply.body === 'string') {
-    return { contentType: reply.contentType, text: reply.body };
+  if (reply.body instanceof Uint8Array) {
+    return { contentType: reply.contentType ?? 'application/octet-stream', content: reply.body };
   }
-  return { contentType: 'application/json; charset=utf-8', text: JSON.stringify(reply.body) };
+  if (reply.contentType !== undefined && typeof reply.body === 'string') {
+    return { contentType: reply.contentType, content: reply.body };
+  }
+  return { contentType: 'application/json; charset=utf-8', content: JSON.stringify(reply.body) };
 }
 
 /**
@@ -134,7 +139,16 @@ export interface HttpServerOptions {
   readonly cors?: CorsOptions;
   /** Security headers on every answer, by helmet; off by default. */
   readonly securityHeaders?: SecurityHeadersOptions;
+  /**
+   * How the query is read: `flat` (default) keeps every key as it is (`a[b]` is one key), `nested`
+   * turns brackets and dots into objects and lists by `qs` (`a[b]=1&c[]=2` → `{ a: { b: '1' }, c:
+   * ['2'] }`) before the input is built. Filters go in the body of `POST .../filter` anyway.
+   */
+  readonly query?: HttpQueryMode;
 }
+
+/** How the query of a request is read: as flat keys, or nested by `qs`. */
+export type HttpQueryMode = 'flat' | 'nested';
 
 /** Options an HTTP server setup collects, by setup method. */
 export interface HttpServerSetupOptions {
@@ -167,6 +181,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly contextPath: string;
   readonly bodyLimitBytes: number;
   readonly uploadLimitBytes: number;
+  /** How the query is read (`HttpServerOptions.query`). */
+  readonly queryMode: HttpQueryMode;
   /**
    * Whether the server hands protocol upgrades on (`addUpgrade`): the servers on `node:http` do,
    * function platforms do not.
@@ -196,6 +212,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.contextPath = contextPath === false ? '' : `/${contextPath}`;
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
+    this.queryMode = options.query ?? 'flat';
     this._cors = options.cors === undefined ? undefined : new CorsPolicy(options.cors);
     this._security =
       options.securityHeaders === undefined
