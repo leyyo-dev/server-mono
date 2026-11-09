@@ -149,7 +149,7 @@ function isReserved(path: string): boolean {
  * @param target - The controller's member or the API that added the route, for the error.
  * @param owner - The controller class; a route of a class whose FQN starts with `leyyo.` is
  * Leyyo's own. A route without a class (`addRoute`) is never Leyyo's.
- * @throws {DeveloperError} `leyyo.server.reserved-path`.
+ * @throws {DeveloperError} `leyyo.http.reserved-path`.
  */
 function checkReserved(
   below: string,
@@ -162,7 +162,7 @@ function checkReserved(
     return;
   }
   throw setupError(
-    'leyyo.server.reserved-path',
+    'leyyo.http.reserved-path',
     `${route.method} ${route.path} of ${target} is under ${RESERVED_PREFIX}/, which is reserved for the endpoints of Leyyo; move the route`,
     { path: route.path, method: route.method, target },
   );
@@ -209,7 +209,7 @@ export class HttpServer {
    * Called before the server starts; its path is full, context path included.
    * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints).
    * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
-   * `leyyo.server.reserved-path` for a path under `/leyyo/`,
+   * `leyyo.http.reserved-path` for a path under `/leyyo/`,
    * `leyyo.http.duplicate-route` for a route added already.
    */
   addRoute(route: HttpProviderRoute): void {
@@ -248,7 +248,7 @@ export class HttpServer {
    * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
    * whose path below the context path is under `/leyyo/` is refused unless its controller is
    * Leyyo's (its FQN starts with `leyyo.`).
-   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.server.reserved-path`,
+   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`,
    * `leyyo.http.duplicate-route`,
    * `leyyo.http.unknown-path-param`, and the errors of `compileHandler`.
    */

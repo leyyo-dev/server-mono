@@ -26,7 +26,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - `/leyyo/` below the context path is Leyyo's (leyyo/common-mono `docs/hooks.md`, section 1;
   refused for other controllers since 2026-11-08).
   `HttpServer` checks it once for every provider, in `mount` (controllers) and `addRoute`
-  (routes without a class): `leyyo.server.reserved-path` unless the controller's FQN starts with
+  (routes without a class): `leyyo.http.reserved-path` unless the controller's FQN starts with
   `leyyo.`. A Leyyo package that serves a controller there gives it an FQN in its own scope
   (`@Fqn('leyyo.{area}.{Name}Controller')`); it never registers a route without a class there.
 

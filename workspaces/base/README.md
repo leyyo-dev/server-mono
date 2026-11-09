@@ -158,7 +158,7 @@ context: middleware and handlers read them through the handler context,
 `/leyyo/` is reserved for the endpoints Leyyo defines (`/leyyo/scheduler/...`,
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,
 `/orders-api/leyyo/...` is Leyyo's, while `/leyyoish` and `/api/leyyo` (without that context path)
-are the application's. The start fails with `DeveloperError` `leyyo.server.reserved-path` for a
+are the application's. The start fails with `DeveloperError` `leyyo.http.reserved-path` for a
 route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`; a route
 added with `httpServer.addRoute` is never Leyyo's.
 

@@ -735,7 +735,7 @@ describe('[1.11] reserved path', () => {
   it('[1.11.1] a controller of the application under /leyyo/ stops the start, /leyyo itself too', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => httpServer.mount({ controllers: [appController('/leyyo/x')] }));
-    expect(error.code).toBe('leyyo.server.reserved-path');
+    expect(error.code).toBe('leyyo.http.reserved-path');
     expect(error.params).toMatchObject({
       path: '/orders-api/leyyo/x',
       method: 'GET',
@@ -744,7 +744,7 @@ describe('[1.11] reserved path', () => {
     for (const path of ['/leyyo', '/leyyo/', '/Leyyo/x']) {
       httpServer.$testReset();
       expect(thrown(() => httpServer.mount({ controllers: [appController(path)] })).code).toBe(
-        'leyyo.server.reserved-path',
+        'leyyo.http.reserved-path',
       );
     }
   });
@@ -759,7 +759,7 @@ describe('[1.11] reserved path', () => {
   it('[1.11.3] the context path shifts the prefix: /leyyo/ is below it', () => {
     MemoryHttpProvider.create().http({ contextPath: 'api' }).attach();
     expect(thrown(() => httpServer.mount({ controllers: [appController('/leyyo')] })).code).toBe(
-      'leyyo.server.reserved-path',
+      'leyyo.http.reserved-path',
     );
     httpServer.$testReset();
     provider.$testClear('http-server');
@@ -793,7 +793,7 @@ describe('[1.11] reserved path', () => {
     expect(reply.body).toBe('leyyo');
     httpServer.$testReset();
     expect(thrown(() => httpServer.mount({ controllers: [AcmeController] })).code).toBe(
-      'leyyo.server.reserved-path',
+      'leyyo.http.reserved-path',
     );
   });
 
@@ -802,7 +802,7 @@ describe('[1.11] reserved path', () => {
     const error = thrown(() => {
       httpServer.addRoute(route('/orders-api/leyyo/graphql'));
     });
-    expect(error.code).toBe('leyyo.server.reserved-path');
+    expect(error.code).toBe('leyyo.http.reserved-path');
     expect(error.params).toMatchObject({
       path: '/orders-api/leyyo/graphql',
       method: 'POST',
@@ -812,7 +812,7 @@ describe('[1.11] reserved path', () => {
       thrown(() => {
         httpServer.addRoute(route('/orders-api/leyyo'));
       }).code,
-    ).toBe('leyyo.server.reserved-path');
+    ).toBe('leyyo.http.reserved-path');
     httpServer.addRoute(route('/orders-api/leyyoish'));
     httpServer.addRoute(route('/orders-api/graphql'));
     expect(httpServer.routes.map((r) => r.path)).toEqual([
