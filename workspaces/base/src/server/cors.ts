@@ -40,7 +40,10 @@ export class CorsPolicy {
       throw new DeveloperError(
         'leyyo.http.cors-credentials-any-origin',
         "CORS credentials need named origins, not '*'",
-        {},
+        {
+          hint: "Browsers refuse a credentialed answer whose Access-Control-Allow-Origin is '*'; credentials need the origins named.",
+          fix: "Name the origins: .http({ cors: { origins: ['https://app.example.com'], credentials: true } }), or leave credentials out for '*'.",
+        },
       );
     }
     this._options = options;

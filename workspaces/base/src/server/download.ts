@@ -45,13 +45,21 @@ class HttpDownloadImpl implements HttpDownload {
       throw new DeveloperError(
         'leyyo.http.download.no-answer',
         'A file is sent only in an HTTP call',
-        { fileName: options.fileName },
+        {
+          fileName: options.fileName,
+          hint: 'httpDownload.attach sets the headers of the HTTP answer of ctx; a call that came another way (a job, a consumer, GraphQL) has none.',
+          fix: 'Call it only in a handler of an HTTP route (@Get, @Post, ...), or use @Download({ fileName, contentType }) on the route method.',
+        },
       );
     }
     if (options.fileName.trim() === '') {
       throw new DeveloperError(
         'leyyo.http.download.no-file-name',
         'A file to download needs a name',
+        {
+          hint: 'The name goes into Content-Disposition; the browser saves the file under it.',
+          fix: "Give a non-empty fileName: httpDownload.attach(ctx, { fileName: 'report.csv', contentType: 'text/csv' }).",
+        },
       );
     }
     control.setHeader(

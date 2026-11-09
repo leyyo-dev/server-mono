@@ -164,7 +164,13 @@ function checkReserved(
   throw setupError(
     'leyyo.http.reserved-path',
     `${route.method} ${route.path} of ${target} is under ${RESERVED_PREFIX}/, which is reserved for the endpoints of Leyyo; move the route`,
-    { path: route.path, method: route.method, target },
+    {
+      path: route.path,
+      method: route.method,
+      target,
+      hint: `Paths under ${RESERVED_PREFIX}/ belong to the endpoints of Leyyo (health, metrics, ...); a route of the application there could hide one of them.`,
+      fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics').`,
+    },
   );
 }
 
@@ -218,7 +224,11 @@ export class HttpServer {
       throw setupError(
         'leyyo.http.no-server',
         `${route.method} ${route.path} needs an HTTP server; attach one, e.g. FastifyProvider.create().attach()`,
-        { route: `${route.method} ${route.path}` },
+        {
+          route: `${route.method} ${route.path}`,
+          hint: 'httpServer.addRoute hands the route to the HTTP server provider, which must exist when the route is added.',
+          fix: 'Attach an HTTP server before adding routes: FastifyProvider.create().attach() (or NodeHttpProvider, ExpressProvider).',
+        },
       );
     }
     const own = server.contextPath;
@@ -235,6 +245,8 @@ export class HttpServer {
         `${route.method} ${route.path} is added twice`,
         {
           route: `${route.method} ${route.path}`,
+          hint: 'A method and a path find one handler; a second route of the same shape would never be reached.',
+          fix: 'Add each route once, or give the second one another path or method.',
         },
       );
     }
@@ -262,7 +274,11 @@ export class HttpServer {
         throw setupError(
           'leyyo.http.no-server',
           'There are controllers but no HTTP server; attach one, e.g. FastifyProvider.create().attach()',
-          { controllers: controllers.map((c) => c.name) },
+          {
+            controllers: controllers.map((c) => c.name),
+            hint: 'The routes of the controllers are served by an HTTP server provider; without one they would never be reached.',
+            fix: "import { FastifyProvider } from '@leyyo/server-fastify';\nFastifyProvider.create().http({ contextPath: 'orders-api' }).attach();\nor NodeHttpProvider, ExpressProvider.",
+          },
         );
       }
       return undefined;
@@ -286,7 +302,12 @@ export class HttpServer {
           throw setupError(
             'leyyo.http.duplicate-route',
             `${route.method} ${fullPath} is served by both ${other} and ${where}`,
-            { route: `${route.method} ${fullPath}`, targets: [other, where] },
+            {
+              route: `${route.method} ${fullPath}`,
+              targets: [other, where],
+              hint: 'A method and a path find one handler; two handlers of the same route would leave it unclear which one answers.',
+              fix: `Give one of ${other} and ${where} another path or method, or remove one of them.`,
+            },
           );
         }
         known.set(shape, where);
@@ -378,6 +399,8 @@ export class HttpServer {
           field: e.params['field'],
           path: route.path,
           target: where,
+          hint: 'A @Path field is read from a parameter of the route path with the same name; this path has none.',
+          fix: `Add :${String(e.params['field'])} to the path of ${where}, or move the field to the query or the body (@Query, @Body).`,
         });
       }
       throw e;
@@ -465,6 +488,8 @@ export class HttpServer {
           new DeveloperError('leyyo.http.text-body', {
             target: mounted.route.member,
             path: mounted.fullPath,
+            hint: 'A handler that sets its own content type (setContentType, @Download) answers the bytes or the text of that type; an object has no form in it.',
+            fix: 'Return a string or bytes (Uint8Array, Buffer), e.g. return Buffer.from(csv); or leave the content type out to answer JSON.',
           }),
         ),
         headers,

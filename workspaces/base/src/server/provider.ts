@@ -216,7 +216,11 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       throw new DeveloperError(
         'leyyo.http.invalid-context-path',
         `The context path is a kebab-case name such as 'orders-api', not '${contextPath}'`,
-        { contextPath },
+        {
+          contextPath,
+          hint: 'The context path is the first segment of every route of the service (/orders-api/...), one kebab-case name without slashes.',
+          fix: "FastifyProvider.create().http({ contextPath: 'orders-api' }), or leave contextPath out to serve at the root.",
+        },
       );
     }
     this.port = options.port ?? 8040;
@@ -281,14 +285,23 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       throw setupError(
         'leyyo.http.upgrade-unsupported',
         `The HTTP server ${this.label} cannot take protocol upgrades (WebSocket); run on a server of node:http (node, express, fastify)`,
-        { provider: this.label, path: upgrade.path },
+        {
+          provider: this.label,
+          path: upgrade.path,
+          hint: 'A protocol upgrade (WebSocket) takes the socket of node:http; a server without one (the cloud function providers) cannot hand it over.',
+          fix: 'Run the service on NodeHttpProvider, ExpressProvider or FastifyProvider, e.g. FastifyProvider.create().attach(), or leave the WebSocket server out of this deployment.',
+        },
       );
     }
     if (this._upgrades.has(upgrade.path)) {
       throw setupError(
         'leyyo.http.duplicate-upgrade',
         `The upgrades of ${upgrade.path} are taken already`,
-        { path: upgrade.path },
+        {
+          path: upgrade.path,
+          hint: 'The upgrades of a path go to one handler; a second one for the same path would never be reached.',
+          fix: "Give each WebSocket server its own path (e.g. '/ws/orders' and '/ws/chat'), or add the path once.",
+        },
       );
     }
     this._upgrades.set(upgrade.path, upgrade);

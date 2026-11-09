@@ -34,6 +34,8 @@ export class SecurityHeaders {
     if (failure !== undefined) {
       throw DeveloperError.from(failure, 'helmet refused the security header options', {
         $code: 'leyyo.http.security-headers',
+        hint: 'securityHeaders is true or the options of helmet; helmet checks them and refused these (the cause says which).',
+        fix: "Fix the option the cause names, as helmet's documentation gives it, e.g. .http({ securityHeaders: { frameguard: { action: 'deny' } } }), or use securityHeaders: true for helmet's defaults.",
       });
     }
     this.headers = Object.freeze(Object.fromEntries(headers));
