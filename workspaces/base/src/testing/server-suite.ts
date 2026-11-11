@@ -117,6 +117,13 @@ class SuiteApi {
   events(input: OrderIdDto): AsyncIterable<OrderDto> {
     return contract(input);
   }
+
+  // Without @Input the handler gets the request: a body of an unknown type as its bytes.
+  @Post('/scan')
+  @Status(200)
+  scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
+    return contract(input);
+  }
 }
 
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
@@ -183,6 +190,11 @@ class SuiteController extends SuiteApi {
       ctx?.find(HTTP_RESPONSE)?.setContentType('text/event-stream');
     }
     return this._items(input);
+  }
+
+  override scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
+    const isBytes = input.body instanceof Uint8Array;
+    return Promise.resolve({ size: isBytes ? input.body.length : -1, isBytes });
   }
 
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
@@ -500,6 +512,16 @@ export function serverSuite(
       }).toThrow(expect.objectContaining({ code: 'leyyo.http.duplicate-upgrade' }));
       expect(await upgradeTo(origin, '/suite/echo')).toMatch(/^HTTP\/1\.1 101 /);
       expect(await upgradeTo(origin, '/suite/other')).toMatch(/^HTTP\/1\.1 404 /);
+    });
+
+    it(`${id(1, 13)} a body of an unknown media type reaches the handler as its bytes`, async () => {
+      const scanned = await call('/orders/scan', {
+        method: 'POST',
+        headers: { 'content-type': 'application/grpc-web+proto' },
+        body: new Uint8Array([0, 0, 0, 0, 3, 1, 2, 3]),
+      });
+      expect(scanned.status).toBe(200);
+      expect(await scanned.json()).toEqual({ size: 8, isBytes: true });
     });
   });
 }

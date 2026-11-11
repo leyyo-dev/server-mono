@@ -107,6 +107,14 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
       this.upgrade(req, socket, head);
     });
     void this.native.register(multipart, { limits: { fileSize: this.uploadLimitBytes } });
+    // Any other body (a file, gRPC-Web) comes as its bytes, as `readBody` gives it on the others.
+    this.native.addContentTypeParser(
+      '*',
+      { parseAs: 'buffer', bodyLimit: this.bodyLimitBytes },
+      (_req, bytes, done) => {
+        done(null, new Uint8Array(bytes as Buffer));
+      },
+    );
     this.native.addContentTypeParser(
       'application/x-www-form-urlencoded',
       { parseAs: 'string', bodyLimit: this.bodyLimitBytes },
