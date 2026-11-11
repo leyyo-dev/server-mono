@@ -23,8 +23,8 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   /** Whether an invocation was answered; the platform runs one provider per process. */
   private _isWarm = false;
 
-  /** Registers a route; called for every route before `listen`. */
-  addRoute(route: HttpProviderRoute): void {
+  /** Registers a route with the framework, after `addRoute` checked it. */
+  protected mountRoute(route: HttpProviderRoute): void {
     this._router.add(route);
   }
 

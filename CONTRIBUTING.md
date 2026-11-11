@@ -25,10 +25,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - `/leyyo/` below the context path is Leyyo's (leyyo/common-mono `docs/hooks.md`, section 1;
   refused for other controllers since 2026-11-08).
-  `HttpServer` checks it once for every provider, in `mount` (controllers) and `addRoute`
-  (routes without a class): `leyyo.http.reserved-path` unless the controller's FQN starts with
-  `leyyo.`. A Leyyo package that serves a controller there gives it an FQN in its own scope
-  (`@Fqn('leyyo.{area}.{Name}Controller')`); it never registers a route without a class there.
+  `reservedPath` (`src/server/reserved-path.ts`) checks it in `HttpServer.mount` (controllers),
+  `HttpServer.addRoute`, and in the provider's own `addRoute` and `addUpgrade`, so a package that
+  hands a route to the provider directly is checked too: `leyyo.http.reserved-path` unless the
+  owner's FQN starts with `leyyo.`. A provider implements `mountRoute`; `addRoute` checks first.
+  A Leyyo package that serves a path there gives its class an FQN in its own scope
+  (`@Fqn('leyyo.{area}.{Name}Controller')`) and passes it as the route's `owner`.
 - Every error answer goes through `errorReply` (`src/server/errors.ts`): the handlers' errors
   and the providers' own (no route, a body that cannot be read). It asks the error filters
   (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers

@@ -159,8 +159,9 @@ context: middleware and handlers read them through the handler context,
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,
 `/orders-api/leyyo/...` is Leyyo's, while `/leyyoish` and `/api/leyyo` (without that context path)
 are the application's. The start fails with `DeveloperError` `leyyo.http.reserved-path` for a
-route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`; a route
-added with `httpServer.addRoute` is never Leyyo's.
+route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`. A route added
+with `httpServer.addRoute`, or handed to the provider directly (`addRoute`, `addUpgrade`), is
+checked the same way by its `owner`, the class that serves it; without one it is never Leyyo's.
 
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.

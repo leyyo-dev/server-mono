@@ -7,7 +7,6 @@ import {
   correlation,
   defineHost,
   DeveloperError,
-  getFqn,
   Injectable,
   logger,
   OnDrain,
@@ -44,6 +43,7 @@ import {
 } from './provider.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
+import { reservedPath } from './reserved-path.ts';
 import { HttpRouter } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
@@ -121,53 +121,6 @@ function shapeOf(method: HttpMethod, path: string): string {
   return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
 }
 
-/** Leyyo's own prefix below the context path: every endpoint Leyyo defines is under it. */
-const RESERVED_PREFIX = '/leyyo';
-
-/**
- * Whether a path below the context path is Leyyo's: `/leyyo` itself or under `/leyyo/`, in any
- * case (some frameworks route without it). `/leyyoish` and `/api/leyyo` are not.
- */
-function isReserved(path: string): boolean {
-  const lower = path.toLowerCase();
-  return lower === RESERVED_PREFIX || lower.startsWith(`${RESERVED_PREFIX}/`);
-}
-
-/**
- * Refuses a route of the application under Leyyo's prefix (`isReserved`), so it never collides
- * with an endpoint Leyyo defines (`/leyyo/scheduler/...`, `/leyyo/hooks/...`).
- * @param below - The route's path below the context path.
- * @param route - The method and the full path, for the error.
- * @param route.method - The HTTP method.
- * @param route.path - The full path, context path included.
- * @param target - The controller's member or the API that added the route, for the error.
- * @param owner - The controller class; a route of a class whose FQN starts with `leyyo.` is
- * Leyyo's own. A route without a class (`addRoute`) is never Leyyo's.
- * @throws {DeveloperError} `leyyo.http.reserved-path`.
- */
-function checkReserved(
-  below: string,
-  route: { readonly method: HttpMethod; readonly path: string },
-  target: string,
-  owner?: AnyClass,
-): void {
-  // The FQN is read only for a reserved path: reading a missing one fixes it as missing.
-  if (!isReserved(below) || (owner !== undefined && getFqn(owner)?.startsWith('leyyo.') === true)) {
-    return;
-  }
-  throw setupError(
-    'leyyo.http.reserved-path',
-    `${route.method} ${route.path} of ${target} is under ${RESERVED_PREFIX}/, which is reserved for the endpoints of Leyyo; move the route`,
-    {
-      path: route.path,
-      method: route.method,
-      target,
-      hint: `Paths under ${RESERVED_PREFIX}/ belong to the endpoints of Leyyo (health, metrics, ...); a route of the application there could hide one of them.`,
-      fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics').`,
-    },
-  );
-}
-
 /** Methods whose input comes from the query by default; the others read the body. */
 const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
 
@@ -227,13 +180,8 @@ export class HttpServer {
         },
       );
     }
-    const own = server.contextPath;
-    const path = joinPath(route.path);
-    const below =
-      own !== '' && (path === own || path.startsWith(`${own}/`))
-        ? path.slice(own.length) || '/'
-        : path;
-    checkReserved(below, route, 'httpServer.addRoute');
+    const below = reservedPath.belowOf(server.contextPath, joinPath(route.path));
+    reservedPath.check(below, route, 'httpServer.addRoute', route.owner);
     const shape = shapeOf(route.method, route.path);
     if (this._added.has(shape)) {
       throw setupError(
@@ -292,7 +240,7 @@ export class HttpServer {
         const fullPath = joinPath(server.contextPath, route.path);
         const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
-        checkReserved(route.path, { method: route.method, path: fullPath }, where, cls);
+        reservedPath.check(route.path, { method: route.method, path: fullPath }, where, cls);
         const other = known.get(shape);
         if (other !== undefined) {
           throw setupError(
@@ -312,6 +260,7 @@ export class HttpServer {
         const providerRoute: HttpProviderRoute = {
           method: route.method,
           path: fullPath,
+          owner: cls,
           handle: (request) => this._handle(mounted, request),
         };
         this._router.add(providerRoute);

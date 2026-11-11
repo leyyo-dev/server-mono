@@ -142,8 +142,8 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     });
   }
 
-  /** Registers a route; called for every route before `listen`. */
-  addRoute(route: HttpProviderRoute): void {
+  /** Registers a route with the framework, after `addRoute` checked it. */
+  protected mountRoute(route: HttpProviderRoute): void {
     this.native.route({
       method: route.method,
       url: route.path,

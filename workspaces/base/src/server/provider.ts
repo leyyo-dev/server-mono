@@ -1,7 +1,15 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { DeveloperError, provider, Provider, ProviderSetup, setupError } from '@leyyo/core';
+import {
+  type AnyClass,
+  DeveloperError,
+  provider,
+  Provider,
+  ProviderSetup,
+  setupError,
+} from '@leyyo/core';
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
+import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
@@ -106,6 +114,11 @@ export interface HttpProviderRoute {
   readonly method: HttpMethod;
   /** The full path with `:param` segments, context path included: `/orders-api/orders/:orderId`. */
   readonly path: string;
+  /**
+   * The class that serves it; only a class whose FQN starts with `leyyo.` may serve a path under
+   * `/leyyo/` (Leyyo's own endpoints). Without one the route is the application's.
+   */
+  readonly owner?: AnyClass;
   handle(request: HttpRequest): Promise<HttpReply>;
 }
 
@@ -116,6 +129,8 @@ export interface HttpProviderRoute {
 export interface HttpUpgrade {
   /** The full path, context path included: `/orders-api/ws`. */
   readonly path: string;
+  /** The class that serves it, as `HttpProviderRoute.owner`. */
+  readonly owner?: AnyClass;
   /** Takes over the socket; `head` is the first packet of the upgraded stream. */
   handle(request: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
@@ -282,10 +297,18 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * Hands the upgrades of a path to `upgrade.handle` (a WebSocket server); called before `listen`.
-   * @throws {DeveloperError} `leyyo.http.upgrade-unsupported` when the server cannot,
+   * The path below the context path must not be under `/leyyo/` unless its owner is Leyyo's.
+   * @throws {DeveloperError} `leyyo.http.reserved-path` for a path under `/leyyo/`,
+   * `leyyo.http.upgrade-unsupported` when the server cannot,
    * `leyyo.http.duplicate-upgrade` for a path taken already.
    */
   addUpgrade(upgrade: HttpUpgrade): void {
+    reservedPath.check(
+      reservedPath.belowOf(this.contextPath, upgrade.path),
+      { path: upgrade.path },
+      `${this.label}.addUpgrade`,
+      upgrade.owner,
+    );
     if (!this.supportsUpgrade) {
       throw setupError(
         'leyyo.http.upgrade-unsupported',
@@ -326,8 +349,23 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     found.handle(request, socket, head);
   }
 
-  /** Registers a route; called for every route before `listen`. */
-  abstract addRoute(route: HttpProviderRoute): void;
+  /**
+   * Registers a route; called for every route before `listen`. The path below the context path
+   * must not be under `/leyyo/` unless its owner is Leyyo's (`HttpProviderRoute.owner`).
+   * @throws {DeveloperError} `leyyo.http.reserved-path`.
+   */
+  addRoute(route: HttpProviderRoute): void {
+    reservedPath.check(
+      reservedPath.belowOf(this.contextPath, route.path),
+      route,
+      `${this.label}.addRoute`,
+      route.owner,
+    );
+    this.mountRoute(route);
+  }
+
+  /** Registers a route with the framework, after `addRoute` checked it. */
+  protected abstract mountRoute(route: HttpProviderRoute): void;
 
   /** Starts listening; the routes are registered by then. */
   abstract listen(): Promise<HttpAddress>;

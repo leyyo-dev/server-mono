@@ -22,7 +22,3 @@
   `@Fqn('leyyo.x.Y')` and `setFqn` accept any valid FQN), so the owner check of `HttpServer` only
   holds by convention. Core should refuse `leyyo.` FQNs outside Leyyo's packages (e.g. only for
   packages registered with `packageGuard` under `@leyyo/`).
-- [17][mid] Check the routes a package hands to the provider directly: `HttpServer.addRoute` is
-  checked, but `HttpServerProvider.addRoute` (as leyyo/doc-mono's OpenAPI documents call it,
-  through `provider.find(HttpServerProvider)`) and protocol upgrades (`addUpgrade`) skip the
-  check; their paths come from the application's options.

@@ -820,6 +820,31 @@ describe('[1.11] reserved path', () => {
       '/orders-api/graphql',
     ]);
   });
+
+  it('[1.11.6] a route handed to the provider directly is checked too; a Leyyo owner may', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    const error = thrown(() => {
+      memory.addRoute(route('/orders-api/leyyo/docs'));
+    });
+    expect(error.code).toBe('leyyo.http.reserved-path');
+    expect(error.params['path']).toBe('/orders-api/leyyo/docs');
+    expect(String(error.params['target'])).toMatch(/\.addRoute$/);
+    @Fqn('leyyo.server.test.DocsOwner')
+    class DocsOwner {}
+    memory.addRoute({ ...route('/orders-api/leyyo/docs'), owner: DocsOwner });
+    expect((await memory.inject({ method: 'POST', path: '/orders-api/leyyo/docs' })).status).toBe(
+      200,
+    );
+  });
+
+  it('[1.11.7] an upgrade under /leyyo/ is refused before anything else', () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    const error = thrown(() => {
+      memory.addUpgrade({ path: '/orders-api/leyyo/ws', handle: () => undefined });
+    });
+    expect(error.code).toBe('leyyo.http.reserved-path');
+    expect(error.params['method']).toBeUndefined();
+  });
 });
 
 class SearchFilter {

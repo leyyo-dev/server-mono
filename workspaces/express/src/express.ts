@@ -106,8 +106,8 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     });
   }
 
-  /** Registers a route; called for every route before `listen`. */
-  addRoute(route: HttpProviderRoute): void {
+  /** Registers a route with the framework, after `addRoute` checked it. */
+  protected mountRoute(route: HttpProviderRoute): void {
     this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
       void this._serve(route, req, res);
     });
