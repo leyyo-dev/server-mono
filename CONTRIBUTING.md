@@ -31,6 +31,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   owner's FQN starts with `leyyo.`. A provider implements `mountRoute`; `addRoute` checks first.
   A Leyyo package that serves a path there gives its class an FQN in its own scope
   (`@Fqn('leyyo.{area}.{Name}Controller')`) and passes it as the route's `owner`.
+  The `leyyo.` scope is not enforced by `@leyyo/core` (decided 2026-11-11): an application could
+  give its own class a `leyyo.` FQN, but that is not a security boundary (its code runs in the same
+  process anyway), and enforcing it would need the file of every class at decoration time. The
+  owner check only catches mistakes; a `leyyo.` FQN in an application is a review finding.
 - Every error answer goes through `errorReply` (`src/server/errors.ts`): the handlers' errors
   and the providers' own (no route, a body that cannot be read). It asks the error filters
   (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers
