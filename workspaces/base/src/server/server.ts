@@ -1,7 +1,6 @@
 import {
   type AnyClass,
   asl,
-  type BaseError,
   builtin,
   compileHandler,
   type CompileOptions,
@@ -436,9 +435,9 @@ export class HttpServer {
       },
     };
     const correlationHeaders: Record<string, string> = {};
-    // The call's context ends with `invoke`; its error answer is localized in it, in the language
-    // the call's middleware set (`callLanguage`).
-    let localize: (reply: HttpReply, error: BaseError) => HttpReply = localizeErrorReply;
+    // The call's context ends with `invoke`; `Content-Language` is read in it, the language the
+    // call's middleware set (`callLanguage`).
+    let localize: (reply: HttpReply) => HttpReply = localizeErrorReply;
     const read =
       this._provider?.queryMode === 'nested'
         ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
@@ -466,10 +465,7 @@ export class HttpServer {
     const replyHeaders: Record<string, string | readonly string[]> =
       cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
-      return localize(
-        { status: result.status, headers: replyHeaders, body: result.body },
-        result.error,
-      );
+      return localize({ status: result.status, headers: replyHeaders, body: result.body });
     }
     if (result.stream !== undefined) {
       const stream = encodeStream(

@@ -5,11 +5,9 @@ import {
   ContentTooLargeError,
   ErrorDef,
   errorTexts,
-  MultipleError,
   NotFoundError,
   toErrorResult,
   UnprocessableContentError,
-  type PublicError,
 } from '@leyyo/core';
 import type { HttpReply } from './provider.ts';
 
@@ -53,41 +51,25 @@ export class UploadTypeError extends UnprocessableContentError {}
 
 /**
  * The reply of an error that happened before a handler ran (no route, a body too large or
- * unreadable): the same public error body as the handlers' errors, its message in the default
- * language (`localizeErrorReply`). Providers use it.
+ * unreadable): the same error body as the handlers' errors (`ErrorResponse` of `@leyyo/core`), its
+ * message in the language of the running call, else the default one. Providers use it.
  */
 export function errorReply(error: BaseError): HttpReply {
   const result = toErrorResult(error);
   if (result.ok) {
     return { status: 500, headers: {}, body: result.body };
   }
-  return localizeErrorReply({ status: result.status, headers: {}, body: result.body }, error);
+  return localizeErrorReply({ status: result.status, headers: {}, body: result.body });
 }
 
 /**
- * An error reply with its message, and the messages of its items, in the language of the running
- * call (`errorTexts.localize`) and `Content-Language` when the process has error texts. 5xx
- * replies hide their message and stay as they are.
+ * An error reply with `Content-Language` when the process has error texts: the core wrote its
+ * message, and its items', in the language of the call (`toErrorResult`). 5xx replies hide their
+ * message and stay as they are.
  */
-export function localizeErrorReply(reply: HttpReply, error: BaseError): HttpReply {
-  if (reply.status >= 500 || typeof reply.body !== 'object' || reply.body === null) {
+export function localizeErrorReply(reply: HttpReply): HttpReply {
+  if (reply.status >= 500 || errorTexts.source === undefined) {
     return reply;
   }
-  const body = { ...(reply.body as PublicError), ...localized(error, reply.body as PublicError) };
-  return errorTexts.source === undefined
-    ? { ...reply, body }
-    : { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.value }, body };
-}
-
-/** The message of `error` in the call's language, and its items' when the body lists them. */
-function localized(error: BaseError, json: PublicError): Pick<PublicError, 'message' | 'items'> {
-  const message = errorTexts.localize(error);
-  if (!(error instanceof MultipleError) || json.items === undefined) {
-    return { message };
-  }
-  const items = json.items.map((item, index) => {
-    const inner = error.items[index];
-    return inner === undefined ? item : { ...item, ...localized(inner, item) };
-  });
-  return { message, items };
+  return { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.value } };
 }

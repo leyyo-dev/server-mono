@@ -300,7 +300,7 @@ describe('[1.2] server', () => {
     expect((await memory.inject({ method: 'GET', path: '/orders-api/orders/x' })).status).toBe(422);
     expect(await memory.inject({ method: 'GET', path: '/orders-api/nothing' })).toMatchObject({
       status: 404,
-      body: { name: 'RouteNotFoundError' },
+      body: { name: 'leyyo.http.RouteNotFoundError' },
     });
   });
 
@@ -409,7 +409,7 @@ describe('[1.4] dispatch', () => {
       files: {},
     });
     expect(missing.status).toBe(404);
-    expect(missing.body).toMatchObject({ name: 'RouteNotFoundError' });
+    expect(missing.body).toMatchObject({ name: 'leyyo.http.RouteNotFoundError' });
   });
 
   it('[1.4.2] answers a route added with addRoute, through the provider and dispatch alike', async () => {
@@ -486,9 +486,9 @@ describe('[1.5] correlation header', () => {
     });
     expect(reply.status).toBe(409);
     expect(reply.headers['Correlation-Id']).toBeUndefined();
-    const body = reply.body as { correlationId?: unknown };
-    expect(typeof body.correlationId).toBe('string');
-    expect(body.correlationId).not.toBe('abc-123');
+    const body = reply.body as { correlation?: unknown };
+    expect(typeof body.correlation).toBe('string');
+    expect(body.correlation).not.toBe('abc-123');
   });
 });
 

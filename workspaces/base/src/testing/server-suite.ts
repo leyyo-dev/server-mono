@@ -302,11 +302,15 @@ export function serverSuite(
     it(`${id(1, 3)} errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
       const locked = await call('/orders/13');
       expect(locked.status).toBe(409);
-      expect(await locked.json()).toMatchObject({ name: 'OrderLockedError' });
+      const lockedBody = (await locked.json()) as Record<string, unknown>;
+      expect(lockedBody).toMatchObject({ name: 'OrderLockedError' });
+      // The standard body: the time and the services next to the error.
+      expect(typeof lockedBody['time']).toBe('number');
+      expect(Array.isArray(lockedBody['services'])).toBe(true);
       const missing = await call('/nothing');
       expect(missing.status).toBe(404);
       expect(await missing.json()).toMatchObject({
-        name: 'RouteNotFoundError',
+        name: 'leyyo.http.RouteNotFoundError',
       });
       const post = (body: string) =>
         call('/orders', {
@@ -317,12 +321,12 @@ export function serverSuite(
       const broken = await post('{"title":');
       expect(broken.status).toBe(400);
       if (options.isJsonRefusedByPlatform !== true) {
-        expect(await broken.json()).toMatchObject({ name: 'InvalidBodyError' });
+        expect(await broken.json()).toMatchObject({ name: 'leyyo.http.InvalidBodyError' });
       }
       const large = await post(JSON.stringify({ title: 'x'.repeat(500) }));
       expect(large.status).toBe(413);
       expect(await large.json()).toMatchObject({
-        name: 'BodyTooLargeError',
+        name: 'leyyo.http.BodyTooLargeError',
       });
     });
 
