@@ -1,6 +1,6 @@
 import {
+  asl,
   BadRequestError,
-  type BaseError,
   callLanguage,
   ContentTooLargeError,
   ErrorDef,
@@ -9,7 +9,8 @@ import {
   toErrorResult,
   UnprocessableContentError,
 } from '@leyyo/core';
-import type { HttpReply } from './provider.ts';
+import { httpErrorFilters, type HttpErrorCase, type HttpErrorFilter } from './error-filters.ts';
+import type { HttpReply, HttpRequest } from './provider.ts';
 
 /** No route has the method and the path. */
 @ErrorDef({
@@ -49,19 +50,53 @@ export class UploadTooLargeError extends ContentTooLargeError {}
 })
 export class UploadTypeError extends UnprocessableContentError {}
 
+/** Where an error is answered. */
+export interface ErrorReplyOptions {
+  /** The request of the route's call; a provider's own errors have none. */
+  readonly request?: HttpRequest;
+  /** The filters of the route and its controller, asked before the application's. */
+  readonly filters?: readonly HttpErrorFilter[];
+  /**
+   * `false` answers the standard body without asking a filter: an error event of a stream whose
+   * status and headers are gone already.
+   */
+  readonly isFiltered?: boolean;
+}
+
+/** A status text holds visible ASCII and spaces only; anything else is never written. */
+const STATUS_TEXT = /^[\x20-\x7e]+$/;
+
 /**
- * The reply of an error that happened before a handler ran (no route, a body too large or
- * unreadable): the same error body as the handlers' errors (`ErrorResponse` of `@leyyo/core`), its
- * message in the language of the running call, else the default one. Providers use it.
+ * The reply of an error, for every error the server answers: the errors of a route's call and
+ * those outside it (no route, a body too large or unreadable). The error filters are asked first
+ * (`own`, then the application's, `httpErrorFilters`); without an answer from them it is the
+ * standard one: the status of the error, its name as the status text (`404
+ * leyyo.http.RouteNotFoundError`, written by HTTP/1.1 only), and the body `ErrorResponse` of
+ * `@leyyo/core`, its message in the language of the running call, else the default one. Call it in
+ * the call's context. Providers use it.
  */
-export function errorReply(error: BaseError): HttpReply {
-  const result = toErrorResult(error);
+export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): HttpReply {
+  const result = toErrorResult(thrown, asl.correlationId);
   if (result.ok) {
     return { status: 500, headers: {}, body: result.body };
   }
-  return localizeErrorReply({ status: result.status, headers: {}, body: result.body });
+  const standard = localizeErrorReply({
+    status: result.status,
+    headers: {},
+    body: result.body,
+    ...(STATUS_TEXT.test(result.body.name) ? { statusText: result.body.name } : {}),
+  });
+  if (options.isFiltered === false) {
+    return standard;
+  }
+  const errorCase: HttpErrorCase = {
+    error: result.error,
+    standard,
+    body: result.body,
+    ...(options.request === undefined ? {} : { request: options.request }),
+  };
+  return httpErrorFilters.answer(errorCase, options.filters) ?? standard;
 }
-
 /**
  * An error reply with `Content-Language` when the process has error texts: the core wrote its
  * message, and its items', in the language of the call (`toErrorResult`). 5xx replies hide their

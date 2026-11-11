@@ -1,5 +1,4 @@
 import { Readable, pipeline, type Writable } from 'node:stream';
-import { BaseError } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import type { HttpReply } from './provider.ts';
 
@@ -71,7 +70,7 @@ async function* encode(
       throw e;
     }
     // The status is gone already; the client learns of the failure from the last event.
-    yield `event: error\ndata: ${JSON.stringify(errorReply(BaseError.cast(e)).body)}\n\n`;
+    yield `event: error\ndata: ${JSON.stringify(errorReply(e, { isFiltered: false }).body)}\n\n`;
   }
 }
 
@@ -97,7 +96,7 @@ export async function bufferReply(reply: HttpReply): Promise<HttpReply> {
       text += chunk;
     }
   } catch (e) {
-    return errorReply(BaseError.cast(e));
+    return errorReply(e);
   }
   return {
     status: reply.status,

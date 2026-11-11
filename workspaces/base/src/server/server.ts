@@ -31,13 +31,8 @@ import {
   type HttpRoute,
   type HttpSource,
 } from '@leyyo/common-http';
-import {
-  errorReply,
-  localizeErrorReply,
-  RouteNotFoundError,
-  UploadTooLargeError,
-  UploadTypeError,
-} from './errors.ts';
+import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
+import { errorReply, RouteNotFoundError, UploadTooLargeError, UploadTypeError } from './errors.ts';
 import { faasCall } from './faas-call.ctx.ts';
 import { httpCall } from './http-call.ctx.ts';
 import type { FunctionRequest } from './function.ts';
@@ -186,6 +181,8 @@ interface MountedRoute {
   readonly sources: readonly FieldSource[];
   readonly defaultSource: HttpSource;
   readonly plan: ReturnType<typeof compileHandler>;
+  /** The error filters of the route, then of its controller (`@ErrorFilter`). */
+  readonly filters: readonly HttpErrorFilter[];
 }
 
 /**
@@ -385,6 +382,7 @@ export class HttpServer {
       sources,
       defaultSource,
       plan: compileHandler(cls, route.member, options),
+      filters: httpErrorFilters.ofRoute(cls, route.member),
     };
   }
 
@@ -435,16 +433,18 @@ export class HttpServer {
       },
     };
     const correlationHeaders: Record<string, string> = {};
-    // The call's context ends with `invoke`; `Content-Language` is read in it, the language the
-    // call's middleware set (`callLanguage`).
-    let localize: (reply: HttpReply) => HttpReply = localizeErrorReply;
+    // The call's context ends with `invoke`; the error answer is made in it (the filters read the
+    // context, `Content-Language` the language the call's middleware set: `callLanguage`).
+    const answerError = (thrown: unknown): HttpReply =>
+      errorReply(thrown, { request, filters: mounted.filters });
+    let inCall = answerError;
     const read =
       this._provider?.queryMode === 'nested'
         ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
         : request;
     const raw = mounted.route.inputClass === undefined ? read : inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
-      localize = asl.bind(localizeErrorReply);
+      inCall = asl.bind(answerError);
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
         asl.setCorrelationId(given);
@@ -465,7 +465,8 @@ export class HttpServer {
     const replyHeaders: Record<string, string | readonly string[]> =
       cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
-      return localize({ status: result.status, headers: replyHeaders, body: result.body });
+      const reply = inCall(result.error);
+      return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
     }
     if (result.stream !== undefined) {
       const stream = encodeStream(
@@ -480,7 +481,7 @@ export class HttpServer {
     const body = result.body;
     if (contentType !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) {
       return {
-        ...errorReply(
+        ...inCall(
           new DeveloperError('leyyo.http.text-body', {
             target: mounted.route.member,
             path: mounted.fullPath,

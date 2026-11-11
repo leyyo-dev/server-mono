@@ -56,6 +56,9 @@ function write(res: ServerResponse, reply: HttpReply): void {
     pipeStream(reply.stream, res);
     return;
   }
+  if (reply.statusText !== undefined) {
+    res.statusMessage = reply.statusText;
+  }
   const payload = replyPayload(reply);
   if (payload === undefined) {
     res.writeHead(reply.status, replyHeaders(reply)).end();

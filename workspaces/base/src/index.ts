@@ -26,8 +26,17 @@ export {
   type StreamFormat,
 } from './server/stream.ts';
 export {
+  ErrorFilter,
+  httpErrorFilters,
+  problemJsonFilter,
+  type HttpErrorCase,
+  type HttpErrorFilter,
+  type HttpErrorFilters,
+} from './server/error-filters.ts';
+export {
   BodyTooLargeError,
   errorReply,
+  type ErrorReplyOptions,
   localizeErrorReply,
   InvalidBodyError,
   RouteNotFoundError,

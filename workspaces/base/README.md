@@ -170,4 +170,22 @@ In tests, `MemoryHttpProvider` answers requests without a network:
 
 Every error answers the same body, `ErrorResponse` of `@leyyo/core`: `name` (the FQN of the error's class, or its name without one), `message` in the caller's language, `params`, `items` (the errors of a `MultipleError`, one level), `time` (UTC epoch milliseconds), `correlation` and `services` (the service that threw it first, the one that answered last; `ERRORS_SERVICES_MAX` shortens it, `0` leaves it out). A 5xx answers `InternalError` with no details.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the error body of errors that happen before a handler runs (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+The name of the error is also the status text of the answer, `HTTP/1.1 404 leyyo.http.RouteNotFoundError`, so a log tells the error without the body; HTTP/2, HTTP/3 and the function platforms have no status text, so a client always reads the name from the body.
+
+An application changes the error answer with error filters. A filter takes the error as it is and the standard answer, and gives an answer or `undefined` to let the next one answer; the standard answer is the last. It runs synchronously in the context of the call (`asl`, `callLanguage`); one that throws is logged and skipped. The route's filters are asked first, then its controller's, then the application's, which also see the errors outside a route (no route, a body that cannot be read):
+
+```ts
+import { ErrorFilter, httpErrorFilters, problemJsonFilter, type HttpErrorFilter } from '@leyyo/server';
+
+// RFC 9457 for the whole application: application/problem+json with type, status, detail, instance.
+httpErrorFilters.add(problemJsonFilter);
+
+const lockedAs423: HttpErrorFilter = ({ error, standard }) =>
+  error instanceof OrderLockedError ? { ...standard, status: 423 } : undefined;
+
+@Controller()
+@ErrorFilter(lockedAs423) // every route of the controller; on a method, that route only
+class OrderController extends OrderApi { ... }
+```
+
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

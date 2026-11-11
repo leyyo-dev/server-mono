@@ -41,6 +41,11 @@ export interface FaasRequest {
 /** What the server answers; providers write it with their framework. */
 export interface HttpReply {
   readonly status: number;
+  /**
+   * The status text instead of the standard one (`404 leyyo.http.RouteNotFoundError` of an error
+   * answer); only HTTP/1.1 has one, and only the providers of a Node.js server write it.
+   */
+  readonly statusText?: string;
   /** A list only for headers that are sent once per value: `Set-Cookie`. */
   readonly headers: Readonly<Record<string, string | readonly string[]>>;
   /** JSON-ready data, or the text of `contentType`; `undefined` sends no body. */

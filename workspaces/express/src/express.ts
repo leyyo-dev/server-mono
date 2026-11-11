@@ -49,6 +49,9 @@ function headersOf(req: Request): Record<string, string> {
 
 function write(res: Response, reply: HttpReply): void {
   res.status(reply.status);
+  if (reply.statusText !== undefined) {
+    res.statusMessage = reply.statusText;
+  }
   for (const [name, value] of Object.entries(reply.headers)) {
     res.setHeader(name, value);
   }

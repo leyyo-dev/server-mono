@@ -312,6 +312,11 @@ export function serverSuite(
       expect(await missing.json()).toMatchObject({
         name: 'leyyo.http.RouteNotFoundError',
       });
+      // A server on a port writes the name as the status text (HTTP/1.1); a platform cannot.
+      if (send === undefined) {
+        expect(locked.statusText).toBe('OrderLockedError');
+        expect(missing.statusText).toBe('leyyo.http.RouteNotFoundError');
+      }
       const post = (body: string) =>
         call('/orders', {
           method: 'POST',

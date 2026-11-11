@@ -55,6 +55,9 @@ function headersOf(req: FastifyRequest): Record<string, string> {
 
 function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   void reply.code(answer.status).headers(replyHeaders(answer));
+  if (answer.statusText !== undefined) {
+    reply.raw.statusMessage = answer.statusText;
+  }
   if (answer.stream !== undefined) {
     // Fastify pipes the stream and destroys it when the client goes away (`return()`).
     return reply.type(answer.stream.contentType).send(Readable.from(answer.stream.chunks));

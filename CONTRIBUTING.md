@@ -29,6 +29,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (routes without a class): `leyyo.http.reserved-path` unless the controller's FQN starts with
   `leyyo.`. A Leyyo package that serves a controller there gives it an FQN in its own scope
   (`@Fqn('leyyo.{area}.{Name}Controller')`); it never registers a route without a class there.
+- Every error answer goes through `errorReply` (`src/server/errors.ts`): the handlers' errors
+  and the providers' own (no route, a body that cannot be read). It asks the error filters
+  (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers
+  the standard body with the error's name as the status text. Error filters are HTTP only
+  (decided by the user, 2026-11-11); a broker reply, gRPC and GraphQL keep their own answers.
+  They are synchronous, so a provider never waits for an error answer; the error event of a
+  stream is never filtered, its status and headers are gone already.
 
 ## Tests
 
