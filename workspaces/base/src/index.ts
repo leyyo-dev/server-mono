@@ -51,6 +51,8 @@ export {
   type HttpMaintenanceCommand,
   type MaintenanceRoute,
 } from './server/maintenance.ts';
+export { accessLog, AccessLogConfig, type AccessLog } from './server/access-log.ts';
+export { httpServerMetrics, type HttpServerMetrics, type MetricFactory } from './server/metrics.ts';
 export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './server/memory.ts';
 export {
   HttpServerProvider,

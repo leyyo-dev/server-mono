@@ -2,6 +2,8 @@ import {
   type AnyClass,
   asl,
   builtin,
+  callEndpointTool,
+  type CallEndpointInput,
   compileHandler,
   type CompileOptions,
   correlation,
@@ -41,7 +43,9 @@ import {
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
+import { accessLog } from './access-log.ts';
 import { httpMaintenance, RouteMaintenanceError } from './maintenance.ts';
+import { httpServerMetrics } from './metrics.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
@@ -139,6 +143,8 @@ interface MountedRoute {
   readonly filters: readonly HttpErrorFilter[];
   /** The controller. */
   readonly owner: AnyClass;
+  /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
+  readonly observe: () => void;
 }
 
 /**
@@ -183,7 +189,8 @@ export class HttpServer {
         },
       );
     }
-    const below = reservedPath.belowOf(server.contextPath, joinPath(route.path));
+    const path = joinPath(route.path);
+    const below = reservedPath.belowOf(server.contextPath, path);
     reservedPath.check(below, route, 'httpServer.addRoute', route.owner);
     const shape = shapeOf(route.method, route.path);
     if (this._added.has(shape)) {
@@ -197,9 +204,26 @@ export class HttpServer {
         },
       );
     }
-    this._added.set(shape, route);
-    this._router.add(route);
-    server.addRoute(route);
+    // Reported on the hub like a controller's route: declared now, observed at its first call.
+    const endpoint: CallEndpointInput = {
+      area: 'http',
+      tech: server.tech,
+      role: 'server',
+      method: route.method,
+      target: path,
+    };
+    callEndpointTool.declare(endpoint);
+    const observe = callEndpointTool.observer(endpoint);
+    const reported: HttpProviderRoute = {
+      ...route,
+      handle: (request) => {
+        observe();
+        return route.handle(request);
+      },
+    };
+    this._added.set(shape, reported);
+    this._router.add(reported);
+    server.addRoute(reported);
   }
 
   /**
@@ -258,7 +282,7 @@ export class HttpServer {
           );
         }
         known.set(shape, where);
-        const mounted = this._mountRoute(route, fullPath, cls, options, where);
+        const mounted = this._mountRoute(route, fullPath, cls, options, where, server.tech);
         this._mounted.push(mounted);
         const providerRoute: HttpProviderRoute = {
           method: route.method,
@@ -324,7 +348,16 @@ export class HttpServer {
     cls: AnyClass,
     options: CompileOptions,
     where: string,
+    tech: string,
   ): MountedRoute {
+    const endpoint: CallEndpointInput = {
+      area: 'http',
+      tech,
+      role: 'server',
+      method: route.method,
+      target: fullPath,
+    };
+    callEndpointTool.declare(endpoint);
     const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
     const sources =
       route.inputClass === undefined ? [] : this._sourcesOf(route, route.inputClass, where);
@@ -336,6 +369,7 @@ export class HttpServer {
       plan: compileHandler(cls, route.member, options),
       filters: httpErrorFilters.ofRoute(cls, route.member),
       owner: cls,
+      observe: callEndpointTool.observer(endpoint),
     };
   }
 
@@ -359,11 +393,15 @@ export class HttpServer {
 
   private async _handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
     const started = performance.now();
+    mounted.observe();
     const reply = await this._answer(mounted, request);
     const server = this._provider;
+    const durationMs = performance.now() - started;
+    httpServerMetrics.measured(request.method, mounted.fullPath, reply.status, durationMs / 1000);
+    accessLog.write(request, mounted.fullPath, reply, durationMs);
     return server === undefined
       ? reply
-      : replyFinisher.finish(reply, request, server.finishSettings, performance.now() - started);
+      : replyFinisher.finish(reply, request, server.finishSettings, durationMs);
   }
 
   private async _answer(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
