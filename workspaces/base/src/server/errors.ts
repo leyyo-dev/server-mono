@@ -99,11 +99,12 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
 }
 /**
  * An error reply with `Content-Language` when the process has error texts: the core wrote its
- * message, and its items', in the language of the call (`toErrorResult`). 5xx replies hide their
- * message and stay as they are.
+ * message, and its items', in the language of the call (`toErrorResult`). A hidden 5xx
+ * (`InternalError`) has no text of the call and stays as it is.
  */
 export function localizeErrorReply(reply: HttpReply): HttpReply {
-  if (reply.status >= 500 || errorTexts.source === undefined) {
+  const name = (reply.body as { name?: unknown } | undefined)?.name;
+  if (name === 'InternalError' || errorTexts.source === undefined) {
     return reply;
   }
   return { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.value } };

@@ -41,6 +41,7 @@ import {
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
+import { httpMaintenance, RouteMaintenanceError } from './maintenance.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
@@ -136,6 +137,8 @@ interface MountedRoute {
   readonly plan: ReturnType<typeof compileHandler>;
   /** The error filters of the route, then of its controller (`@ErrorFilter`). */
   readonly filters: readonly HttpErrorFilter[];
+  /** The controller. */
+  readonly owner: AnyClass;
 }
 
 /**
@@ -332,6 +335,7 @@ export class HttpServer {
       defaultSource,
       plan: compileHandler(cls, route.member, options),
       filters: httpErrorFilters.ofRoute(cls, route.member),
+      owner: cls,
     };
   }
 
@@ -408,6 +412,7 @@ export class HttpServer {
       // The request and the answer stay in the handler context, never in the call scope.
       ctx.setLocal(HTTP_REQUEST, request);
       ctx.setLocal(HTTP_RESPONSE, control);
+      checkMaintenance(mounted, headers);
       checkUploads(mounted.sources, request);
     });
     Object.assign(headers, correlationHeaders);
@@ -505,6 +510,31 @@ function cookiesOf(request: HttpRequest): Cookies {
     parsedCookies.set(request, cookies);
   }
   return cookies;
+}
+
+/**
+ * Fails a route that the central application turned off (`httpMaintenance`): 503 with the reason
+ * and the end time, and `Retry-After` in seconds when the end is known.
+ * @throws {RouteMaintenanceError}
+ */
+function checkMaintenance(mounted: MountedRoute, headers: Record<string, string>): void {
+  const held = httpMaintenance.find({
+    method: mounted.route.method,
+    path: mounted.fullPath,
+    owner: mounted.owner,
+  });
+  if (held === undefined) {
+    return;
+  }
+  if (held.until !== undefined) {
+    headers['Retry-After'] = String(
+      Math.max(0, Math.ceil((Date.parse(held.until) - Date.now()) / 1000)),
+    );
+  }
+  throw new RouteMaintenanceError({
+    ...(held.reason === undefined ? {} : { reason: held.reason }),
+    ...(held.until === undefined ? {} : { until: held.until }),
+  });
 }
 
 /** The size and media type limits of the upload fields. */

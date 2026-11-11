@@ -43,6 +43,14 @@ export {
   UploadTooLargeError,
   UploadTypeError,
 } from './server/errors.ts';
+export {
+  httpMaintenance,
+  MaintenanceConfig,
+  RouteMaintenanceError,
+  type HttpMaintenance,
+  type HttpMaintenanceCommand,
+  type MaintenanceRoute,
+} from './server/maintenance.ts';
 export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './server/memory.ts';
 export {
   HttpServerProvider,
