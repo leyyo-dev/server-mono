@@ -549,6 +549,7 @@ describe('[1.6] middleware options', () => {
 class LangDto {
   @Path() @Field('text') lang!: string;
   @Query() @Field('boolean | undefined') multi?: boolean;
+  @Query() @Field('boolean | undefined') locale?: boolean;
 }
 
 /** Sets the call's language as a caller middleware would, then fails. */
@@ -557,7 +558,11 @@ class LangController {
   @Get('/:lang')
   @Input(LangDto)
   fail(input: LangDto): Promise<void> {
-    callLanguage.set(input.lang);
+    if (input.locale === true) {
+      callLanguage.setLocale(input.lang);
+    } else {
+      callLanguage.set(input.lang);
+    }
     if (input.multi === true) {
       return Promise.reject(
         MultipleError.of([
@@ -632,6 +637,16 @@ describe('[1.7] error texts', () => {
     expect(reply.status).toBe(500);
     expect(reply.headers['Content-Language']).toBeUndefined();
     expect(reply.body).toMatchObject({ name: 'InternalError', message: 'Internal error' });
+  });
+
+  it('[1.7.5] a locale set by a locale package is the Content-Language; texts of its base', async () => {
+    errorTexts.use(TEXTS);
+    const reply = await langServer().inject({
+      method: 'GET',
+      path: '/orders-api/lang/tr-TR-x-legal?locale=true',
+    });
+    expect(reply.headers['Content-Language']).toBe('tr-TR-x-legal');
+    expect(reply.body).toMatchObject({ message: 'Sipariş 5 kilitli' });
   });
 });
 

@@ -107,5 +107,5 @@ export function localizeErrorReply(reply: HttpReply): HttpReply {
   if (name === 'InternalError' || errorTexts.source === undefined) {
     return reply;
   }
-  return { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.value } };
+  return { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.locale } };
 }
