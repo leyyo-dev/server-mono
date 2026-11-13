@@ -20,7 +20,9 @@ async function send(server: HttpServerProvider, request: Request): Promise<Respo
   for (const cookie of result.cookies ?? []) {
     headers.append('Set-Cookie', cookie);
   }
-  return new Response(result.body === '' ? null : result.body, {
+  // The platform decodes a base64 body (bytes, a static file) before the client gets it.
+  const body = result.isBase64Encoded ? Buffer.from(result.body, 'base64') : result.body;
+  return new Response(result.body === '' ? null : body, {
     status: result.statusCode,
     headers,
   });

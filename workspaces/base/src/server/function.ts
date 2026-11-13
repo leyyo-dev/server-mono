@@ -40,7 +40,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
 
   /**
    * Answers one request through the routes, with the security and CORS headers; a preflight
-   * when CORS is on; 404 when no route matches.
+   * when CORS is on; a static file (`httpStatic`) or 404 when no route matches.
    */
   async dispatch(request: FunctionRequest): Promise<HttpReply> {
     const preflight = this.preflight(request.method, request.headers);
@@ -52,6 +52,12 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this._isWarm };
     if (faas !== undefined) {
       this._isWarm = true;
+    }
+    if (found === undefined) {
+      const file = await this.staticReply(request.method, request.path, request.headers);
+      if (file !== undefined) {
+        return file;
+      }
     }
     const reply =
       found === undefined

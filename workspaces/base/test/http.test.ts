@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -18,6 +22,7 @@ import {
   MapErrorTextSource,
   MultipleError,
   Output,
+  packageAssets,
   provider,
   Registry,
   stereotypes,
@@ -60,6 +65,7 @@ import {
   httpBodyWriters,
   httpDownload,
   httpRedirect,
+  httpStatic,
   MemoryHttpProvider,
   Redirect,
   parseQuery,
@@ -1418,5 +1424,89 @@ describe('[1.19] redirects', () => {
         httpRedirect.to({ find: () => undefined } as unknown as HandlerContext, '/x');
       }).code,
     ).toBe('leyyo.http.redirect.no-answer');
+  });
+});
+
+describe('[1.20] static files', () => {
+  afterEach(() => {
+    httpStatic.$testReset();
+    packageAssets.$testReset();
+  });
+
+  /** A folder with the files, under a temporary root. */
+  function folderWith(files: Readonly<Record<string, string>>): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-static-'));
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), text);
+    }
+    return dir;
+  }
+
+  it("[1.20.1] the application's file wins over a package's; another folder; below the context path", async () => {
+    const pkg = folderWith({ 'assets/site/logo.svg': '<svg/>', 'assets/site/base.css': 'pkg' });
+    packageAssets.add('@acme/theme', pathToFileURL(path.join(pkg, 'guard.js')).href);
+    packageAssets.useAppDir(folderWith({ 'site/base.css': 'app' }));
+    httpStatic.serve('/assets', { folder: 'site', cacheControl: 'no-cache', hashedNames: false });
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
+    httpServer.mount({ controllers: [] });
+    const css = await memory.inject({ method: 'GET', path: '/shop/assets/base.css' });
+    expect([css.status, css.contentType, css.headers['Cache-Control']]).toEqual([
+      200,
+      'text/css; charset=utf-8',
+      'no-cache',
+    ]);
+    expect(new TextDecoder().decode(css.body as Uint8Array)).toBe('app');
+    const logo = await memory.inject({ method: 'GET', path: '/shop/assets/logo.svg' });
+    expect([logo.status, logo.contentType]).toEqual([200, 'image/svg+xml']);
+    expect((await memory.inject({ method: 'GET', path: '/assets/logo.svg' })).status).toBe(404);
+  });
+
+  it('[1.20.2] a wrong path or folder, an overlap and a path under /leyyo/ are developer errors', () => {
+    expect(
+      thrown(() => {
+        httpStatic.serve('static');
+      }).code,
+    ).toBe('leyyo.http.static.invalid-path');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/static/');
+      }).code,
+    ).toBe('leyyo.http.static.invalid-path');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/s', { folder: '../src' });
+      }).code,
+    ).toBe('leyyo.http.static.invalid-folder');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/s', { folder: '/etc' });
+      }).code,
+    ).toBe('leyyo.http.static.invalid-folder');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/leyyo/files');
+      }).code,
+    ).toBe('leyyo.http.reserved-path');
+    httpStatic.serve('/static');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/static');
+      }).code,
+    ).toBe('leyyo.http.static.duplicate-path');
+    expect(
+      thrown(() => {
+        httpStatic.serve('/static/img');
+      }).code,
+    ).toBe('leyyo.http.static.duplicate-path');
+  });
+
+  it('[1.20.3] a route of a controller wins over a file of the same path', async () => {
+    packageAssets.useAppDir(folderWith({ 'public/1': 'file' }));
+    httpStatic.serve('/orders');
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [OrderController] });
+    const order = await memory.inject({ method: 'GET', path: '/orders/1' });
+    expect(order.body).toMatchObject({ id: 1 });
   });
 });

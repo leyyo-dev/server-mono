@@ -146,6 +146,11 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     const found = this._router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
+      const file = await this.staticReply(method, url.pathname, headersOf(req));
+      if (file !== undefined) {
+        write(res, file);
+        return;
+      }
       write(
         res,
         this.finish(

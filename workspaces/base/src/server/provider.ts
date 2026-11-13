@@ -13,6 +13,7 @@ import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
+import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
 
@@ -306,6 +307,23 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         ...(vary === undefined ? {} : { Vary: vary }),
       },
     };
+  }
+
+  /**
+   * The answer of a static file (`httpStatic.serve`) for a request no route takes, with the
+   * security and CORS headers; `undefined` when the request names none. Every provider asks it
+   * before it answers 404, so static files are served the same everywhere.
+   * @param method - The method of the request; only `GET` and `HEAD` find a file.
+   * @param path - The full path without the query, as it came.
+   * @param headers - The headers, names in lower case.
+   */
+  protected async staticReply(
+    method: string,
+    path: string,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<HttpReply | undefined> {
+    const reply = await httpStatic.answer({ method, path, headers }, this.contextPath);
+    return reply === undefined ? undefined : this.finish(reply, headers['origin']);
   }
 
   /**

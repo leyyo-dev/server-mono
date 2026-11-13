@@ -116,13 +116,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
     this.native.use((req, res) => {
-      write(
-        res,
-        this.finish(
-          errorReply(new RouteNotFoundError({ method: req.method, path: req.path })),
-          req.headers.origin,
-        ),
-      );
+      void this._notFound(req, res);
     });
     const server = createServer(this.native);
     server.on('upgrade', (req, socket, head) => {
@@ -152,6 +146,19 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       server.closeIdleConnections();
     });
     this._server = undefined;
+  }
+
+  /** A request no route takes: a static file (`httpStatic`), else 404. */
+  private async _notFound(req: Request, res: Response): Promise<void> {
+    const file = await this.staticReply(req.method, req.path, headersOf(req));
+    write(
+      res,
+      file ??
+        this.finish(
+          errorReply(new RouteNotFoundError({ method: req.method, path: req.path })),
+          req.headers.origin,
+        ),
+    );
   }
 
   private async _serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {

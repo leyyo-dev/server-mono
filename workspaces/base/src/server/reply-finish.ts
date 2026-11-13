@@ -36,6 +36,16 @@ export interface ReplyFinisher {
     settings: ReplyFinishSettings,
     durationMs: number,
   ): HttpReply;
+  /**
+   * The entity tag of a body: a hash of its bytes, quoted (`"Xy3..."`); the `ETag` option writes
+   * it weak (`W/"Xy3..."`), static files strong, as the same bytes always give the same tag.
+   */
+  tagOf(content: string | Uint8Array): string;
+  /**
+   * Whether `If-None-Match` names `etag` (or is `*`), by the weak comparison of RFC 9110: the
+   * answer is then 304 without a body.
+   */
+  isFresh(ifNoneMatch: string | undefined, etag: string): boolean;
 }
 
 class ReplyFinisherImpl implements ReplyFinisher {
@@ -70,16 +80,25 @@ class ReplyFinisherImpl implements ReplyFinisher {
     if (payload === undefined) {
       return reply;
     }
-    const hash = createHash('sha1').update(payload.content).digest('base64url').slice(0, 27);
-    const etag = `W/"${hash}"`;
-    const match = request.headers['if-none-match'];
-    if (
-      match !== undefined &&
-      (match.trim() === '*' || match.split(',').some((m) => m.trim() === etag))
-    ) {
+    const etag = `W/${this.tagOf(payload.content)}`;
+    if (this.isFresh(request.headers['if-none-match'], etag)) {
       return { status: 304, headers: { ...reply.headers, ETag: etag }, body: undefined };
     }
     return this._withHeaders(reply, { ETag: etag });
+  }
+
+  tagOf(content: string | Uint8Array): string {
+    return `"${createHash('sha1').update(content).digest('base64url').slice(0, 27)}"`;
+  }
+
+  isFresh(ifNoneMatch: string | undefined, etag: string): boolean {
+    if (ifNoneMatch === undefined) {
+      return false;
+    }
+    const opaque = (tag: string): string => tag.trim().replace(/^W\//, '');
+    return (
+      ifNoneMatch.trim() === '*' || ifNoneMatch.split(',').some((m) => opaque(m) === opaque(etag))
+    );
   }
 
   /** The body compressed with the first offered encoding the client accepts. */

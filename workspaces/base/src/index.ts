@@ -105,6 +105,13 @@ export {
   type RedirectStatus,
 } from './server/redirect.ts';
 export {
+  FileRangeError,
+  httpStatic,
+  type HttpStatic,
+  type StaticOptions,
+  type StaticRequest,
+} from './server/static.ts';
+export {
   replyFinisher,
   type CompressionEncoding,
   type CompressionOptions,

@@ -1,6 +1,18 @@
+import fs from 'node:fs';
 import { connect } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ConflictError, correlation, ErrorDef, Field, Input, Output, provider } from '@leyyo/core';
+import {
+  ConflictError,
+  correlation,
+  ErrorDef,
+  Field,
+  Input,
+  Output,
+  packageAssets,
+  provider,
+} from '@leyyo/core';
 import {
   Body,
   contract,
@@ -24,6 +36,7 @@ import {
   HTTP_RESPONSE,
   httpRedirect,
   httpServer,
+  httpStatic,
   type HttpServerOptions,
   type HttpServerProvider,
 } from '@leyyo/server';
@@ -311,6 +324,22 @@ export function serverSuite(
       : send(server, new Request(`http://function.test/suite${path}`, init));
 
   beforeAll(async () => {
+    // The static files of the suite: an application folder of assets with a public folder.
+    const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-suite-'));
+    const files: Readonly<Record<string, string>> = {
+      'public/app.css': 'body{color:red}',
+      'public/app.3f2a9c.js': 'run();',
+      'public/docs/guide.txt': '0123456789',
+      'public/.env': 'hidden',
+      'public/sub/inner.txt': 'inner',
+      'secret.txt': 'outside',
+    };
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(assets, file)), { recursive: true });
+      fs.writeFileSync(path.join(assets, file), text);
+    }
+    packageAssets.useAppDir(assets);
+    httpStatic.serve('/static');
     server = attach({
       port: 0,
       host: '127.0.0.1',
@@ -327,6 +356,8 @@ export function serverSuite(
   afterAll(async () => {
     await httpServer.close();
     httpServer.$testReset();
+    httpStatic.$testReset();
+    packageAssets.$testReset();
     provider.$testClear('http-server');
   });
 
@@ -626,6 +657,72 @@ export function serverSuite(
       expect(paid.status).toBe(303);
       expect(paid.headers.get('location')).toBe('/suite/orders/7');
       expect(await paid.text()).toBe('');
+    });
+
+    it(`${id(1, 17)} serves static files with their type, caching, ETag and 304`, async () => {
+      const css = await call('/static/app.css', { headers: { origin: APP } });
+      expect(css.status).toBe(200);
+      expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
+      expect(css.headers.get('cache-control')).toBe('public, max-age=300');
+      expect(css.headers.get('accept-ranges')).toBe('bytes');
+      expect(css.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(css.headers.get('access-control-allow-origin')).toBe(APP);
+      expect(css.headers.get('last-modified')).not.toBeNull();
+      const etag = css.headers.get('etag') ?? '';
+      expect(etag).toMatch(/^"[\w-]+"$/);
+      expect(await css.text()).toBe('body{color:red}');
+      const again = await call('/static/app.css', { headers: { 'if-none-match': etag } });
+      expect(again.status).toBe(304);
+      expect(again.headers.get('etag')).toBe(etag);
+      expect(await again.text()).toBe('');
+      const hashed = await call('/static/app.3f2a9c.js');
+      expect(hashed.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+      expect(hashed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+      expect(await hashed.text()).toBe('run();');
+      const head = await call('/static/docs/guide.txt', { method: 'HEAD' });
+      expect(head.status).toBe(200);
+      expect(head.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+      expect(head.headers.get('content-length')).toBe('10');
+      expect(await head.text()).toBe('');
+    });
+
+    it(`${id(1, 18)} answers ranges of a static file (206, 416); If-Range of another version gets it all`, async () => {
+      const part = await call('/static/docs/guide.txt', { headers: { range: 'bytes=2-5' } });
+      expect(part.status).toBe(206);
+      expect(part.headers.get('content-range')).toBe('bytes 2-5/10');
+      expect(await part.text()).toBe('2345');
+      const tail = await call('/static/docs/guide.txt', { headers: { range: 'bytes=-3' } });
+      expect(tail.status).toBe(206);
+      expect(await tail.text()).toBe('789');
+      const open = await call('/static/docs/guide.txt', { headers: { range: 'bytes=8-' } });
+      expect(await open.text()).toBe('89');
+      const outside = await call('/static/docs/guide.txt', { headers: { range: 'bytes=20-' } });
+      expect(outside.status).toBe(416);
+      expect(outside.headers.get('content-range')).toBe('bytes */10');
+      expect(await outside.json()).toMatchObject({ name: 'leyyo.http.FileRangeError' });
+      const stale = await call('/static/docs/guide.txt', {
+        headers: { range: 'bytes=2-5', 'if-range': '"other"' },
+      });
+      expect(stale.status).toBe(200);
+      expect(await stale.text()).toBe('0123456789');
+    });
+
+    it(`${id(1, 19)} never lists a folder, leaves the folder, shows a hidden file or takes a POST`, async () => {
+      for (const missing of [
+        '/static/sub',
+        '/static/sub/',
+        '/static/..%2Fsecret.txt',
+        '/static/sub/..%5C..%5Csecret.txt',
+        '/static/.env',
+        '/static/missing.css',
+        '/static',
+      ]) {
+        const answer = await call(missing);
+        expect(answer.status, missing).toBe(404);
+        expect(await answer.json()).toMatchObject({ name: 'leyyo.http.RouteNotFoundError' });
+      }
+      expect(await (await call('/static/sub/inner.txt')).text()).toBe('inner');
+      expect((await call('/static/app.css', { method: 'POST' })).status).toBe(404);
     });
   });
 }

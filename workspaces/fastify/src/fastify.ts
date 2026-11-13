@@ -129,15 +129,18 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
       }
       return undefined;
     });
-    this.native.setNotFoundHandler((req, reply) =>
-      write(
+    this.native.setNotFoundHandler(async (req, reply) => {
+      const path = req.url.split('?', 1)[0] ?? req.url;
+      const file = await this.staticReply(req.method, path, headersOf(req));
+      return write(
         reply,
-        this.finish(
-          errorReply(new RouteNotFoundError({ method: req.method, path: req.url })),
-          req.headers.origin,
-        ),
-      ),
-    );
+        file ??
+          this.finish(
+            errorReply(new RouteNotFoundError({ method: req.method, path: req.url })),
+            req.headers.origin,
+          ),
+      );
+    });
     this.native.setErrorHandler((error, req, reply) => {
       const status = statusOf(error);
       const mapped =

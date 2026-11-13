@@ -172,6 +172,41 @@ never leads away; another site needs `{ isExternal: true }`. A wrong address is 
 `leyyo.http.redirect.invalid-location`. Inside a handler, `httpRedirect.to(ctx, '/done', { status })`
 does the same.
 
+Static files (the styles, images and scripts of pages) are served by Leyyo itself, so every
+provider answers them the same, the function platforms too; no framework middleware
+(`express.static`, `@fastify/static`) is used. They are files of a folder of the assets, found in
+layers like the templates of `@leyyo/template`: the application's `dist/assets/public` over the
+packages' (decided 2026-11-13):
+
+```ts
+// At startup, before the server takes calls: GET /static/app.css answers src/assets/public/app.css.
+httpStatic.serve('/static'); // below the context path
+httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', hashedNames: false });
+```
+
+- A request no route takes asks the served folders; a route of a controller wins over a file of
+  the same path, and a file that is not there is 404 `RouteNotFoundError`. Only `GET` and `HEAD`
+  find a file; `HEAD` answers the headers with `Content-Length` and no body.
+- The media type comes from the extension (`text/css; charset=utf-8`, `text/javascript`,
+  `image/svg+xml`, `font/woff2`, ...; `application/octet-stream` otherwise), with
+  `X-Content-Type-Options: nosniff`.
+- Every file has a strong `ETag` (a hash of its bytes, by `replyFinisher.tagOf`, kept until the file
+  changes) and `Last-Modified`; `If-None-Match` with it answers 304 (`replyFinisher.isFresh`, as the
+  `etag` option does). `Cache-Control` is `public, max-age=300` (`cacheControl` for another); a
+  name with a hash of its content (`app.3f2a9c.js`, `chunk-7KQ2ZC3M.js`; `hashedNames` for another
+  pattern, `false` for none) gets `public, max-age=31536000, immutable`.
+- `Range: bytes=...` answers 206 with `Content-Range` (one range: `2-5`, `8-`, `-3`; several or an
+  unreadable one answer the whole file), 416 `FileRangeError` with `Content-Range: bytes */size`
+  for one outside the file; an `If-Range` that names another version answers the whole file.
+- No folder is listed and no index file is answered for a folder. A path that could leave the
+  folder (`..`, an encoded `/` or `\`, a NUL), a hidden file (`.env`) and a link that leads out of
+  the folder answer 404. A file is read whole for each call, so the folder is for the files of
+  pages, not for large media.
+- A wrong path or folder, two paths that overlap and a path under `/leyyo/` stop the start
+  (`leyyo.http.static.invalid-path`, `leyyo.http.static.invalid-folder`,
+  `leyyo.http.static.duplicate-path`, `leyyo.http.reserved-path`). A provider asks
+  `this.staticReply(method, path, headers)` before its 404.
+
 Error answers carry their message in the language of the call (`callLanguage` of `@leyyo/core`,
 set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
 application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.
@@ -229,4 +264,4 @@ Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/h
 
 The server measures every route itself, whatever stands in front of it: `http_server_requests_total{method, route, status}` and `http_server_request_duration_seconds{method, route}`, `route` being the template. `@leyyo/app-infra` attaches them to its Prometheus registry (`httpServerMetrics`); without it nothing is measured. `HTTP_SHOULD_LOG_ACCESS=true` writes one `info` line of `leyyo.http.Access` per request (method, route, path without the query, status, duration, client address, correlation id); it is off by default, as an Ingress or a gateway in front often writes one already.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)`, so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

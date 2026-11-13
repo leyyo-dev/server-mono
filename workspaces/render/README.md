@@ -56,6 +56,14 @@ class OrderPages {
   create(input: NewOrderDto): Promise<OrderDto> { ... }
   ```
 
+- A form carries the CSRF token of `@leyyo/caller-csrf` in its field `_csrf`, written from the
+  call's context: `<input type="hidden" name="_csrf" value="{{#context}}leyyo.caller.Csrf.token{{/context}}">`
+  on a route of `@CallerCsrf()`, which reads the field of a posted form as it reads the
+  `Csrf-Token` header. The caller's own name is `{{#user}}name{{/user}}` of `@leyyo/template`
+  (from the claims of the call; empty when anonymous). Neither package depends on this one
+  (decided 2026-11-13).
+- The styles, images and scripts of the pages are static files of `@leyyo/server`
+  (`httpStatic.serve('/static')`, from `dist/assets/public`), served the same by every provider.
 - While the route is off for maintenance (503): the page the maintenance command brings, else the
   maintenance template (`maintenance` of `@Render` or `httpRender.configure`; it gets `{ error }`,
   whose params hold `reason` and `until`), else the error page.
