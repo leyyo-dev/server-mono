@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, constants, gzipSync, zstdCompressSync } from 'node:zlib';
 import { replyPayload, type HttpReply, type HttpRequest } from './provider.ts';
+import { varyHeader } from './vary.ts';
 
 /** The encodings answers are compressed with, by `Accept-Encoding`. */
 export type CompressionEncoding = 'br' | 'zstd' | 'gzip';
@@ -101,7 +102,7 @@ class ReplyFinisherImpl implements ReplyFinisher {
       options.encodings ?? DEFAULT_ENCODINGS,
     );
     if (encoding === undefined) {
-      return this._withHeaders(reply, { Vary: 'Accept-Encoding' });
+      return this._withVary(reply);
     }
     const compressed =
       encoding === 'br'
@@ -111,7 +112,7 @@ class ReplyFinisherImpl implements ReplyFinisher {
           : gzipSync(bytes);
     return {
       status: reply.status,
-      headers: { ...reply.headers, 'Content-Encoding': encoding, Vary: 'Accept-Encoding' },
+      headers: { ...this._withVary(reply).headers, 'Content-Encoding': encoding },
       body: new Uint8Array(compressed),
       contentType: payload.contentType,
     };
@@ -129,6 +130,13 @@ class ReplyFinisherImpl implements ReplyFinisher {
       taken.set(name.trim(), q === undefined ? 1 : Number(q.trim().slice(2)));
     }
     return offered.find((e) => (taken.get(e) ?? taken.get('*') ?? 0) > 0);
+  }
+
+  /** `Accept-Encoding` added to the `Vary` of the answer. */
+  private _withVary(reply: HttpReply): HttpReply {
+    return this._withHeaders(reply, {
+      Vary: varyHeader.merge(reply.headers['Vary'], 'Accept-Encoding') ?? 'Accept-Encoding',
+    });
   }
 
   private _withHeaders(reply: HttpReply, headers: Readonly<Record<string, string>>): HttpReply {

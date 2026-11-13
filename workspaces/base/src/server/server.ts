@@ -1,6 +1,7 @@
 import {
   type AnyClass,
   asl,
+  BaseError,
   builtin,
   CALL_REQUEST,
   callEndpointTool,
@@ -25,6 +26,7 @@ import {
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
   joinPath,
+  mediaVersion,
   routesOf,
   sourcesOf,
   type FieldSource,
@@ -51,6 +53,7 @@ import { httpServerMetrics } from './metrics.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
+import { varyHeader } from './vary.ts';
 import { HttpRouter } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
@@ -166,7 +169,10 @@ export class HttpServer {
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
   private _added = new Map<string, HttpProviderRoute>();
 
-  /** The routes mounted so far, with their full paths: the controllers', then the added ones. */
+  /**
+   * The routes mounted so far, with their full paths: the controllers' (one per version), then
+   * the added ones.
+   */
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
     return [
       ...this._mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
@@ -264,6 +270,8 @@ export class HttpServer {
     const known = new Map<string, string>(
       [...this._added.keys()].map((shape) => [shape, 'httpServer.addRoute']),
     );
+    // The versions of one method and path answer through one route of the provider.
+    const groups = new Map<string, MountedRoute[]>();
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
       const given = (host?.options as ControllerOptions | undefined)?.path ?? '';
@@ -275,27 +283,37 @@ export class HttpServer {
         const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
         reservedPath.check(route.path, { method: route.method, path: fullPath }, where, cls);
-        const other = known.get(shape);
+        // An added route has no version: it takes the method and the path in every version.
+        const other = known.get(shape) ?? known.get(`${shape} v${String(route.version)}`);
         if (other !== undefined) {
+          const named = route.version === 1 ? '' : ` (version ${String(route.version)})`;
           throw setupError(
             'leyyo.http.duplicate-route',
-            `${route.method} ${fullPath} is served by both ${other} and ${where}`,
+            `${route.method} ${fullPath}${named} is served by both ${other} and ${where}`,
             {
               route: `${route.method} ${fullPath}`,
+              version: route.version,
               targets: [other, where],
-              hint: 'A method and a path find one handler; two handlers of the same route would leave it unclear which one answers.',
-              fix: `Give one of ${other} and ${where} another path or method, or remove one of them.`,
+              hint: 'A method, a path and a version find one handler; two handlers of the same route would leave it unclear which one answers.',
+              fix: `Give one of ${other} and ${where} another path, method or version (@Version), or remove one of them.`,
             },
           );
         }
-        known.set(shape, where);
+        known.set(`${shape} v${String(route.version)}`, where);
         const mounted = this._mountRoute(route, fullPath, cls, options, where, server.tech);
         this._mounted.push(mounted);
+        const group = groups.get(shape);
+        if (group !== undefined) {
+          group.push(mounted);
+          continue;
+        }
+        const versions: [MountedRoute, ...MountedRoute[]] = [mounted];
+        groups.set(shape, versions);
         const providerRoute: HttpProviderRoute = {
           method: route.method,
           path: fullPath,
           owner: cls,
-          handle: (request) => this._handle(mounted, request),
+          handle: (request) => this._handle(versions, request),
         };
         this._router.add(providerRoute);
         server.addRoute(providerRoute);
@@ -407,10 +425,42 @@ export class HttpServer {
     }
   }
 
-  private async _handle(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
+  /**
+   * Answers a request with the version of the route it names (`mediaVersion.pick`); a version the
+   * route does not have is answered by its first version's call, with its error (415, 406).
+   */
+  private async _handle(
+    versions: readonly [MountedRoute, ...MountedRoute[]],
+    request: HttpRequest,
+  ): Promise<HttpReply> {
     const started = performance.now();
+    const [first] = versions;
+    let mounted = first;
+    let refused: BaseError | undefined;
+    try {
+      const version = mediaVersion.pick({
+        method: first.route.method,
+        path: first.fullPath,
+        versions: versions.map((v) => v.route.version),
+        accept: request.headers['accept'],
+        contentType: request.headers['content-type'],
+      });
+      mounted = versions.find((v) => v.route.version === version) ?? first;
+    } catch (e) {
+      refused = BaseError.cast(e);
+    }
     mounted.observe();
-    const reply = await this._answer(mounted, request);
+    let reply = await this._answer(mounted, paramsFor(mounted, first, request), refused);
+    if (versions.length > 1) {
+      // Caches keep an answer per version: the version comes from Accept.
+      reply = {
+        ...reply,
+        headers: {
+          ...reply.headers,
+          Vary: varyHeader.merge(reply.headers['Vary'], 'Accept') ?? 'Accept',
+        },
+      };
+    }
     const server = this._provider;
     const durationMs = performance.now() - started;
     httpServerMetrics.measured(request.method, mounted.fullPath, reply.status, durationMs / 1000);
@@ -420,7 +470,12 @@ export class HttpServer {
       : replyFinisher.finish(reply, request, server.finishSettings, durationMs);
   }
 
-  private async _answer(mounted: MountedRoute, request: HttpRequest): Promise<HttpReply> {
+  /** The answer of the route's call; `refused` fails it before the input is read (a version). */
+  private async _answer(
+    mounted: MountedRoute,
+    request: HttpRequest,
+    refused?: BaseError,
+  ): Promise<HttpReply> {
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;
@@ -473,6 +528,9 @@ export class HttpServer {
       ctx.setLocal(HTTP_REQUEST, request);
       ctx.setLocal(CALL_REQUEST, request);
       ctx.setLocal(HTTP_RESPONSE, control);
+      if (refused !== undefined) {
+        throw refused;
+      }
       checkMaintenance(mounted, headers);
       checkUploads(mounted.sources, request);
     });
@@ -511,12 +569,16 @@ export class HttpServer {
       };
     }
     if (result.stream !== undefined) {
-      const stream = encodeStream(
+      const encoded = encodeStream(
         result.stream,
         // An @EventStream route always answers SSE, whatever the client accepts.
         eventStream === undefined ? streamFormatOf(request.headers['accept'], contentType) : 'sse',
         eventStream,
       );
+      const stream = {
+        ...encoded,
+        contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
+      };
       const streamHeaders =
         stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...replyHeaders } : replyHeaders;
       return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
@@ -569,10 +631,30 @@ export class HttpServer {
       status ??
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
+    // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
     return contentType === undefined
-      ? { status: success, headers: replyHeaders, body }
+      ? { status: success, headers: replyHeaders, body, version: mounted.route.version }
       : { status: success, headers: replyHeaders, body, contentType };
   }
+}
+
+/**
+ * The request with the path parameters named as `mounted` names them: the provider route of a
+ * method and path is the first version's, and another version may name its parameters otherwise
+ * (`/orders/:id`, `/orders/:orderId`); they are matched by position.
+ */
+function paramsFor(mounted: MountedRoute, first: MountedRoute, request: HttpRequest): HttpRequest {
+  if (mounted === first || mounted.fullPath === first.fullPath) {
+    return request;
+  }
+  const params = Object.fromEntries(
+    first.route.params.flatMap((name, index) => {
+      const own = mounted.route.params[index];
+      const value = request.params[name];
+      return own === undefined || value === undefined ? [] : [[own, value]];
+    }),
+  );
+  return { ...request, params };
 }
 
 /**

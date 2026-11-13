@@ -16,6 +16,7 @@ import {
   Post,
   Status,
   Upload,
+  Version,
   type HttpFile,
 } from '@leyyo/common-http';
 import {
@@ -91,6 +92,14 @@ class SuiteApi {
     return contract(input);
   }
 
+  @Post()
+  @Version(2)
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  createV2(input: NewOrderDto): Promise<OrderDto> {
+    return contract(input);
+  }
+
   @Delete('/:orderId')
   @Input(OrderIdDto)
   remove(input: OrderIdDto): Promise<void> {
@@ -162,6 +171,10 @@ class SuiteController extends SuiteApi {
   override create(input: NewOrderDto, ctx?: HandlerContext): Promise<OrderDto> {
     ctx?.find(HTTP_RESPONSE)?.setHeader('Content-Language', input.language ?? 'en');
     return Promise.resolve(Object.assign(new OrderDto(), { id: 9, title: input.title }));
+  }
+
+  override createV2(input: NewOrderDto): Promise<OrderDto> {
+    return Promise.resolve(Object.assign(new OrderDto(), { id: 2, title: input.title }));
   }
 
   override remove(): Promise<void> {
@@ -565,6 +578,31 @@ export function serverSuite(
       });
       expect(scanned.status).toBe(200);
       expect(await scanned.json()).toEqual({ size: 8, isBytes: true });
+    });
+
+    it(`${id(1, 15)} picks the version of a route by the media types and names it in the answer`, async () => {
+      const send = (headers: Record<string, string>): Promise<Response> =>
+        call('/orders', { method: 'POST', headers, body: JSON.stringify({ title: 'v' }) });
+      const one = await send({ 'content-type': 'application/json' });
+      expect(one.status).toBe(201);
+      expect(one.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(one.headers.get('vary')).toContain('Accept');
+      expect(await one.json()).toEqual({ id: 9, title: 'v' });
+      const two = await send({ 'content-type': 'application/json; version=2' });
+      expect(two.status).toBe(201);
+      expect(two.headers.get('content-type')).toBe('application/json; charset=utf-8; version=2');
+      expect(await two.json()).toEqual({ id: 2, title: 'v' });
+      const accepted = await send({
+        'content-type': 'application/json',
+        accept: 'application/json; version=2',
+      });
+      expect(await accepted.json()).toEqual({ id: 2, title: 'v' });
+      const unsupported = await send({ 'content-type': 'application/json; version=3' });
+      expect(unsupported.status).toBe(415);
+      const unacceptable = await call('/orders/1', {
+        headers: { accept: 'application/json; version=3' },
+      });
+      expect(unacceptable.status).toBe(406);
     });
   });
 }

@@ -72,6 +72,17 @@ A handler answers text instead of JSON (e.g. Prometheus metrics) by setting its 
 returning a string: `ctx.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8')`.
 Errors are still JSON. Providers write every reply through `replyPayload(reply)`.
 
+One method and path may have several versions (`@Version(2)` of `@leyyo/common-http`; its README
+has the rules). They answer through one route of the provider: `mediaVersion.pick` takes the
+version from `Content-Type` (the body) or `Accept` (no version is 1) and the route of that version
+answers; a version the route lacks is 415 `UnsupportedVersionError` for `Content-Type` and 406
+`UnacceptableVersionError` for `Accept`, answered like any error of the route (its filters, its
+language). A JSON or streamed answer names its version from 2 (`application/json;
+charset=utf-8; version=2`, `HttpReply.version`); a path with several versions answers
+`Vary: Accept`. Versions may name their path parameters otherwise (`/:id`, `/:orderId`); they are
+matched by position. Two routes of one method, path and version are `leyyo.http.duplicate-route`.
+`Vary` values of the server (CORS, compression, versions) are joined, never replaced.
+
 A handler that returns an async iterable streams its items, each through the output pipeline
 (`@Output` is the item type): newline-delimited JSON (`application/x-ndjson`) by default,
 server-sent events (`text/event-stream`, `data: <json>` per item) when the client asks for them

@@ -43,6 +43,7 @@ import {
   Status,
   Throws,
   Upload,
+  Version,
   type HttpFile,
 } from '@leyyo/common-http';
 import {
@@ -61,7 +62,9 @@ import {
   MemoryHttpProvider,
   parseQuery,
   readBody,
+  replyPayload,
   type HttpProviderRoute,
+  type HttpReply,
 } from '@leyyo/server';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked' })
@@ -1165,5 +1168,150 @@ describe('[1.17] event streams', () => {
     httpServer.mount({ controllers: [FeedController] });
     const reply = await memory.inject({ method: 'GET', path: '/feeds/once' });
     expect(reply.status).toBe(500);
+  });
+});
+
+class OrderV2Dto {
+  @Field('integer') id!: number;
+  @Field('text') name!: string;
+}
+
+class OrderKeyDto {
+  @Path() @Field('integer') key!: number;
+}
+
+class RenameDto {
+  @Field('text') name!: string;
+}
+
+@Controller({ path: '/versioned' })
+class VersionedController {
+  @Get('/:orderId')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  one(input: OrderIdDto): Promise<OrderDto> {
+    return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'v1' }));
+  }
+
+  @Get('/:key')
+  @Version(2)
+  @Input(OrderKeyDto)
+  @Output(OrderV2Dto)
+  oneV2(input: OrderKeyDto): Promise<OrderV2Dto> {
+    return Promise.resolve(Object.assign(new OrderV2Dto(), { id: input.key, name: 'v2' }));
+  }
+
+  @Post()
+  @Version(2)
+  @Input(RenameDto)
+  @Output(OrderV2Dto)
+  create(input: RenameDto): Promise<OrderV2Dto> {
+    return Promise.resolve(Object.assign(new OrderV2Dto(), { id: 1, name: input.name }));
+  }
+
+  @Get('/feed/all')
+  @Version(2)
+  async *feed(): AsyncIterable<{ n: number }> {
+    yield await Promise.resolve({ n: 1 });
+  }
+}
+
+describe('[1.18] versions', () => {
+  const json = (reply: HttpReply): string => replyPayload(reply)?.contentType ?? '';
+
+  it('[1.18.1] one path in two versions: no version is 1, Accept picks 2; the answer names 2 only', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [VersionedController] });
+    const plain = await memory.inject({ method: 'GET', path: '/versioned/7' });
+    expect([plain.status, plain.body]).toEqual([200, { id: 7, title: 'v1' }]);
+    expect(json(plain)).toBe('application/json; charset=utf-8');
+    expect(plain.headers['Vary']).toBe('Accept');
+    const two = await memory.inject({
+      method: 'GET',
+      path: '/versioned/7',
+      headers: { Accept: 'application/json; version=2, application/json;q=0.5' },
+    });
+    // The parameters of version 2 are named its own way (`:key`), matched by position.
+    expect([two.status, two.body]).toEqual([200, { id: 7, name: 'v2' }]);
+    expect(json(two)).toBe('application/json; charset=utf-8; version=2');
+    const fallback = await memory.inject({
+      method: 'GET',
+      path: '/versioned/7',
+      headers: { Accept: 'application/json; version=3, application/json;q=0.5' },
+    });
+    expect(fallback.body).toEqual({ id: 7, title: 'v1' });
+  });
+
+  it('[1.18.2] an unknown version is 406 for Accept and 415 for Content-Type, answered as errors', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [VersionedController] });
+    const unknown = await memory.inject({
+      method: 'GET',
+      path: '/versioned/7',
+      headers: { Accept: 'application/json; version=3' },
+    });
+    expect([unknown.status, (unknown.body as { name: string }).name]).toEqual([
+      406,
+      'leyyo.http.UnacceptableVersionError',
+    ]);
+    expect(json(unknown)).toBe('application/json; charset=utf-8');
+    // A route with only version 2 answers 406 to a client that names none.
+    const unnamed = await memory.inject({
+      method: 'POST',
+      path: '/versioned',
+      body: { name: 'x' },
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(unnamed.status).toBe(406);
+    const body = await memory.inject({
+      method: 'POST',
+      path: '/versioned',
+      body: { name: 'x' },
+      headers: { 'Content-Type': 'application/json; version=3' },
+    });
+    expect([body.status, (body.body as { name: string }).name]).toEqual([
+      415,
+      'leyyo.http.UnsupportedVersionError',
+    ]);
+    const created = await memory.inject({
+      method: 'POST',
+      path: '/versioned',
+      body: { name: 'x' },
+      headers: { 'Content-Type': 'application/json; version=2' },
+    });
+    expect([created.status, created.body]).toEqual([201, { id: 1, name: 'x' }]);
+    expect(json(created)).toBe('application/json; charset=utf-8; version=2');
+  });
+
+  it('[1.18.3] a stream names its version; two routes of one version are a duplicate', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [VersionedController] });
+    const feed = await memory.inject({
+      method: 'GET',
+      path: '/versioned/feed/all',
+      headers: { Accept: 'application/x-ndjson; version=2' },
+    });
+    expect([feed.status, feed.contentType]).toEqual([
+      200,
+      'application/x-ndjson; charset=utf-8; version=2',
+    ]);
+    httpServer.$testReset();
+    // Made here: a controller of the module would stop every test that mounts them all.
+    @Controller({ path: '/twice' })
+    class TwiceController {
+      @Get()
+      @Version(2)
+      a(): Promise<number> {
+        return Promise.resolve(1);
+      }
+
+      @Get()
+      @Version(2)
+      b(): Promise<number> {
+        return Promise.resolve(2);
+      }
+    }
+    const error = thrown(() => httpServer.mount({ controllers: [TwiceController] }));
+    expect([error.code, error.params['version']]).toEqual(['leyyo.http.duplicate-route', 2]);
   });
 });

@@ -8,12 +8,13 @@ import {
   ProviderSetup,
   setupError,
 } from '@leyyo/core';
-import type { HttpFile, HttpMethod } from '@leyyo/common-http';
+import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
 import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
 import type { HttpReplyStream } from './stream.ts';
+import { varyHeader } from './vary.ts';
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -64,6 +65,11 @@ export interface HttpReply {
    */
   readonly contentType?: string;
   /**
+   * The version of the route that answered (`@Version`); a JSON answer names it in its
+   * `Content-Type` from version 2 (`application/json; charset=utf-8; version=2`).
+   */
+  readonly version?: number;
+  /**
    * Set when the handler returned an async iterable: its items as SSE or NDJSON, written as they
    * come (`pipeStream`) or read to the end where the platform cannot (`bufferReply`); `body` is
    * `undefined` then.
@@ -81,7 +87,7 @@ export interface HttpReplyPayload {
 /**
  * The body of a reply as providers write it: bytes as they are (`application/octet-stream` unless
  * the handler set a media type), the handler's text with its own media type, or the JSON of the
- * body; `undefined` when the reply has no body.
+ * body, with the version of the route from 2; `undefined` when the reply has no body.
  */
 export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
   if (reply.body === undefined) {
@@ -93,7 +99,10 @@ export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
   if (reply.contentType !== undefined && typeof reply.body === 'string') {
     return { contentType: reply.contentType, content: reply.body };
   }
-  return { contentType: 'application/json; charset=utf-8', content: JSON.stringify(reply.body) };
+  return {
+    contentType: mediaVersion.of('application/json; charset=utf-8', reply.version ?? 1),
+    content: JSON.stringify(reply.body),
+  };
 }
 
 /**
@@ -279,18 +288,22 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * Adds the security and CORS headers to an answer, for the request's `Origin`; every provider
-   * writes its answers through it, error answers too. The handler's own headers win.
+   * writes its answers through it, error answers too. The handler's own headers win; `Vary`
+   * keeps the names of both.
    */
   protected finish(reply: HttpReply, origin?: string): HttpReply {
     if (this._cors === undefined && this._security === undefined) {
       return reply;
     }
+    const cors = this._cors?.answer(origin);
+    const vary = varyHeader.merge(cors?.['Vary'], reply.headers['Vary']);
     return {
       ...reply,
       headers: {
         ...this._security?.headers,
-        ...this._cors?.answer(origin),
+        ...cors,
         ...reply.headers,
+        ...(vary === undefined ? {} : { Vary: vary }),
       },
     };
   }
