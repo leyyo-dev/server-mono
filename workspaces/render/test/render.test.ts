@@ -35,6 +35,13 @@ class OrderPages {
     throw new OrderLockedError({ orderId: 7 });
   }
 
+  @Get('/odd')
+  @Output(OrderDto)
+  @Render('order-detail')
+  odd(): OrderDto {
+    throw new OrderLockedError({ orderId: '<b>&' });
+  }
+
   @Get('/plain')
   @Output(OrderDto)
   @Render('order-detail', { error: false })
@@ -99,7 +106,7 @@ describe('[1.1] pages', () => {
     expect(json.body).toEqual({ title: 'J' });
   });
 
-  it('[1.1.2] an error is answered with the error page of the route or of the application', async () => {
+  it('[1.1.2] an error is answered with the error page of the route or of the application; false is JSON', async () => {
     httpRender.configure({ error: 'error' });
     const memory = pages();
     const locked = await memory.inject({ method: 'GET', path: '/orders/locked' });
@@ -117,18 +124,25 @@ describe('[1.1] pages', () => {
     expect([own.status, own.body]).toEqual([409, '<p>own: OrderLockedError</p>']);
   });
 
-  it('[1.1.3] without an error page, or when it fails, the standard error body answers', async () => {
+  it('[1.1.3] without an error page, or when it fails, the plain page of Leyyo answers', async () => {
     const memory = pages();
-    const locked = await memory.inject({ method: 'GET', path: '/orders/locked' });
-    expect((locked.body as { name: string }).name).toBe('OrderLockedError');
+    const locked = await memory.inject({
+      method: 'GET',
+      path: '/orders/locked',
+      headers: { 'correlation-id': 'c-1' },
+    });
+    expect([locked.status, locked.contentType]).toEqual([409, 'text/html; charset=utf-8']);
+    const page = locked.body as string;
+    expect(page).toContain('<title>409 OrderLockedError</title>');
+    expect(page).toContain('<p>Order 7 is locked</p>');
+    expect(page).toContain('<small>OrderLockedError · c-1 · 20');
+    const odd = await memory.inject({ method: 'GET', path: '/orders/odd' });
+    expect(odd.body).toContain('<p>Order &lt;b&gt;&amp; is locked</p>');
     httpRender.configure({ error: 'no-such-page' });
     httpServer.$testReset();
     httpServer.mount({ controllers: [OrderPages] });
     const failed = await memory.inject({ method: 'GET', path: '/orders/locked' });
-    expect([failed.status, (failed.body as { name: string }).name]).toEqual([
-      409,
-      'OrderLockedError',
-    ]);
+    expect([failed.status, failed.body]).toEqual([409, expect.stringContaining('<h1>409</h1>')]);
   });
 
   it('[1.1.4] a text answer cannot be shown; it is a developer error', async () => {

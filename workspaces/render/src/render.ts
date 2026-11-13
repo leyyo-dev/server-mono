@@ -3,7 +3,9 @@ import {
   httpBodyWriters,
   type HttpBodyWriter,
   type HttpBodyWriterRoute,
+  type HttpErrorCase,
   type HttpErrorFilter,
+  type HttpReply,
 } from '@leyyo/server';
 import { TemplateProvider, type TemplateData } from '@leyyo/template';
 
@@ -90,6 +92,56 @@ export const Render = renderDef.factory((template: string, options: RenderOption
   renderDef.decorate({ ...options, template }),
 );
 
+/** The characters a value of HTML never holds as they are. */
+const ESCAPES: Readonly<Record<string, string>> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+/** A value written into HTML, escaped. */
+function escapeHtml(value: unknown): string {
+  return String(value).replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
+}
+
+/**
+ * The plain error page of Leyyo, for a `@Render` route without an error page of its own (or when
+ * that one fails): the status, the message of the error (in the call's language) and of its
+ * items, its name, the correlation id and the time, every value escaped; no style and no script,
+ * and no text of its own, so it needs no engine and no translation.
+ */
+const plainErrorPage: HttpErrorFilter = ({ standard, body }) => {
+  const header = standard.headers['Content-Language'];
+  const language = typeof header === 'string' ? header : undefined;
+  const items = (body.items ?? []).map((i) => `<li>${escapeHtml(i.message)}</li>`).join('');
+  const footer = [body.name, body.correlation, new Date(body.time).toISOString()]
+    .filter((v) => v !== undefined)
+    .map(escapeHtml)
+    .join(' · ');
+  const page = [
+    '<!doctype html>',
+    `<html${language === undefined ? '' : ` lang="${escapeHtml(language)}"`}>`,
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(standard.status)} ${escapeHtml(body.name)}</title>`,
+    '</head>',
+    '<body>',
+    '<main>',
+    `<h1>${escapeHtml(standard.status)}</h1>`,
+    `<p>${escapeHtml(body.message)}</p>`,
+    ...(items === '' ? [] : [`<ul>${items}</ul>`]),
+    `<p><small>${footer}</small></p>`,
+    '</main>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+  return { ...standard, body: page, contentType: HTML };
+};
+
 /** The template engine of a route: the one named, or the only one attached. */
 function engineOf(entry: RenderEntry, where: string): TemplateProvider {
   const name = entry.engine ?? httpRender.options.engine;
@@ -166,15 +218,22 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
     });
   }
   const error = entry.error ?? httpRender.options.error;
+  // The error page of the route, then the plain page of Leyyo, which cannot fail; `false` keeps
+  // the standard error body.
   const filters: HttpErrorFilter[] =
-    error === undefined || error === false
+    error === false
       ? []
       : [
-          ({ standard, body }) => ({
-            ...standard,
-            body: engineOf(entry, where).renderSync(error, { error: body }),
-            contentType: HTML,
-          }),
+          ...(error === undefined
+            ? []
+            : [
+                ({ standard, body }: HttpErrorCase): HttpReply => ({
+                  ...standard,
+                  body: engineOf(entry, where).renderSync(error, { error: body }),
+                  contentType: HTML,
+                }),
+              ]),
+          plainErrorPage,
         ];
   return {
     write: (body) => ({

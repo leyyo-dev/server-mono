@@ -25,8 +25,10 @@ class OrderPages {
   `{{#context}}`, `{{#app}}`).
 - An error of the route is answered with the error page (`error` of `@Render`, else the one of
   `httpRender.configure`; `false` for none) with the status of the error; the page gets `{ error }`,
-  the `ErrorResponse` of the call in its language. Without one, or when it fails, the standard
-  error body answers.
+  the `ErrorResponse` of the call in its language. Without one, or when it fails, the plain page
+  of Leyyo answers: the status, the message (and those of the items), the name, the correlation id
+  and the time, every value escaped, no style, no script and no text of its own. `error: false`
+  answers the standard JSON error body.
 - A handler answers a DTO, a list or nothing; bytes, a text, a stream, `@Download` or
   `setContentType` are developer errors.
 - `@leyyo/server` knows only JSON; this package adds its writer to `httpBodyWriters` when it is
