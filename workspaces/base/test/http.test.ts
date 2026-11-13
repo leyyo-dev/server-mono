@@ -18,6 +18,7 @@ import {
   errorTexts,
   Field,
   Input,
+  languagePolicy,
   Lifecycle,
   MapErrorTextSource,
   MultipleError,
@@ -192,6 +193,7 @@ function server(): MemoryHttpProvider {
 afterEach(() => {
   errorTexts.$testReset();
   callLanguage.$testReset();
+  languagePolicy.$testReset();
   correlation.$testReset();
   config.$testReset();
   httpServer.$testReset();
@@ -549,7 +551,6 @@ describe('[1.6] middleware options', () => {
 class LangDto {
   @Path() @Field('text') lang!: string;
   @Query() @Field('boolean | undefined') multi?: boolean;
-  @Query() @Field('boolean | undefined') locale?: boolean;
 }
 
 /** Sets the call's language as a caller middleware would, then fails. */
@@ -558,11 +559,7 @@ class LangController {
   @Get('/:lang')
   @Input(LangDto)
   fail(input: LangDto): Promise<void> {
-    if (input.locale === true) {
-      callLanguage.setLocale(input.lang);
-    } else {
-      callLanguage.set(input.lang);
-    }
+    callLanguage.set(input.lang);
     if (input.multi === true) {
       return Promise.reject(
         MultipleError.of([
@@ -595,7 +592,7 @@ describe('[1.7] error texts', () => {
     const memory = langServer();
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr-TR' });
     expect(reply.status).toBe(409);
-    expect(reply.headers['Content-Language']).toBe('tr-TR');
+    expect(reply.headers['Content-Language']).toBe('tr');
     expect(reply.body).toMatchObject({
       name: 'OrderLockedError',
       message: 'Sipariş 5 kilitli',
@@ -639,11 +636,16 @@ describe('[1.7] error texts', () => {
     expect(reply.body).toMatchObject({ name: 'InternalError', message: 'Internal error' });
   });
 
-  it('[1.7.5] a locale set by a locale package is the Content-Language; texts of its base', async () => {
+  it('[1.7.5] a locale accepted by a locale package is the Content-Language; texts of its base', async () => {
     errorTexts.use(TEXTS);
+    languagePolicy.use({
+      accept: (tag) => new Intl.Locale(tag).toString(),
+      negotiate: (header) => header,
+      languageOf: (tag) => new Intl.Locale(tag).language,
+    });
     const reply = await langServer().inject({
       method: 'GET',
-      path: '/orders-api/lang/tr-TR-x-legal?locale=true',
+      path: '/orders-api/lang/tr-TR-x-legal',
     });
     expect(reply.headers['Content-Language']).toBe('tr-TR-x-legal');
     expect(reply.body).toMatchObject({ message: 'Sipariş 5 kilitli' });

@@ -211,8 +211,10 @@ Error answers carry their message in the language of the call (`callLanguage` of
 set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
 application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.
 The items of a `MultipleError` are localized one by one, and such answers carry `Content-Language`:
-the locale of the call (`callLanguage.locale`, the full tag when a locale package such as
-`@leyyo/i18n-locale` set one, else the language).
+the locale of the call (`callLanguage.locale`). A success answer of a call whose middleware set a
+language carries it too, unless the handler set its own `Content-Language`. The tag is the one the
+language policy of leyyo/core accepted (`languagePolicy`): the language (`pt`) by default, the full
+locale (`pt-BR`, `zh-Hant`, `en-x-foo-bar`) once `@leyyo/i18n-locale` is attached.
 Without error texts the message is the error's own; 5xx messages stay hidden either way. Errors
 before a route runs (no route, an unreadable body) use the default language
 (`callLanguage.setDefault`).

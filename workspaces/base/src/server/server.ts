@@ -5,6 +5,7 @@ import {
   builtin,
   CALL_REQUEST,
   callEndpointTool,
+  callLanguage,
   type CallEndpointInput,
   compileHandler,
   type CompileOptions,
@@ -500,6 +501,8 @@ export class HttpServer {
     const answerError = (thrown: unknown): HttpReply =>
       errorReply(thrown, { request, filters: mounted.filters });
     let inCall = answerError;
+    // The locale a middleware set for the call (`callLanguage.set`), read once the call has run.
+    let localeOf = (): string | undefined => undefined;
     // The writer runs in the call's context too: its helpers read the language and the fields.
     let write =
       mounted.writer === undefined ? undefined : mounted.writer.write.bind(mounted.writer);
@@ -510,6 +513,9 @@ export class HttpServer {
     const raw = mounted.route.inputClass === undefined ? read : inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inCall = asl.bind(answerError);
+      localeOf = asl.bind(() =>
+        callLanguage.given === undefined ? undefined : callLanguage.locale,
+      );
       if (write !== undefined) {
         write = asl.bind(write);
       }
@@ -541,6 +547,10 @@ export class HttpServer {
       const reply = inCall(result.error);
       return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
     }
+    // A success answer says the locale of the call, unless the handler said another one.
+    const locale = 'Content-Language' in headers ? undefined : localeOf();
+    const answerHeaders =
+      locale === undefined ? replyHeaders : { ...replyHeaders, 'Content-Language': locale };
     // A redirect (`@Redirect`, `httpRedirect.to`) never carries a body: no page, no JSON.
     if (status !== undefined && status >= 300 && status < 400 && 'Location' in headers) {
       return { status, headers: replyHeaders, body: undefined };
@@ -584,7 +594,7 @@ export class HttpServer {
         contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
       };
       const streamHeaders =
-        stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...replyHeaders } : replyHeaders;
+        stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...answerHeaders } : answerHeaders;
       return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
     }
     if (write !== undefined) {
@@ -611,7 +621,7 @@ export class HttpServer {
       }
       return {
         status: status ?? mounted.route.status ?? (mounted.route.method === 'POST' ? 201 : 200),
-        headers: replyHeaders,
+        headers: answerHeaders,
         body: written.body,
         contentType: written.contentType,
       };
@@ -637,8 +647,8 @@ export class HttpServer {
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
     // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
     return contentType === undefined
-      ? { status: success, headers: replyHeaders, body, version: mounted.route.version }
-      : { status: success, headers: replyHeaders, body, contentType };
+      ? { status: success, headers: answerHeaders, body, version: mounted.route.version }
+      : { status: success, headers: answerHeaders, body, contentType };
   }
 }
 
