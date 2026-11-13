@@ -1,4 +1,13 @@
-import { builtin, DeveloperError, nameOf, provider, registry, setupError } from '@leyyo/core';
+import {
+  builtin,
+  container,
+  DeveloperError,
+  nameOf,
+  provider,
+  registry,
+  setupError,
+  Token,
+} from '@leyyo/core';
 import {
   httpBodyWriters,
   httpMaintenance,
@@ -14,13 +23,18 @@ import { TemplateProvider, type TemplateData } from '@leyyo/template';
 /** The media type of a rendered page. */
 const HTML = 'text/html; charset=utf-8';
 
+/**
+ * A template engine as a route names it (`prv.6.3`): its name in the `template` area, a DI token
+ * that resolves to it, or the engine itself.
+ */
+export type RenderEngineRef = string | Token<TemplateProvider> | TemplateProvider;
+
 /** The options of `@Render`. */
 export interface RenderOptions {
   /**
-   * The template engine (its name in the `template` area); the one attached, or the one of
-   * `httpRender.configure`, when left out.
+   * The template engine; the one attached, or the one of `httpRender.configure`, when left out.
    */
-  readonly engine?: string;
+  readonly engine?: RenderEngineRef;
   /**
    * The error page of the route: a template that gets `{ error }` (the `ErrorResponse` of the
    * call, in its language) with the status of the error; the one of `httpRender.configure` when
@@ -43,7 +57,7 @@ interface RenderEntry extends RenderOptions {
 /** The options of `httpRender.configure`, for every `@Render` route of the application. */
 export interface HttpRenderOptions {
   /** The template engine of the routes that name none. */
-  readonly engine?: string;
+  readonly engine?: RenderEngineRef;
   /** The error page of the routes that name none (`error` of `@Render`). */
   readonly error?: string;
   /** The maintenance page of the routes that name none (`maintenance` of `@Render`). */
@@ -154,16 +168,36 @@ const plainErrorPage: HttpErrorFilter = ({ standard, body }) => {
 
 /** The template engine of a route: the one named, or the only one attached. */
 function engineOf(entry: RenderEntry, where: string): TemplateProvider {
-  const name = entry.engine ?? httpRender.options.engine;
+  const ref = entry.engine ?? httpRender.options.engine;
+  if (ref instanceof TemplateProvider) {
+    return ref;
+  }
   const engines = provider
     .list()
     .filter((p): p is TemplateProvider => p instanceof TemplateProvider);
+  if (ref instanceof Token) {
+    const found: unknown = container.get(ref);
+    if (found instanceof TemplateProvider) {
+      return found;
+    }
+    throw new DeveloperError(
+      'leyyo.http.render.no-engine',
+      `${where} renders with the template engine of a token, which gives no template engine`,
+      {
+        target: where,
+        token: ref.toString(),
+        hint: 'A token of @Render resolves to a provider of the template area.',
+        fix: 'Give the token of an attached template engine, its name, or the engine itself.',
+      },
+    );
+  }
+  const name = ref;
   const engine =
     name === undefined
       ? engines.length === 1
         ? engines[0]
         : undefined
-      : engines.find((e) => e.name === name);
+      : provider.find(TemplateProvider, name);
   if (engine === undefined) {
     throw new DeveloperError(
       'leyyo.http.render.no-engine',
@@ -227,6 +261,8 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
       fix: `Keep one of them on ${where}.`,
     });
   }
+  // Resolved at the mount, so a wrong engine stops the start (`prv.6.3`).
+  const engine = engineOf(entry, where);
   const error = entry.error ?? httpRender.options.error;
   const maintenance = entry.maintenance ?? httpRender.options.maintenance;
   // While the route is off: the page of the maintenance command, else the maintenance template;
@@ -247,7 +283,7 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
       ? undefined
       : {
           ...standard,
-          body: engineOf(entry, where).renderSync(maintenance, { error: body }),
+          body: engine.renderSync(maintenance, { error: body }),
           contentType: HTML,
         };
   };
@@ -263,7 +299,7 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
             : [
                 ({ standard, body }: HttpErrorCase): HttpReply => ({
                   ...standard,
-                  body: engineOf(entry, where).renderSync(error, { error: body }),
+                  body: engine.renderSync(error, { error: body }),
                   contentType: HTML,
                 }),
               ]),
@@ -271,7 +307,7 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
         ];
   return {
     write: (body) => ({
-      body: engineOf(entry, where).renderSync(entry.template, dataOf(body, where)),
+      body: engine.renderSync(entry.template, dataOf(body, where)),
       contentType: HTML,
     }),
     filters,

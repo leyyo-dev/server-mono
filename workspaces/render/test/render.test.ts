@@ -190,11 +190,27 @@ describe('[1.2] setup', () => {
     );
   });
 
-  it('[1.2.2] a route without an engine attached answers a developer error', async () => {
+  it('[1.2.2] a route without an engine attached stops the mount with a developer error', () => {
+    MemoryHttpProvider.create().attach();
+    expect(() => httpServer.mount({ controllers: [OrderPages] })).toThrow(
+      expect.objectContaining({ code: 'leyyo.http.render.no-engine' }),
+    );
+  });
+
+  it('[1.2.3] of several engines, one is given by its name or as itself', async () => {
     const memory = MemoryHttpProvider.create().attach();
+    TemplateMemory.create('plain').templates(TEMPLATES).attach();
+    const fancy = TemplateMemory.create('fancy')
+      .templates({ ...TEMPLATES, 'order-detail': '<h2>{{data.title}}</h2>' })
+      .attach();
+    expect(() => httpServer.mount({ controllers: [OrderPages] })).toThrow(
+      expect.objectContaining({ code: 'leyyo.http.render.no-engine' }),
+    );
+    httpServer.$testReset();
+    httpRender.configure({ engine: fancy });
     httpServer.mount({ controllers: [OrderPages] });
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect(reply.status).toBe(500);
+    expect(reply.body).toContain('<h2>');
   });
 });
 

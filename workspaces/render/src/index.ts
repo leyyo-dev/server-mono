@@ -4,5 +4,6 @@ export {
   Render,
   type HttpRender,
   type HttpRenderOptions,
+  type RenderEngineRef,
   type RenderOptions,
 } from './render.ts';
