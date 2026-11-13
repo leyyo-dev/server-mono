@@ -3,8 +3,12 @@ import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-ht
 import { errorReply } from './errors.ts';
 import type { HttpReply } from './provider.ts';
 
-/** How a stream goes out: server-sent events or newline-delimited JSON. */
-export type StreamFormat = 'sse' | 'ndjson';
+/**
+ * How a stream goes out: server-sent events or newline-delimited JSON, which the server writes
+ * from a handler's items, or `multipart/mixed`, which a package writes itself (the parts of a
+ * GraphQL answer with `@defer`).
+ */
+export type StreamFormat = 'sse' | 'ndjson' | 'multipart';
 
 /** The answer of a handler that returned an async iterable, ready to be written. */
 export interface HttpReplyStream {
@@ -18,13 +22,13 @@ export interface HttpReplyStream {
   readonly chunks: AsyncIterable<string>;
 }
 
-const CONTENT_TYPES: Readonly<Record<StreamFormat, string>> = {
+const CONTENT_TYPES: Readonly<Record<Exclude<StreamFormat, 'multipart'>, string>> = {
   sse: 'text/event-stream; charset=utf-8',
   ndjson: 'application/x-ndjson; charset=utf-8',
 };
 
 /** The format a media type names, or `undefined` for another one. */
-function formatOfType(type: string | undefined): StreamFormat | undefined {
+function formatOfType(type: string | undefined): Exclude<StreamFormat, 'multipart'> | undefined {
   const base = type?.split(';', 1)[0]?.trim().toLowerCase();
   if (base === 'text/event-stream') {
     return 'sse';
@@ -39,7 +43,10 @@ function formatOfType(type: string | undefined): StreamFormat | undefined {
  * The format of a stream: the handler's own (`setContentType('text/event-stream')`), else the
  * client's `Accept` (`text/event-stream` of `EventSource`), else NDJSON.
  */
-export function streamFormatOf(accept: string | undefined, contentType?: string): StreamFormat {
+export function streamFormatOf(
+  accept: string | undefined,
+  contentType?: string,
+): Exclude<StreamFormat, 'multipart'> {
   const own = formatOfType(contentType);
   if (own !== undefined) {
     return own;
@@ -55,7 +62,7 @@ export function streamFormatOf(accept: string | undefined, contentType?: string)
  */
 export function encodeStream(
   items: AsyncIterable<unknown>,
-  format: StreamFormat,
+  format: Exclude<StreamFormat, 'multipart'>,
   options: EventStreamOptions = {},
 ): HttpReplyStream {
   return { format, contentType: CONTENT_TYPES[format], chunks: encode(items, format, options) };
@@ -87,7 +94,7 @@ function eventOf(item: unknown, options: EventStreamOptions): string {
  */
 async function* encode(
   items: AsyncIterable<unknown>,
-  format: StreamFormat,
+  format: Exclude<StreamFormat, 'multipart'>,
   options: EventStreamOptions,
 ): AsyncGenerator<string> {
   const iterator = items[Symbol.asyncIterator]();
