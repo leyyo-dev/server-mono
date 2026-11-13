@@ -1,6 +1,8 @@
 import { builtin, DeveloperError, nameOf, provider, registry, setupError } from '@leyyo/core';
 import {
   httpBodyWriters,
+  httpMaintenance,
+  RouteMaintenanceError,
   type HttpBodyWriter,
   type HttpBodyWriterRoute,
   type HttpErrorCase,
@@ -25,6 +27,12 @@ export interface RenderOptions {
    * left out, `false` for none (the standard error body).
    */
   readonly error?: string | false;
+  /**
+   * The page of the route while it is off for maintenance: a template that gets `{ error }` (its
+   * params hold `reason` and `until`), with 503; the one of `httpRender.configure` when left out.
+   * A page the maintenance command brings wins; without either the error page answers.
+   */
+  readonly maintenance?: string;
 }
 
 /** What `@Render` records: the template and its options. */
@@ -38,6 +46,8 @@ export interface HttpRenderOptions {
   readonly engine?: string;
   /** The error page of the routes that name none (`error` of `@Render`). */
   readonly error?: string;
+  /** The maintenance page of the routes that name none (`maintenance` of `@Render`). */
+  readonly maintenance?: string;
 }
 
 /**
@@ -218,12 +228,36 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
     });
   }
   const error = entry.error ?? httpRender.options.error;
-  // The error page of the route, then the plain page of Leyyo, which cannot fail; `false` keeps
-  // the standard error body.
+  const maintenance = entry.maintenance ?? httpRender.options.maintenance;
+  // While the route is off: the page of the maintenance command, else the maintenance template;
+  // without them the error page answers like for any other error.
+  const maintenanceFilter: HttpErrorFilter = ({ error: thrown, standard, body }) => {
+    if (!(thrown instanceof RouteMaintenanceError)) {
+      return undefined;
+    }
+    const page = httpMaintenance.find({
+      method: route.method,
+      path: route.path,
+      owner: route.owner,
+    })?.page;
+    if (page !== undefined) {
+      return { ...standard, body: page, contentType: HTML };
+    }
+    return maintenance === undefined
+      ? undefined
+      : {
+          ...standard,
+          body: engineOf(entry, where).renderSync(maintenance, { error: body }),
+          contentType: HTML,
+        };
+  };
+  // The maintenance page, the error page of the route, then the plain page of Leyyo, which cannot
+  // fail; `false` keeps the standard error body.
   const filters: HttpErrorFilter[] =
     error === false
       ? []
       : [
+          maintenanceFilter,
           ...(error === undefined
             ? []
             : [

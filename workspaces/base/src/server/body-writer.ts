@@ -1,12 +1,15 @@
 import type { AnyClass } from '@leyyo/core';
+import type { HttpMethod } from '@leyyo/common-http';
 import type { HttpErrorFilter } from './error-filters.ts';
 
 /** A route of the HTTP server, as a body writer sees it when the server mounts it. */
 export interface HttpBodyWriterRoute {
   /** The controller. */
   readonly owner: AnyClass;
-  /** The method of the route. */
+  /** The method of the controller that serves the route. */
   readonly member: string;
+  /** The HTTP method of the route. */
+  readonly method: HttpMethod;
   /** The full path of the route: `/orders/:orderId`. */
   readonly path: string;
   /** Whether the route declares its answer with `@Output`. */

@@ -371,6 +371,7 @@ export class HttpServer {
     const writer = httpBodyWriters.of({
       owner: cls,
       member: route.member,
+      method: route.method,
       path: fullPath,
       hasOutput: plan.output !== undefined,
     });

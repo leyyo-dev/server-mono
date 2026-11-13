@@ -29,6 +29,9 @@ class OrderPages {
   of Leyyo answers: the status, the message (and those of the items), the name, the correlation id
   and the time, every value escaped, no style, no script and no text of its own. `error: false`
   answers the standard JSON error body.
+- While the route is off for maintenance (503): the page the maintenance command brings, else the
+  maintenance template (`maintenance` of `@Render` or `httpRender.configure`; it gets `{ error }`,
+  whose params hold `reason` and `until`), else the error page.
 - A handler answers a DTO, a list or nothing; bytes, a text, a stream, `@Download` or
   `setContentType` are developer errors.
 - `@leyyo/server` knows only JSON; this package adds its writer to `httpBodyWriters` when it is

@@ -53,6 +53,11 @@ export interface HttpMaintenanceCommand {
   readonly until?: string;
   /** Who sent it. */
   readonly by?: string;
+  /**
+   * The HTML page a `@Render` route answers while it is off (`@leyyo/server-render`), as the
+   * central application wrote it; never in a JSON answer or in the error's params.
+   */
+  readonly page?: string;
 }
 
 /** A route as the maintenance sees it. */
@@ -78,7 +83,7 @@ export interface HttpMaintenance {
 
 const log = logger.named('leyyo.http.Maintenance');
 
-const FIELDS = ['service', 'pod', 'controller', 'method', 'path', 'reason', 'until', 'by'];
+const FIELDS = ['service', 'pod', 'controller', 'method', 'path', 'reason', 'until', 'by', 'page'];
 
 class HttpMaintenanceImpl implements HttpMaintenance {
   private _commands: HttpMaintenanceCommand[] = [];
