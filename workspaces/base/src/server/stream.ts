@@ -1,4 +1,5 @@
 import { Readable, pipeline, type Writable } from 'node:stream';
+import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
 import type { HttpReply } from './provider.ts';
 
@@ -47,9 +48,37 @@ export function streamFormatOf(accept: string | undefined, contentType?: string)
   return asked.includes('sse') ? 'sse' : 'ndjson';
 }
 
-/** The items of a handler's stream, encoded in a format, with its media type. */
-export function encodeStream(items: AsyncIterable<unknown>, format: StreamFormat): HttpReplyStream {
-  return { format, contentType: CONTENT_TYPES[format], chunks: encode(items, format) };
+/**
+ * The items of a handler's stream, encoded in a format, with its media type; an SSE stream with
+ * the options of `@EventStream` (ids, the event name, `retry:`) and a keep-alive comment after
+ * `keepAliveMs` without an event (15 seconds by default).
+ */
+export function encodeStream(
+  items: AsyncIterable<unknown>,
+  format: StreamFormat,
+  options: EventStreamOptions = {},
+): HttpReplyStream {
+  return { format, contentType: CONTENT_TYPES[format], chunks: encode(items, format, options) };
+}
+
+/** A value of an SSE field: one line, without the characters that would end it. */
+function lineOf(value: unknown): string {
+  return String(value).replace(/[\r\n\0]/g, '');
+}
+
+/** One event: its id (a field of the item), its name and its data. */
+function eventOf(item: unknown, options: EventStreamOptions): string {
+  const id =
+    options.id === undefined || typeof item !== 'object' || item === null
+      ? undefined
+      : (item as Record<string, unknown>)[options.id];
+  return [
+    ...(id === undefined || id === null ? [] : [`id: ${lineOf(id)}`]),
+    ...(options.event === undefined ? [] : [`event: ${options.event}`]),
+    `data: ${JSON.stringify(item ?? null)}`,
+    '',
+    '',
+  ].join('\n');
 }
 
 /**
@@ -59,11 +88,40 @@ export function encodeStream(items: AsyncIterable<unknown>, format: StreamFormat
 async function* encode(
   items: AsyncIterable<unknown>,
   format: StreamFormat,
+  options: EventStreamOptions,
 ): AsyncGenerator<string> {
+  const iterator = items[Symbol.asyncIterator]();
+  const keepAliveMs =
+    format === 'sse' ? (options.keepAliveMs ?? EVENT_STREAM_DEFAULTS.keepAliveMs) : undefined;
+  // Ended by the items themselves (their end or their error); otherwise they are stopped.
+  let isDone = false;
+  let pending: Promise<IteratorResult<unknown>> | undefined;
   try {
-    for await (const item of items) {
-      const json = JSON.stringify(item ?? null);
-      yield format === 'sse' ? `data: ${json}\n\n` : `${json}\n`;
+    if (format === 'sse' && options.retryMs !== undefined) {
+      yield `retry: ${String(options.retryMs)}\n\n`;
+    }
+    pending = iterator.next();
+    for (;;) {
+      let step: IteratorResult<unknown> | undefined;
+      try {
+        step = await nextOrTick(pending, keepAliveMs);
+      } catch (e) {
+        isDone = true;
+        throw e;
+      }
+      if (step === undefined) {
+        // Nothing for a while: a comment keeps proxies from closing the answer.
+        yield ': keep-alive\n\n';
+        continue;
+      }
+      if (step.done === true) {
+        isDone = true;
+        return;
+      }
+      yield format === 'sse'
+        ? eventOf(step.value, options)
+        : `${JSON.stringify(step.value ?? null)}\n`;
+      pending = iterator.next();
     }
   } catch (e) {
     if (format === 'ndjson') {
@@ -71,6 +129,35 @@ async function* encode(
     }
     // The status is gone already; the client learns of the failure from the last event.
     yield `event: error\ndata: ${JSON.stringify(errorReply(e, { isFiltered: false }).body)}\n\n`;
+  } finally {
+    if (!isDone) {
+      // The client went away (a return or a throw from the writer): the handler's stream stops;
+      // never awaited, it may wait for an item.
+      // An item still on its way, and the stop itself, may fail; nobody waits for them.
+      pending?.catch(() => undefined);
+      void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    }
+  }
+}
+
+/** The next item, or `undefined` when `ms` passed first; the pending item stays pending. */
+async function nextOrTick<T>(
+  pending: Promise<IteratorResult<T>>,
+  ms: number | undefined,
+): Promise<IteratorResult<T> | undefined> {
+  if (ms === undefined) {
+    return pending;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+    }, ms);
+  });
+  try {
+    return await Promise.race([pending, tick]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

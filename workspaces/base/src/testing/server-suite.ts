@@ -6,6 +6,7 @@ import {
   contract,
   Cookie,
   Delete,
+  EventStream,
   Get,
   Header,
   HttpApi,
@@ -41,6 +42,11 @@ class OrderDto {
 
 class OrderIdDto {
   @Path() @Field('integer') orderId!: number;
+}
+
+class FeedQuery {
+  @Path() @Field('integer') orderId!: number;
+  @Header('Last-Event-ID') @Field('text | undefined') lastEventId?: string;
 }
 
 class NewOrderDto {
@@ -115,6 +121,14 @@ class SuiteApi {
   @Input(OrderIdDto)
   @Output(OrderDto)
   events(input: OrderIdDto): AsyncIterable<OrderDto> {
+    return contract(input);
+  }
+
+  @Get('/:orderId/feed')
+  @EventStream({ id: 'id', event: 'order-changed', retryMs: 3000, keepAliveMs: 20 })
+  @Input(FeedQuery)
+  @Output(OrderDto)
+  feed(input: FeedQuery): AsyncIterable<OrderDto> {
     return contract(input);
   }
 
@@ -195,6 +209,19 @@ class SuiteController extends SuiteApi {
   override scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
     const isBytes = input.body instanceof Uint8Array;
     return Promise.resolve({ size: isBytes ? input.body.length : -1, isBytes });
+  }
+
+  /**
+   * Two events, a pause between them for the keep-alive; after the last id the client saw.
+   * @yields {OrderDto} The orders after `Last-Event-ID`.
+   */
+  override async *feed(input: FeedQuery): AsyncIterable<OrderDto> {
+    for (const id of [1, 2].filter((i) => i > Number(input.lastEventId ?? 0))) {
+      if (id === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      yield Object.assign(new OrderDto(), { id, title: `feed ${String(id)}` });
+    }
   }
 
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
@@ -457,6 +484,22 @@ export function serverSuite(
       );
       const own = await call('/orders/14/events');
       expect(own.headers.get('content-type')).toContain('text/event-stream');
+    });
+
+    it(`${id(1, 14)} an event stream route answers SSE with ids, its event name, retry and keep-alives`, async () => {
+      const feed = await call('/orders/7/feed');
+      expect(feed.headers.get('content-type')).toContain('text/event-stream');
+      const text = await feed.text();
+      expect(text.startsWith('retry: 3000\n\n')).toBe(true);
+      expect(text).toContain('id: 1\nevent: order-changed\ndata: {"id":1,"title":"feed 1"}\n\n');
+      expect(text).toContain(': keep-alive\n\n');
+      expect(
+        text.endsWith('id: 2\nevent: order-changed\ndata: {"id":2,"title":"feed 2"}\n\n'),
+      ).toBe(true);
+      const again = await call('/orders/7/feed', { headers: { 'last-event-id': '1' } });
+      const rest = await again.text();
+      expect(rest).not.toContain('"id":1');
+      expect(rest).toContain('id: 2\n');
     });
 
     it(`${id(1, 11)} a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {

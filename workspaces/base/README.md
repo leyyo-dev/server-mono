@@ -78,7 +78,12 @@ server-sent events (`text/event-stream`, `data: <json>` per item) when the clien
 (`Accept: text/event-stream`, as `EventSource` does) or the handler sets that media type before it
 returns its items (the body of an `async *` method runs only when the stream is read). A failure
 ends an SSE stream with an `event: error` holding the public error, and breaks an NDJSON answer;
-a client that goes away stops the handler's stream (`return()`). Function platforms and
+a client that goes away stops the handler's stream (`return()`). A route marked
+`@EventStream` of `@leyyo/common-http` always answers server-sent events: the id of each event
+from the field it names (`id:`, which a client sends back in `Last-Event-ID`), its event name
+(`event:`), `retry:` once at the start, and a `: keep-alive` comment after `keepAliveMs` (15
+seconds, for every SSE answer) without an event; one that does not return an async iterable is a
+developer error (`leyyo.http.event-stream-not-iterable`). Function platforms and
 `dispatch` cannot send an answer in parts: they read the stream to its end and send it as one
 text (an NDJSON failure answers its error instead).
 

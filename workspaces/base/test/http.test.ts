@@ -29,6 +29,7 @@ import {
   Body,
   contract,
   Delete,
+  EventStream,
   Get,
   Header,
   HttpApi,
@@ -1145,5 +1146,24 @@ describe('[1.16] body writers', () => {
     expect(home.status).toBe(409);
     const empty = await memory.inject({ method: 'GET', path: '/pages/empty' });
     expect([empty.status, empty.body]).toEqual([204, undefined]);
+  });
+});
+
+@Controller({ path: '/feeds' })
+class FeedController {
+  @Get('/once')
+  @EventStream()
+  @Output(PageDto)
+  once(): Promise<PageDto> {
+    return Promise.resolve(Object.assign(new PageDto(), { title: 'once' }));
+  }
+}
+
+describe('[1.17] event streams', () => {
+  it('[1.17.1] an event stream route that does not return an async iterable is a developer error', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [FeedController] });
+    const reply = await memory.inject({ method: 'GET', path: '/feeds/once' });
+    expect(reply.status).toBe(500);
   });
 });

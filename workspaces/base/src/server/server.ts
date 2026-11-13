@@ -496,10 +496,26 @@ export class HttpServer {
         headers: replyHeaders,
       };
     }
+    const eventStream = mounted.route.eventStream;
+    if (eventStream !== undefined && result.stream === undefined) {
+      return {
+        ...inCall(
+          new DeveloperError('leyyo.http.event-stream-not-iterable', {
+            target: mounted.route.member,
+            path: mounted.fullPath,
+            hint: 'An @EventStream route answers server-sent events, one per item of an async iterable.',
+            fix: 'Return an async iterable (an async * method), or leave @EventStream out to answer once.',
+          }),
+        ),
+        headers: replyHeaders,
+      };
+    }
     if (result.stream !== undefined) {
       const stream = encodeStream(
         result.stream,
-        streamFormatOf(request.headers['accept'], contentType),
+        // An @EventStream route always answers SSE, whatever the client accepts.
+        eventStream === undefined ? streamFormatOf(request.headers['accept'], contentType) : 'sse',
+        eventStream,
       );
       const streamHeaders =
         stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...replyHeaders } : replyHeaders;
