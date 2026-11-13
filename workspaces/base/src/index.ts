@@ -97,6 +97,14 @@ export {
   type HttpDownload,
 } from './server/download.ts';
 export {
+  httpRedirect,
+  Redirect,
+  type HttpRedirect,
+  type RedirectLocation,
+  type RedirectOptions,
+  type RedirectStatus,
+} from './server/redirect.ts';
+export {
   replyFinisher,
   type CompressionEncoding,
   type CompressionOptions,

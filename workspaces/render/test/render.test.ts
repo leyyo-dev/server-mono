@@ -1,12 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConflictError, ErrorDef, Field, Output, provider, type DeveloperError } from '@leyyo/core';
-import { Get } from '@leyyo/common-http';
+import {
+  ConflictError,
+  ErrorDef,
+  Field,
+  Input,
+  NotFoundError,
+  Output,
+  provider,
+  type DeveloperError,
+} from '@leyyo/core';
+import { Get, Post } from '@leyyo/common-http';
 import {
   Controller,
   Download,
   httpMaintenance,
   httpServer,
   MemoryHttpProvider,
+  Redirect,
 } from '@leyyo/server';
 import { TemplateMemory } from '@leyyo/template/testing';
 import { httpRender, Render } from '@leyyo/server-render';
@@ -249,5 +259,147 @@ describe('[1.3] maintenance', () => {
     const json = await memory.inject({ method: 'GET', path: '/orders/json' });
     expect(json.status).toBe(503);
     expect(JSON.stringify(json.body)).not.toContain('Back soon');
+  });
+});
+
+@ErrorDef({ message: 'Order {{orderId}} is missing' })
+class OrderMissingError extends NotFoundError {}
+
+class DraftDto {
+  @Field('text') title!: string;
+  @Field('boolean') isDraft!: boolean;
+}
+
+class SaveDto {
+  @Field('text | undefined') title?: string;
+}
+
+@Controller({ path: '/more' })
+class MorePages {
+  @Get('/draft')
+  @Output(DraftDto)
+  @Render((r: DraftDto) => (r.isDraft ? 'order-draft' : 'order-detail'))
+  draft(): DraftDto {
+    return { title: 'D', isDraft: true };
+  }
+
+  @Get('/final')
+  @Output(DraftDto)
+  @Render((r: DraftDto) => (r.isDraft ? 'order-draft' : 'order-detail'))
+  final(): DraftDto {
+    return { title: 'F', isDraft: false };
+  }
+
+  @Get('/nameless')
+  @Output(DraftDto)
+  @Render(() => '')
+  nameless(): DraftDto {
+    return { title: 'N', isDraft: false };
+  }
+
+  @Get('/missing')
+  @Output(OrderDto)
+  @Render('order-detail', { errors: { 404: 'own-not-found' } })
+  missing(): OrderDto {
+    throw new OrderMissingError({ orderId: 3 });
+  }
+
+  @Get('/gone')
+  @Output(OrderDto)
+  @Render('order-detail')
+  gone(): OrderDto {
+    throw new OrderMissingError({ orderId: 4 });
+  }
+
+  @Get('/locked')
+  @Output(OrderDto)
+  @Render('order-detail')
+  locked(): OrderDto {
+    throw new OrderLockedError({ orderId: 5 });
+  }
+
+  @Post('/save')
+  @Input(SaveDto)
+  @Output(OrderDto)
+  @Render('order-detail')
+  @Redirect((r: OrderDto) => (r.title === 'saved' ? '/more/final' : undefined))
+  save(input: SaveDto): OrderDto {
+    return { title: input.title ?? 'saved' };
+  }
+}
+
+const MORE_TEMPLATES = {
+  ...TEMPLATES,
+  'order-draft': '<p>draft {{data.title}}</p>',
+  'not-found': '<p>not found: {{error.name}}</p>',
+  'own-not-found': '<p>own 404</p>',
+  'any-404': '<p>any 404</p>',
+  conflict: '<p>conflict {{error.message}}</p>',
+};
+
+function more(): MemoryHttpProvider {
+  httpServer.$testReset();
+  provider.$testClear('http-server');
+  provider.$testClear('template');
+  const memory = MemoryHttpProvider.create().attach();
+  TemplateMemory.create().templates(MORE_TEMPLATES).attach();
+  httpServer.mount({ controllers: [MorePages] });
+  return memory;
+}
+
+describe('[1.4] templates by answer, error pages by name or status, redirects', () => {
+  it('[1.4.1] the template is picked by the answer; a pick without a name is a developer error', async () => {
+    const memory = more();
+    const draft = await memory.inject({ method: 'GET', path: '/more/draft' });
+    expect([draft.status, draft.body]).toEqual([200, '<p>draft D</p>']);
+    const final = await memory.inject({ method: 'GET', path: '/more/final' });
+    expect([final.status, final.body]).toEqual([200, '<h1>F</h1>']);
+    const nameless = await memory.inject({ method: 'GET', path: '/more/nameless' });
+    expect(nameless.status).toBe(500);
+  });
+
+  it('[1.4.2] an error page by the name of the error or a class it extends, before its status; the route over the application', async () => {
+    httpRender.configure({
+      error: 'error',
+      errors: { NotFoundError: 'not-found', 404: 'any-404', OrderLockedError: 'conflict' },
+    });
+    const memory = more();
+    const gone = await memory.inject({ method: 'GET', path: '/more/gone' });
+    expect([gone.status, gone.body]).toEqual([404, '<p>not found: OrderMissingError</p>']);
+    const locked = await memory.inject({ method: 'GET', path: '/more/locked' });
+    expect([locked.status, locked.body]).toEqual([409, '<p>conflict Order 5 is locked</p>']);
+    // The route's 404 does not replace the application's name: a name wins over a status.
+    const missing = await memory.inject({ method: 'GET', path: '/more/missing' });
+    expect(missing.body).toBe('<p>not found: OrderMissingError</p>');
+    httpRender.configure({ error: 'error' });
+    const own = await more().inject({ method: 'GET', path: '/more/missing' });
+    expect([own.status, own.body]).toEqual([404, '<p>own 404</p>']);
+    const plain = await more().inject({ method: 'GET', path: '/more/gone' });
+    expect(plain.body).toBe('<h1>OrderMissingError</h1><p>Order 4 is missing</p>');
+  });
+
+  it('[1.4.3] an error page keyed by no error status or name stops the mount', () => {
+    httpRender.configure({ errors: { 200: 'error' } });
+    MemoryHttpProvider.create().attach();
+    TemplateMemory.create().templates(MORE_TEMPLATES).attach();
+    expect(thrown(() => httpServer.mount({ controllers: [MorePages] })).code).toBe(
+      'leyyo.http.render.invalid-error-page',
+    );
+  });
+
+  it('[1.4.4] a redirect renders no page; without one the page answers', async () => {
+    const memory = more();
+    const saved = await memory.inject({ method: 'POST', path: '/more/save', body: {} });
+    expect([saved.status, saved.headers['Location'], saved.body]).toEqual([
+      303,
+      '/more/final',
+      undefined,
+    ]);
+    const other = await memory.inject({ method: 'POST', path: '/more/save', body: { title: 'x' } });
+    expect([other.status, other.contentType, other.body]).toEqual([
+      201,
+      'text/html; charset=utf-8',
+      '<h1>x</h1>',
+    ]);
   });
 });

@@ -20,6 +20,9 @@ class OrderPages {
 
 - The template (`src/assets/templates/order-detail.mustache`) gets `{ data }`: the answer the API
   would send as JSON, after `@Output` (required on the route). It answers `text/html`.
+- The template can be picked by the answer, as `fileName` of `@Download`:
+  `@Render((r: OrderDto) => (r.isDraft ? 'order-draft' : 'order-detail'))`; the function gets the
+  body after `@Output` and gives a template name (none is `leyyo.http.render.no-template`).
 - Texts, dates, numbers, amounts, the call's context fields marked `render` and the application
   come through the helpers of `@leyyo/template` (`{{#t}}`, `{{#date}}`, `{{#money}}`,
   `{{#context}}`, `{{#app}}`).
@@ -33,6 +36,26 @@ class OrderPages {
   of Leyyo answers: the status, the message (and those of the items), the name, the correlation id
   and the time, every value escaped, no style, no script and no text of its own. `error: false`
   answers the standard JSON error body.
+- Error pages by the name of the error or by its status come first:
+  `errors: { RecordNotFoundError: 'not-found', 404: 'missing', 500: 'oops' }` of `@Render` or
+  `httpRender.configure` (a key of the route replaces the same key of the application). The name
+  is looked up for the error's own class, then for the classes it extends (`NotFoundError`), and
+  only then the status; a key that is no 4xx or 5xx status and no name stops the start
+  (`leyyo.http.render.invalid-error-page`). A page that fails is skipped, so `error` or the plain
+  page answers. `error: false` turns them off too.
+- A redirect renders no page: `@Redirect` of `@leyyo/server` (or `httpRedirect.to(ctx, ...)`)
+  answers 303 after a form `POST` with `Location` and no body; an address function that gives
+  `undefined` lets the page answer, so a form shows itself again with its errors:
+
+  ```ts
+  @Post('/')
+  @Input(NewOrderDto)
+  @Output(OrderDto)
+  @Render('order-form')
+  @Redirect((r: OrderDto) => (r.id === undefined ? undefined : `/orders/${r.id}`))
+  create(input: NewOrderDto): Promise<OrderDto> { ... }
+  ```
+
 - While the route is off for maintenance (503): the page the maintenance command brings, else the
   maintenance template (`maintenance` of `@Render` or `httpRender.configure`; it gets `{ error }`,
   whose params hold `reason` and `until`), else the error page.

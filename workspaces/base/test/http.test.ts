@@ -59,7 +59,9 @@ import {
   HttpServerHost,
   httpBodyWriters,
   httpDownload,
+  httpRedirect,
   MemoryHttpProvider,
+  Redirect,
   parseQuery,
   readBody,
   replyPayload,
@@ -1313,5 +1315,108 @@ describe('[1.18] versions', () => {
     }
     const error = thrown(() => httpServer.mount({ controllers: [TwiceController] }));
     expect([error.code, error.params['version']]).toEqual(['leyyo.http.duplicate-route', 2]);
+  });
+});
+
+@Controller({ path: '/go' })
+class RedirectController {
+  @Get('/home')
+  @Redirect('/start')
+  home(): void {
+    return undefined;
+  }
+
+  @Post('/orders')
+  @Output(OrderDto)
+  @Redirect((r: OrderDto) => `/orders/${String(r.id)}`)
+  create(): OrderDto {
+    return { id: 5, title: 'new' };
+  }
+
+  @Get('/maybe/:orderId')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  @Redirect((r: OrderDto) => (r.id === 1 ? '/first' : undefined), { status: 308 })
+  maybe(input: OrderIdDto): OrderDto {
+    return { id: input.orderId, title: 'maybe' };
+  }
+
+  @Get('/away')
+  @Redirect('https://pay.example.com/start')
+  away(): void {
+    return undefined;
+  }
+
+  @Get('/pay')
+  @Redirect('https://pay.example.com/start', { isExternal: true })
+  pay(): void {
+    return undefined;
+  }
+
+  @Get('/sneaky')
+  @Redirect('//evil.example.com')
+  sneaky(): void {
+    return undefined;
+  }
+
+  @Post('/inside')
+  inside(_input: unknown, ctx?: HandlerContext): { ok: boolean } {
+    if (ctx !== undefined) {
+      httpRedirect.to(ctx, '/done', { status: 307 });
+    }
+    return { ok: true };
+  }
+}
+
+describe('[1.19] redirects', () => {
+  function go(): MemoryHttpProvider {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [RedirectController] });
+    return memory;
+  }
+
+  it('[1.19.1] @Redirect answers 302 after GET and 303 after POST, with Location and no body', async () => {
+    const memory = go();
+    const home = await memory.inject({ method: 'GET', path: '/go/home' });
+    expect([home.status, home.headers['Location'], home.body]).toEqual([302, '/start', undefined]);
+    const created = await memory.inject({ method: 'POST', path: '/go/orders', body: {} });
+    expect([created.status, created.headers['Location'], created.body]).toEqual([
+      303,
+      '/orders/5',
+      undefined,
+    ]);
+  });
+
+  it('[1.19.2] an address from the result; undefined answers as usual; status and httpRedirect.to', async () => {
+    const memory = go();
+    const first = await memory.inject({ method: 'GET', path: '/go/maybe/1' });
+    expect([first.status, first.headers['Location']]).toEqual([308, '/first']);
+    const other = await memory.inject({ method: 'GET', path: '/go/maybe/2' });
+    expect([other.status, other.headers['Location'], other.body]).toEqual([
+      200,
+      undefined,
+      { id: 2, title: 'maybe' },
+    ]);
+    const inside = await memory.inject({ method: 'POST', path: '/go/inside', body: {} });
+    expect([inside.status, inside.headers['Location'], inside.body]).toEqual([
+      307,
+      '/done',
+      undefined,
+    ]);
+  });
+
+  it('[1.19.3] another site needs isExternal; a protocol-relative address never goes', async () => {
+    const memory = go();
+    const away = await memory.inject({ method: 'GET', path: '/go/away' });
+    expect([away.status, away.headers['Location']]).toEqual([500, undefined]);
+    const pay = await memory.inject({ method: 'GET', path: '/go/pay' });
+    expect([pay.status, pay.headers['Location']]).toEqual([302, 'https://pay.example.com/start']);
+    const sneaky = await memory.inject({ method: 'GET', path: '/go/sneaky' });
+    expect(sneaky.status).toBe(500);
+    expect(
+      thrown(() => {
+        httpRedirect.to({ find: () => undefined } as unknown as HandlerContext, '/x');
+      }).code,
+    ).toBe('leyyo.http.redirect.no-answer');
   });
 });

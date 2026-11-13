@@ -16,7 +16,6 @@ import {
   type HttpBodyWriterRoute,
   type HttpErrorCase,
   type HttpErrorFilter,
-  type HttpReply,
 } from '@leyyo/server';
 import { TemplateProvider, type TemplateData } from '@leyyo/template';
 
@@ -29,6 +28,18 @@ const HTML = 'text/html; charset=utf-8';
  */
 export type RenderEngineRef = string | Token<TemplateProvider> | TemplateProvider;
 
+/**
+ * The template of a `@Render` route: its name, or picked by the answer (the body after
+ * `@Output`), as `fileName` of `@Download`: `(r: OrderDto) => r.isDraft ? 'order-draft' : 'order-detail'`.
+ */
+export type RenderTemplate<R = never> = string | ((body: R) => string);
+
+/**
+ * Error pages by the name of the error (or of a class it extends: `RecordNotFoundError`,
+ * `NotFoundError`) or by its status (`404`, `'500'`), each a template that gets `{ error }`.
+ */
+export type RenderErrorPages = Readonly<Record<string | number, string>>;
+
 /** The options of `@Render`. */
 export interface RenderOptions {
   /**
@@ -38,9 +49,15 @@ export interface RenderOptions {
   /**
    * The error page of the route: a template that gets `{ error }` (the `ErrorResponse` of the
    * call, in its language) with the status of the error; the one of `httpRender.configure` when
-   * left out, `false` for none (the standard error body).
+   * left out, `false` for none (the standard error body, also for the pages of `errors`).
    */
   readonly error?: string | false;
+  /**
+   * The error pages of the route by the error's name or its status, asked before `error`: the
+   * name (the error's own class first, then the classes it extends) before the status; a key of
+   * the route replaces the same key of `httpRender.configure`.
+   */
+  readonly errors?: RenderErrorPages;
   /**
    * The page of the route while it is off for maintenance: a template that gets `{ error }` (its
    * params hold `reason` and `until`), with 503; the one of `httpRender.configure` when left out.
@@ -51,7 +68,7 @@ export interface RenderOptions {
 
 /** What `@Render` records: the template and its options. */
 interface RenderEntry extends RenderOptions {
-  readonly template: string;
+  readonly template: RenderTemplate<unknown>;
 }
 
 /** The options of `httpRender.configure`, for every `@Render` route of the application. */
@@ -60,6 +77,8 @@ export interface HttpRenderOptions {
   readonly engine?: RenderEngineRef;
   /** The error page of the routes that name none (`error` of `@Render`). */
   readonly error?: string;
+  /** The error pages by name or status of every route (`errors` of `@Render`). */
+  readonly errors?: RenderErrorPages;
   /** The maintenance page of the routes that name none (`maintenance` of `@Render`). */
   readonly maintenance?: string;
 }
@@ -107,14 +126,20 @@ const renderDef = builtin('leyyo.http.Render', () =>
 
 /**
  * Answers the route as an HTML page of a template (the `template` area of `@leyyo/template`):
- * `@Render('order-detail')`. The template gets `{ data }`, the answer the API would send as JSON
- * (after `@Output`, required on the route); the call's texts, context and application come
- * through the helpers of the engine. An error of the route is answered with the error page
- * (`error`, or the one of `httpRender.configure`) when there is one, else as JSON.
+ * `@Render('order-detail')`, or a template picked by the answer:
+ * `@Render((r: OrderDto) => (r.isDraft ? 'order-draft' : 'order-detail'))`. The template gets
+ * `{ data }`, the answer the API would send as JSON (after `@Output`, required on the route); the
+ * call's texts, context and application come through the helpers of the engine. An error of the
+ * route is answered with its error page (`errors` by name or status, then `error`, each also of
+ * `httpRender.configure`), else with the plain page of Leyyo.
  */
-export const Render = renderDef.factory((template: string, options: RenderOptions = {}) =>
-  renderDef.decorate({ ...options, template }),
+export const Render = renderDef.factory(
+  <R>(template: RenderTemplate<R>, options: RenderOptions = {}) =>
+    renderDef.decorate({ ...options, template: template as RenderTemplate<unknown> }),
 );
+
+/** A status of an error page: 4xx or 5xx. */
+const ERROR_STATUS = /^[45][0-9]{2}$/;
 
 /** The characters a value of HTML never holds as they are. */
 const ESCAPES: Readonly<Record<string, string>> = {
@@ -287,31 +312,117 @@ function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
           contentType: HTML,
         };
   };
-  // The maintenance page, the error page of the route, then the plain page of Leyyo, which cannot
-  // fail; `false` keeps the standard error body.
+  const pages = errorPagesOf(entry, where);
+  /** An error page by a template: undefined when the error has none, so the next one answers. */
+  const pageOf =
+    (pick: (errorCase: HttpErrorCase) => string | undefined): HttpErrorFilter =>
+    (errorCase) => {
+      const template = pick(errorCase);
+      return template === undefined
+        ? undefined
+        : {
+            ...errorCase.standard,
+            body: engine.renderSync(template, { error: errorCase.body }),
+            contentType: HTML,
+          };
+    };
+  // The maintenance page, the pages by name or status, the error page of the route, then the
+  // plain page of Leyyo, which cannot fail; `false` keeps the standard error body. A page that
+  // fails is skipped, so the next one answers.
   const filters: HttpErrorFilter[] =
     error === false
       ? []
       : [
           maintenanceFilter,
-          ...(error === undefined
+          ...(pages.size === 0
             ? []
-            : [
-                ({ standard, body }: HttpErrorCase): HttpReply => ({
-                  ...standard,
-                  body: engine.renderSync(error, { error: body }),
-                  contentType: HTML,
-                }),
-              ]),
+            : [pageOf(({ error: thrown, standard }) => pageByKey(pages, thrown, standard.status))]),
+          ...(error === undefined ? [] : [pageOf(() => error)]),
           plainErrorPage,
         ];
+  const template = entry.template;
   return {
     write: (body) => ({
-      body: engine.renderSync(entry.template, dataOf(body, where)),
+      body: engine.renderSync(
+        typeof template === 'function' ? templateOf(template, body, where) : template,
+        dataOf(body, where),
+      ),
       contentType: HTML,
     }),
     filters,
   };
+}
+
+/**
+ * The error pages of a route by key: the application's, with the route's over them; every key a
+ * 4xx or 5xx status or the name of an error class.
+ */
+function errorPagesOf(entry: RenderEntry, where: string): ReadonlyMap<string, string> {
+  const pages = new Map<string, string>(
+    Object.entries({ ...httpRender.options.errors, ...entry.errors }),
+  );
+  const wrong = [...pages.keys()].filter((k) =>
+    /^[0-9]/.test(k) ? !ERROR_STATUS.test(k) : !/^[A-Za-z_$][\w.$]*$/.test(k),
+  );
+  if (wrong.length > 0) {
+    throw setupError(
+      'leyyo.http.render.invalid-error-page',
+      `${where} names error pages by ${wrong.join(', ')}, which are no error status or error name`,
+      {
+        target: where,
+        keys: wrong,
+        hint: 'An error page is picked by the name of the error (or of a class it extends) or by its status, 4xx or 5xx.',
+        fix: "Key the pages by a name or a status: errors: { RecordNotFoundError: 'not-found', 404: 'missing', 500: 'oops' }.",
+      },
+    );
+  }
+  return pages;
+}
+
+/**
+ * The page of an error: by the error's name, its own class first and then the classes it extends,
+ * then by its status; `undefined` when none is given.
+ */
+function pageByKey(
+  pages: ReadonlyMap<string, string>,
+  thrown: unknown,
+  status: number,
+): string | undefined {
+  const names: string[] = [];
+  if (thrown instanceof Error) {
+    names.push(thrown.name);
+    for (
+      let cls: unknown = thrown.constructor;
+      typeof cls === 'function' && cls !== Error && cls !== Object;
+      cls = Object.getPrototypeOf(cls)
+    ) {
+      names.push((cls as { name: string }).name);
+    }
+  }
+  for (const name of names) {
+    const page = pages.get(name);
+    if (page !== undefined) {
+      return page;
+    }
+  }
+  return pages.get(String(status));
+}
+
+/** The template a route picks by its answer; a name, else a developer error. */
+function templateOf(pick: (body: unknown) => string, body: unknown, where: string): string {
+  const name: unknown = pick(body);
+  if (typeof name !== 'string' || name === '') {
+    throw new DeveloperError(
+      'leyyo.http.render.no-template',
+      `${where} picks no template for its answer`,
+      {
+        target: where,
+        hint: 'A template given as a function is picked by the answer of every call; it gives the name of one.',
+        fix: "Return a template name for every answer: (r: OrderDto) => (r.isDraft ? 'order-draft' : 'order-detail').",
+      },
+    );
+  }
+  return name;
 }
 
 httpBodyWriters.add(writerOf);

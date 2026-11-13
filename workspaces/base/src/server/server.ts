@@ -541,6 +541,10 @@ export class HttpServer {
       const reply = inCall(result.error);
       return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
     }
+    // A redirect (`@Redirect`, `httpRedirect.to`) never carries a body: no page, no JSON.
+    if (status !== undefined && status >= 300 && status < 400 && 'Location' in headers) {
+      return { status, headers: replyHeaders, body: undefined };
+    }
     if (result.stream !== undefined && write !== undefined) {
       return {
         ...inCall(

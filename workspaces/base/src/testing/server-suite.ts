@@ -22,6 +22,7 @@ import {
 import {
   Controller,
   HTTP_RESPONSE,
+  httpRedirect,
   httpServer,
   type HttpServerOptions,
   type HttpServerProvider,
@@ -147,6 +148,13 @@ class SuiteApi {
   scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
     return contract(input);
   }
+
+  @Post('/:orderId/pay')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  pay(input: OrderIdDto): Promise<OrderDto> {
+    return contract(input);
+  }
 }
 
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
@@ -235,6 +243,14 @@ class SuiteController extends SuiteApi {
       }
       yield Object.assign(new OrderDto(), { id, title: `feed ${String(id)}` });
     }
+  }
+
+  /** Sends the browser to the order after paying; the order it answers is never sent. */
+  override pay(input: OrderIdDto, ctx?: HandlerContext): Promise<OrderDto> {
+    if (ctx !== undefined) {
+      httpRedirect.to(ctx, `/suite/orders/${String(input.orderId)}`);
+    }
+    return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'paid' }));
   }
 
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
@@ -603,6 +619,13 @@ export function serverSuite(
         headers: { accept: 'application/json; version=3' },
       });
       expect(unacceptable.status).toBe(406);
+    });
+
+    it(`${id(1, 16)} a redirect answers its status and Location without a body`, async () => {
+      const paid = await call('/orders/7/pay', { method: 'POST', redirect: 'manual' });
+      expect(paid.status).toBe(303);
+      expect(paid.headers.get('location')).toBe('/suite/orders/7');
+      expect(await paid.text()).toBe('');
     });
   });
 }

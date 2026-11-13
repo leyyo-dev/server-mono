@@ -31,6 +31,7 @@ async function send(server: HttpServerProvider, request: Request): Promise<Respo
   return fetch(`${await originOf(server)}${url.pathname}${url.search}`, {
     method: request.method,
     headers: request.headers,
+    redirect: request.redirect,
     ...(bytes.length === 0 ? {} : { body: bytes }),
   });
 }

@@ -156,6 +156,22 @@ Inside a handler, `httpDownload.attach(ctx, { fileName, contentType, isInline })
 The name goes into `Content-Disposition` by `content-disposition` (non-ASCII names as `filename*`);
 bytes without a media type are `application/octet-stream`.
 
+`@Redirect(...)` sends the call elsewhere after the handler: the status and `Location`, never a
+body (a page of `@Render` is not rendered either). The address is fixed or made from the result;
+`undefined` answers as usual:
+
+```ts
+@Post('/orders')
+@Output(OrderDto)
+@Redirect((r: OrderDto) => `/orders/${r.id}`) // 303 after POST, 302 after GET; `status` for 301, 307, 308
+create(input: NewOrderDto): Promise<OrderDto> { ... }
+```
+
+Only a path of this site goes (`/orders/7`, never `//host`), so an address taken from the input
+never leads away; another site needs `{ isExternal: true }`. A wrong address is the developer error
+`leyyo.http.redirect.invalid-location`. Inside a handler, `httpRedirect.to(ctx, '/done', { status })`
+does the same.
+
 Error answers carry their message in the language of the call (`callLanguage` of `@leyyo/core`,
 set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
 application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.
