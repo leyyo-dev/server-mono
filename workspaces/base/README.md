@@ -153,7 +153,9 @@ OpenTelemetry conventions: `httpCall.method`, `httpCall.route` (the template,
 `/orders-api/orders/:orderId`) and `httpCall.path` (the raw path); on a function platform also
 `faasCall.invocationId` and `faasCall.isColdStart`. The request and the answer stay out of the
 context: middleware and handlers read them through the handler context,
-`ctx.get(HTTP_REQUEST)` and `ctx.find(HTTP_RESPONSE)`, never through `asl`.
+`ctx.get(HTTP_REQUEST)` and `ctx.find(HTTP_RESPONSE)`, never through `asl`. The request is also
+`CALL_REQUEST` of `@leyyo/core`, the caller's request on any transport, which credential and
+caller middleware read.
 
 `/leyyo/` is reserved for the endpoints Leyyo defines (`/leyyo/scheduler/...`,
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,

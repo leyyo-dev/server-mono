@@ -2,6 +2,7 @@ import {
   type AnyClass,
   asl,
   builtin,
+  CALL_REQUEST,
   callEndpointTool,
   type CallEndpointInput,
   compileHandler,
@@ -470,6 +471,7 @@ export class HttpServer {
       }
       // The request and the answer stay in the handler context, never in the call scope.
       ctx.setLocal(HTTP_REQUEST, request);
+      ctx.setLocal(CALL_REQUEST, request);
       ctx.setLocal(HTTP_RESPONSE, control);
       checkMaintenance(mounted, headers);
       checkUploads(mounted.sources, request);

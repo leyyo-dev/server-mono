@@ -2,6 +2,7 @@ import { brotliDecompressSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   asl,
+  CALL_REQUEST,
   callLanguage,
   config,
   ConflictError,
@@ -641,6 +642,7 @@ class CallController {
       isColdStart: faasCall.isColdStart ?? null,
       requestInScope: asl.find(HTTP_REQUEST) !== undefined,
       requestInCtx: ctx.get(HTTP_REQUEST).path,
+      callRequestIsRequest: ctx.find(CALL_REQUEST) === ctx.get(HTTP_REQUEST),
       responseInCtx: ctx.find(HTTP_RESPONSE) !== undefined,
       tenantId: callTenant.tenantId ?? null,
     });
@@ -673,6 +675,7 @@ describe('[1.9] call fields', () => {
     expect(reply.body).toMatchObject({
       requestInScope: false,
       requestInCtx: '/orders-api/calls/7',
+      callRequestIsRequest: true,
       responseInCtx: true,
     });
   });
