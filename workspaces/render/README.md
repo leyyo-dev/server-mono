@@ -1,0 +1,33 @@
+# @leyyo/server-render
+
+@Render: the answer of a route as a page of a template (the template area of @leyyo/template), and its error page
+
+```ts
+import { Render, httpRender } from '@leyyo/server-render';
+import { TemplateMustache } from '@leyyo/template-mustache';
+
+TemplateMustache.create().attach();
+httpRender.configure({ error: 'error' }); // the error page of every @Render route
+
+@Controller({ path: '/orders' })
+class OrderPages {
+  @Get('/:orderId')
+  @Output(OrderDto)
+  @Render('order-detail', { error: 'order-error' })
+  detail(input: OrderIdDto): Promise<OrderDto> { ... }
+}
+```
+
+- The template (`src/assets/templates/order-detail.mustache`) gets `{ data }`: the answer the API
+  would send as JSON, after `@Output` (required on the route). It answers `text/html`.
+- Texts, dates, numbers, amounts, the call's context fields marked `render` and the application
+  come through the helpers of `@leyyo/template` (`{{#t}}`, `{{#date}}`, `{{#money}}`,
+  `{{#context}}`, `{{#app}}`).
+- An error of the route is answered with the error page (`error` of `@Render`, else the one of
+  `httpRender.configure`; `false` for none) with the status of the error; the page gets `{ error }`,
+  the `ErrorResponse` of the call in its language. Without one, or when it fails, the standard
+  error body answers.
+- A handler answers a DTO, a list or nothing; bytes, a text, a stream, `@Download` or
+  `setContentType` are developer errors.
+- `@leyyo/server` knows only JSON; this package adds its writer to `httpBodyWriters` when it is
+  imported.

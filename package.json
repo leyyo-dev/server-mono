@@ -28,7 +28,8 @@
     "workspaces/fastify",
     "workspaces/aws",
     "workspaces/azure",
-    "workspaces/gcp"
+    "workspaces/gcp",
+    "workspaces/render"
   ],
   "engines": {
     "node": ">=26"

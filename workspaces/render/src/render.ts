@@ -1,0 +1,188 @@
+import { builtin, DeveloperError, nameOf, provider, registry, setupError } from '@leyyo/core';
+import {
+  httpBodyWriters,
+  type HttpBodyWriter,
+  type HttpBodyWriterRoute,
+  type HttpErrorFilter,
+} from '@leyyo/server';
+import { TemplateProvider, type TemplateData } from '@leyyo/template';
+
+/** The media type of a rendered page. */
+const HTML = 'text/html; charset=utf-8';
+
+/** The options of `@Render`. */
+export interface RenderOptions {
+  /**
+   * The template engine (its name in the `template` area); the one attached, or the one of
+   * `httpRender.configure`, when left out.
+   */
+  readonly engine?: string;
+  /**
+   * The error page of the route: a template that gets `{ error }` (the `ErrorResponse` of the
+   * call, in its language) with the status of the error; the one of `httpRender.configure` when
+   * left out, `false` for none (the standard error body).
+   */
+  readonly error?: string | false;
+}
+
+/** What `@Render` records: the template and its options. */
+interface RenderEntry extends RenderOptions {
+  readonly template: string;
+}
+
+/** The options of `httpRender.configure`, for every `@Render` route of the application. */
+export interface HttpRenderOptions {
+  /** The template engine of the routes that name none. */
+  readonly engine?: string;
+  /** The error page of the routes that name none (`error` of `@Render`). */
+  readonly error?: string;
+}
+
+/**
+ * The pages of `@Render` routes: the application's defaults, set once at startup (the error page
+ * of every `@Render` route, the engine).
+ */
+export interface HttpRender {
+  /** The defaults of every `@Render` route. */
+  readonly options: HttpRenderOptions;
+  /** Sets the defaults, before the server mounts its routes. */
+  configure(options: HttpRenderOptions): void;
+  /** Forgets the defaults. Only for tests. */
+  $testReset(): void;
+}
+
+class HttpRenderImpl implements HttpRender {
+  private _options: HttpRenderOptions = {};
+
+  get options(): HttpRenderOptions {
+    return this._options;
+  }
+
+  configure(options: HttpRenderOptions): void {
+    this._options = { ...options };
+  }
+
+  $testReset(): void {
+    this._options = {};
+  }
+}
+
+/** The defaults of the `@Render` routes: `httpRender.configure({ error: 'error' })`. */
+export const httpRender: HttpRender = new HttpRenderImpl();
+
+const renderDef = builtin('leyyo.http.Render', () =>
+  registry.define<RenderEntry>({
+    fqn: 'leyyo.http.Render',
+    targets: ['method'],
+    contexts: ['http'],
+    tags: ['http'],
+  }),
+);
+
+/**
+ * Answers the route as an HTML page of a template (the `template` area of `@leyyo/template`):
+ * `@Render('order-detail')`. The template gets `{ data }`, the answer the API would send as JSON
+ * (after `@Output`, required on the route); the call's texts, context and application come
+ * through the helpers of the engine. An error of the route is answered with the error page
+ * (`error`, or the one of `httpRender.configure`) when there is one, else as JSON.
+ */
+export const Render = renderDef.factory((template: string, options: RenderOptions = {}) =>
+  renderDef.decorate({ ...options, template }),
+);
+
+/** The template engine of a route: the one named, or the only one attached. */
+function engineOf(entry: RenderEntry, where: string): TemplateProvider {
+  const name = entry.engine ?? httpRender.options.engine;
+  const engines = provider
+    .list()
+    .filter((p): p is TemplateProvider => p instanceof TemplateProvider);
+  const engine =
+    name === undefined
+      ? engines.length === 1
+        ? engines[0]
+        : undefined
+      : engines.find((e) => e.name === name);
+  if (engine === undefined) {
+    throw new DeveloperError(
+      'leyyo.http.render.no-engine',
+      name === undefined && engines.length > 1
+        ? `${where} renders with one of several template engines; name it`
+        : `${where} renders with a template engine${name === undefined ? '' : ` ${name}`}, and none is attached`,
+      {
+        target: where,
+        engine: name,
+        engines: engines.map((e) => e.name),
+        hint: 'A @Render route renders with an engine of the template area, attached at startup.',
+        fix: "Attach one (TemplateMustache.create().attach() of @leyyo/template-mustache), or name it: @Render('order-detail', { engine: 'mustache' }), httpRender.configure({ engine: 'mustache' }).",
+      },
+    );
+  }
+  return engine;
+}
+
+/** The body a template takes: an object, a list or nothing; never bytes, a text or one value. */
+function dataOf(body: unknown, where: string): TemplateData {
+  if (body === undefined || body === null) {
+    return {};
+  }
+  if (typeof body !== 'object' || body instanceof Uint8Array) {
+    throw new DeveloperError(
+      'leyyo.http.render.invalid-body',
+      `${where} answers ${body instanceof Uint8Array ? 'bytes' : typeof body}, which a page cannot show`,
+      {
+        target: where,
+        hint: 'A @Render route answers a DTO, a list of DTOs or nothing; the template gets it as data.',
+        fix: 'Answer an object of its @Output type, or leave @Render out to send the bytes or the text (@Download).',
+      },
+    );
+  }
+  return { data: body };
+}
+
+/** The writer of a `@Render` route, checked when the server mounts it. */
+function writerOf(route: HttpBodyWriterRoute): HttpBodyWriter | undefined {
+  const entries = registry.decoratorsOf(route.owner, { member: route.member });
+  const entry = entries.find((e) => e.def === renderDef)?.options as RenderEntry | undefined;
+  if (entry === undefined) {
+    return undefined;
+  }
+  const where = `${nameOf(route.owner)}.${route.member}`;
+  if (!route.hasOutput) {
+    throw setupError(
+      'leyyo.http.render.no-output',
+      `${where} renders a page and declares no @Output`,
+      {
+        target: where,
+        hint: 'A page shows what the API would send as JSON, nothing else; @Output says what that is (the user, 2026-11-10).',
+        fix: `Add @Output(SomeDto) to ${where}, the shape the template reads under data.`,
+      },
+    );
+  }
+  if (entries.some((e) => e.def.fqn === 'leyyo.http.Download')) {
+    throw setupError('leyyo.http.render.with-download', `${where} both renders and downloads`, {
+      target: where,
+      hint: '@Render answers an HTML page; @Download answers a file.',
+      fix: `Keep one of them on ${where}.`,
+    });
+  }
+  const error = entry.error ?? httpRender.options.error;
+  const filters: HttpErrorFilter[] =
+    error === undefined || error === false
+      ? []
+      : [
+          ({ standard, body }) => ({
+            ...standard,
+            body: engineOf(entry, where).renderSync(error, { error: body }),
+            contentType: HTML,
+          }),
+        ];
+  return {
+    write: (body) => ({
+      body: engineOf(entry, where).renderSync(entry.template, dataOf(body, where)),
+      contentType: HTML,
+    }),
+    filters,
+  };
+}
+
+httpBodyWriters.add(writerOf);

@@ -54,6 +54,7 @@ import {
   HttpRouter,
   httpServer,
   HttpServerHost,
+  httpBodyWriters,
   httpDownload,
   MemoryHttpProvider,
   parseQuery,
@@ -1038,5 +1039,108 @@ describe('[1.15] a base path read at mount', () => {
       status: 'UP',
     });
     expect((await memory.inject({ method: 'GET', path: '/ops/probes/live' })).status).toBe(404);
+  });
+});
+
+class PageDto {
+  @Field('text') title!: string;
+}
+
+@Controller({ path: '/pages' })
+class PageController {
+  @Get('/home')
+  @Output(PageDto)
+  home(): PageDto {
+    return { title: 'Home', secret: 'x' } as PageDto;
+  }
+
+  @Get('/empty')
+  empty(): void {
+    return undefined;
+  }
+
+  @Get('/broken')
+  broken(): void {
+    throw new OrderLockedError({ orderId: 3 });
+  }
+
+  @Get('/typed')
+  typed(_input: unknown, ctx?: HandlerContext): string {
+    ctx?.find(HTTP_RESPONSE)?.setContentType('text/csv');
+    return 'a';
+  }
+}
+
+describe('[1.16] body writers', () => {
+  afterEach(() => {
+    httpBodyWriters.$testReset();
+  });
+
+  it('[1.16.1] a writer of a route writes the body after @Output, in the call context', async () => {
+    const seen: unknown[] = [];
+    httpBodyWriters.add((route) =>
+      route.owner === PageController
+        ? {
+            write: (body) => {
+              seen.push(body, asl.correlationId);
+              if (body === undefined) {
+                return { body: '<p>none</p>', contentType: 'text/html; charset=utf-8' };
+              }
+              return {
+                body: `<h1>${(body as PageDto).title}</h1>`,
+                contentType: 'text/html; charset=utf-8',
+              };
+            },
+            filters: [
+              ({ standard, body }) => ({
+                ...standard,
+                body: `<p>${body.name}</p>`,
+                contentType: 'text/html',
+              }),
+            ],
+          }
+        : undefined,
+    );
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [PageController] });
+    const home = await memory.inject({
+      method: 'GET',
+      path: '/pages/home',
+      headers: { 'correlation-id': 'c-9' },
+    });
+    expect([home.status, home.body, home.contentType]).toEqual([
+      200,
+      '<h1>Home</h1>',
+      'text/html; charset=utf-8',
+    ]);
+    expect(seen.slice(0, 2)).toEqual([{ title: 'Home' }, 'c-9']);
+    const empty = await memory.inject({ method: 'GET', path: '/pages/empty' });
+    expect([empty.status, empty.body]).toEqual([200, '<p>none</p>']);
+    const broken = await memory.inject({ method: 'GET', path: '/pages/broken' });
+    expect([broken.status, broken.body, broken.contentType]).toEqual([
+      409,
+      '<p>OrderLockedError</p>',
+      'text/html',
+    ]);
+    const typed = await memory.inject({ method: 'GET', path: '/pages/typed' });
+    expect(typed.status).toBe(500);
+  });
+
+  it('[1.16.2] a writer that throws answers the error; routes without one stay JSON', async () => {
+    httpBodyWriters.add((route) =>
+      route.member === 'home'
+        ? {
+            write: () => {
+              throw new OrderLockedError({ orderId: 1 });
+            },
+          }
+        : undefined,
+    );
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [PageController] });
+    const home = await memory.inject({ method: 'GET', path: '/pages/home' });
+    expect(home.status).toBe(409);
+    const empty = await memory.inject({ method: 'GET', path: '/pages/empty' });
+    expect([empty.status, empty.body]).toEqual([204, undefined]);
   });
 });

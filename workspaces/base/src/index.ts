@@ -34,6 +34,14 @@ export {
   type HttpErrorFilters,
 } from './server/error-filters.ts';
 export {
+  httpBodyWriters,
+  type HttpBodyWriter,
+  type HttpBodyWriterResolver,
+  type HttpBodyWriterRoute,
+  type HttpBodyWriters,
+  type HttpWrittenBody,
+} from './server/body-writer.ts';
+export {
   BodyTooLargeError,
   errorReply,
   type ErrorReplyOptions,

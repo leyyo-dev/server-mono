@@ -32,6 +32,7 @@ import {
   type HttpRoute,
   type HttpSource,
 } from '@leyyo/common-http';
+import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
 import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
 import { errorReply, RouteNotFoundError, UploadTooLargeError, UploadTypeError } from './errors.ts';
 import { faasCall } from './faas-call.ctx.ts';
@@ -139,8 +140,13 @@ interface MountedRoute {
   readonly sources: readonly FieldSource[];
   readonly defaultSource: HttpSource;
   readonly plan: ReturnType<typeof compileHandler>;
-  /** The error filters of the route, then of its controller (`@ErrorFilter`). */
+  /**
+   * The error filters of the route, then of its controller (`@ErrorFilter`), then of its body
+   * writer.
+   */
   readonly filters: readonly HttpErrorFilter[];
+  /** Writes the answer in another form than JSON (`httpBodyWriters`); none for JSON. */
+  readonly writer: HttpBodyWriter | undefined;
   /** The controller. */
   readonly owner: AnyClass;
   /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
@@ -361,13 +367,21 @@ export class HttpServer {
     const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
     const sources =
       route.inputClass === undefined ? [] : this._sourcesOf(route, route.inputClass, where);
+    const plan = compileHandler(cls, route.member, options);
+    const writer = httpBodyWriters.of({
+      owner: cls,
+      member: route.member,
+      path: fullPath,
+      hasOutput: plan.output !== undefined,
+    });
     return {
       route,
       fullPath,
       sources,
       defaultSource,
-      plan: compileHandler(cls, route.member, options),
-      filters: httpErrorFilters.ofRoute(cls, route.member),
+      plan,
+      writer,
+      filters: [...httpErrorFilters.ofRoute(cls, route.member), ...(writer?.filters ?? [])],
       owner: cls,
       observe: callEndpointTool.observer(endpoint),
     };
@@ -429,6 +443,9 @@ export class HttpServer {
     const answerError = (thrown: unknown): HttpReply =>
       errorReply(thrown, { request, filters: mounted.filters });
     let inCall = answerError;
+    // The writer runs in the call's context too: its helpers read the language and the fields.
+    let write =
+      mounted.writer === undefined ? undefined : mounted.writer.write.bind(mounted.writer);
     const read =
       this._provider?.queryMode === 'nested'
         ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
@@ -436,6 +453,9 @@ export class HttpServer {
     const raw = mounted.route.inputClass === undefined ? read : inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inCall = asl.bind(answerError);
+      if (write !== undefined) {
+        write = asl.bind(write);
+      }
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
         asl.setCorrelationId(given);
@@ -460,6 +480,19 @@ export class HttpServer {
       const reply = inCall(result.error);
       return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
     }
+    if (result.stream !== undefined && write !== undefined) {
+      return {
+        ...inCall(
+          new DeveloperError('leyyo.http.writer-stream', {
+            target: mounted.route.member,
+            path: mounted.fullPath,
+            hint: 'A route whose answer is written in another form (@Render) gets the whole body at once; a stream has none.',
+            fix: 'Answer the items as a list, or leave the writer (@Render) out to stream them.',
+          }),
+        ),
+        headers: replyHeaders,
+      };
+    }
     if (result.stream !== undefined) {
       const stream = encodeStream(
         result.stream,
@@ -468,6 +501,35 @@ export class HttpServer {
       const streamHeaders =
         stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...replyHeaders } : replyHeaders;
       return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
+    }
+    if (write !== undefined) {
+      if (contentType !== undefined) {
+        return {
+          ...inCall(
+            new DeveloperError('leyyo.http.writer-content-type', {
+              target: mounted.route.member,
+              path: mounted.fullPath,
+              contentType,
+              hint: 'A route whose answer is written in another form (@Render) has the content type of that form; setContentType and @Download do not go with it.',
+              fix: 'Leave setContentType and @Download out of the route, or leave @Render out.',
+            }),
+          ),
+          headers: replyHeaders,
+        };
+      }
+      let written: { readonly body: string | Uint8Array; readonly contentType: string };
+      try {
+        written = write(result.body);
+      } catch (e) {
+        const reply = inCall(e);
+        return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
+      }
+      return {
+        status: status ?? mounted.route.status ?? (mounted.route.method === 'POST' ? 201 : 200),
+        headers: replyHeaders,
+        body: written.body,
+        contentType: written.contentType,
+      };
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;
