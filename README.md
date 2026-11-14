@@ -27,7 +27,7 @@
 
 The HTTP server of the Leyyo platform for Node.js: the server (`@leyyo/server`) and its providers,
 the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) and the HTTP contract
-(`@leyyo/common-http`) live in leyyo/common-mono and are installed from the registry. All workspaces share one version.
+(`@leyyo/common-http`) live in leyyo/common-mono and are installed from the registry. Each workspace versions on its own.
 
 | Workspace | Folder               | Package                 | What it is                                                                   |
 | --------- | -------------------- | ----------------------- | ---------------------------------------------------------------------------- |
