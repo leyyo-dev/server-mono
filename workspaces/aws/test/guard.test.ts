@@ -1,24 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import { packageGuard, type DeveloperError } from '@leyyo/core';
-import '@leyyo/server-aws';
+import { guardSuite } from '@leyyo/server/testing';
 
-describe('[3.1] one copy per process', () => {
-  it('[3.1.1] the key is set on globalThis under the shared symbol', () => {
-    expect((globalThis as Record<symbol, unknown>)[Symbol.for('@leyyo/server-aws/registry')]).toBe(
-      true,
-    );
-    expect(packageGuard.has('@leyyo/server-aws')).toBe(true);
-  });
-
-  it('[3.1.2] importing the package again throws a duplicate-package error with its name', async () => {
-    vi.resetModules();
-    packageGuard.$testReset('@leyyo/core');
-    packageGuard.$testReset('@leyyo/server');
-    const error = await import('@leyyo/server-aws').then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
-    expect((error as DeveloperError).params['packageName']).toBe('@leyyo/server-aws');
-  });
-});
+guardSuite(3, '@leyyo/server-aws', () => import('@leyyo/server-aws'), [
+  '@leyyo/core',
+  '@leyyo/server',
+]);

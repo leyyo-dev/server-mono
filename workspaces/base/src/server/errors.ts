@@ -35,6 +35,22 @@ export class BodyTooLargeError extends ContentTooLargeError {}
 })
 export class InvalidBodyError extends BadRequestError {}
 
+/** The path of the request cannot be read: a malformed URL or percent-encoding. */
+@ErrorDef({
+  message: 'The request path cannot be read',
+  group: 'validation',
+  fqn: 'leyyo.http.InvalidPathError',
+})
+export class InvalidPathError extends BadRequestError {}
+
+/** A multipart form has more parts (fields and files) than the server takes. */
+@ErrorDef({
+  message: 'The form has more than {{limit}} parts',
+  group: 'validation',
+  fqn: 'leyyo.http.TooManyPartsError',
+})
+export class TooManyPartsError extends ContentTooLargeError {}
+
 /** An uploaded file is larger than its field takes. */
 @ErrorDef({
   message: 'The file of {{field}} is larger than {{maxSizeBytes}} bytes',

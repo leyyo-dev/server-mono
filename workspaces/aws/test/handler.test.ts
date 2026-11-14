@@ -1,30 +1,11 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { Field, Input, lifecycle, Output, type HandlerContext } from '@leyyo/core';
-import { Get, Query, routesOf } from '@leyyo/common-http';
-import { Controller, HTTP_RESPONSE } from '@leyyo/server';
+import { lifecycle } from '@leyyo/core';
+import { routesOf } from '@leyyo/common-http';
 import { AwsLambdaProvider, type AwsRestEvent } from '@leyyo/server-aws';
+import { defineEchoController } from '@leyyo/server/testing';
 
-class EchoQuery {
-  @Query() @Field('text') word!: string;
-}
-
-class EchoDto {
-  @Field('text') word!: string;
-}
-
-@Controller({ path: '/echo' })
-class EchoController {
-  @Get()
-  @Input(EchoQuery)
-  @Output(EchoDto)
-  echo(input: EchoQuery, ctx?: HandlerContext): EchoDto {
-    if (input.word === 'cookies') {
-      ctx?.find(HTTP_RESPONSE)?.setCookie('a', '1');
-      ctx?.find(HTTP_RESPONSE)?.setCookie('b', '2');
-    }
-    return Object.assign(new EchoDto(), { word: input.word });
-  }
-}
+// The fixture registers GET /echo?word=... when it is defined.
+const EchoController = defineEchoController();
 
 // The entry module of a function: attach, then export the handler.
 AwsLambdaProvider.create().http({ contextPath: 'fn' }).attach();

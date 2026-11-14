@@ -7,7 +7,7 @@ import {
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
-import { HttpRouter } from './router.ts';
+import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply } from './stream.ts';
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
@@ -40,14 +40,20 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
 
   /**
    * Answers one request through the routes, with the security and CORS headers; a preflight
-   * when CORS is on; a static file (`httpStatic`) or 404 when no route matches.
+   * when CORS is on; a static file (`httpStatic`) or 404 when no route matches; 400 for a path
+   * parameter that is not valid percent-encoding.
    */
   async dispatch(request: FunctionRequest): Promise<HttpReply> {
     const preflight = this.preflight(request.method, request.headers);
     if (preflight !== undefined) {
       return preflight;
     }
-    const found = this._router.match(request.method, request.path);
+    let found: RouteMatch | undefined;
+    try {
+      found = this._router.match(request.method, request.path);
+    } catch (e) {
+      return this.finish(errorReply(e), request.headers['origin']);
+    }
     const faas =
       request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this._isWarm };
     if (faas !== undefined) {
@@ -56,7 +62,8 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     if (found === undefined) {
       const file = await this.staticReply(request.method, request.path, request.headers);
       if (file !== undefined) {
-        return file;
+        // A platform without streams answers the file read to its end.
+        return bufferReply(file);
       }
     }
     const reply =

@@ -39,14 +39,6 @@ export class ExpressSetup extends HttpServerSetup<ExpressProvider, ExpressSetupO
 
 type RouteMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
-function headersOf(req: Request): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(req.headers).flatMap(([name, value]) =>
-      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
-    ),
-  );
-}
-
 function write(res: Response, reply: HttpReply): void {
   res.status(reply.status);
   if (reply.statusText !== undefined) {
@@ -109,14 +101,14 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   /** Registers a route with the framework, after `addRoute` checked it. */
   protected mountRoute(route: HttpProviderRoute): void {
     this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
-      void this._serve(route, req, res);
+      void this.serveGuarded(req, res, () => this._serve(route, req, res));
     });
   }
 
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
     this.native.use((req, res) => {
-      void this._notFound(req, res);
+      void this.serveGuarded(req, res, () => this._notFound(req, res));
     });
     const server = createServer(this.native);
     server.on('upgrade', (req, socket, head) => {
@@ -139,18 +131,21 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     if (server === undefined) {
       return;
     }
-    await new Promise<void>((resolve) => {
+    const closing = new Promise<void>((resolve) => {
       server.close(() => {
         resolve();
       });
-      server.closeIdleConnections();
+    });
+    server.closeIdleConnections();
+    await this.drain(closing, () => {
+      server.closeAllConnections();
     });
     this._server = undefined;
   }
 
   /** A request no route takes: a static file (`httpStatic`), else 404. */
   private async _notFound(req: Request, res: Response): Promise<void> {
-    const file = await this.staticReply(req.method, req.path, headersOf(req));
+    const file = await this.staticReply(req.method, req.path, this.headersOf(req.headers));
     write(
       res,
       file ??
@@ -162,7 +157,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   }
 
   private async _serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {
-    const headers = headersOf(req);
+    const headers = this.headersOf(req.headers);
     let read: ReadBody;
     try {
       read = await readBody(req, headers, this);

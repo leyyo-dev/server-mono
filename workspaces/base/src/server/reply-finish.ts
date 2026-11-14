@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { brotliCompressSync, constants, gzipSync, zstdCompressSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip, zstdCompress } from 'node:zlib';
 import { replyPayload, type HttpReply, type HttpRequest } from './provider.ts';
 import { varyHeader } from './vary.ts';
 
@@ -22,6 +23,11 @@ export interface ReplyFinishSettings {
 }
 
 const DEFAULT_ENCODINGS: readonly CompressionEncoding[] = ['br', 'zstd', 'gzip'];
+
+// The async forms run on the thread pool, so a large answer never blocks the event loop.
+const compressBrotli = promisify(brotliCompress);
+const compressZstd = promisify(zstdCompress);
+const compressGzip = promisify(gzip);
 const DEFAULT_THRESHOLD = 1024;
 /** Media types worth compressing; images, archives and the like are compressed already. */
 const COMPRESSIBLE =
@@ -29,13 +35,16 @@ const COMPRESSIBLE =
 
 /** Server-Timing, ETag and compression of an answer, by the server's options. */
 export interface ReplyFinisher {
-  /** The answer with what the settings ask for; a streamed answer goes as it is. */
+  /**
+   * The answer with what the settings ask for; a streamed answer goes as it is. Compression runs
+   * off the event loop.
+   */
   finish(
     reply: HttpReply,
     request: HttpRequest,
     settings: ReplyFinishSettings,
     durationMs: number,
-  ): HttpReply;
+  ): Promise<HttpReply>;
   /**
    * The entity tag of a body: a hash of its bytes, quoted (`"Xy3..."`); the `ETag` option writes
    * it weak (`W/"Xy3..."`), static files strong, as the same bytes always give the same tag.
@@ -49,12 +58,12 @@ export interface ReplyFinisher {
 }
 
 class ReplyFinisherImpl implements ReplyFinisher {
-  finish(
+  async finish(
     reply: HttpReply,
     request: HttpRequest,
     settings: ReplyFinishSettings,
     durationMs: number,
-  ): HttpReply {
+  ): Promise<HttpReply> {
     if (reply.stream !== undefined) {
       return reply;
     }
@@ -66,7 +75,7 @@ class ReplyFinisherImpl implements ReplyFinisher {
       answer = this._etag(answer, request);
     }
     if (settings.compression !== undefined) {
-      answer = this._compress(answer, request, settings.compression);
+      answer = await this._compress(answer, request, settings.compression);
     }
     return answer;
   }
@@ -102,11 +111,11 @@ class ReplyFinisherImpl implements ReplyFinisher {
   }
 
   /** The body compressed with the first offered encoding the client accepts. */
-  private _compress(
+  private async _compress(
     reply: HttpReply,
     request: HttpRequest,
     options: CompressionOptions,
-  ): HttpReply {
+  ): Promise<HttpReply> {
     const payload = replyPayload(reply);
     if (payload === undefined || !COMPRESSIBLE.test(payload.contentType)) {
       return reply;
@@ -125,10 +134,10 @@ class ReplyFinisherImpl implements ReplyFinisher {
     }
     const compressed =
       encoding === 'br'
-        ? brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } })
+        ? await compressBrotli(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } })
         : encoding === 'zstd'
-          ? zstdCompressSync(bytes)
-          : gzipSync(bytes);
+          ? await compressZstd(bytes)
+          : await compressGzip(bytes);
     return {
       status: reply.status,
       headers: { ...this._withVary(reply).headers, 'Content-Encoding': encoding },

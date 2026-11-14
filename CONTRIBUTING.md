@@ -48,6 +48,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server/testing`.
+- Every package runs `guardSuite` of `@leyyo/server/testing`; the handler tests of the function
+  platforms take their controller from `defineEchoController()` there.
+- The tests of the base share `OrderIdDto` and `memoryServer(controllers)` of `test/fixtures.ts`.
+- A test removes the temporary folders it writes and stops what it starts in `afterEach`,
+  `afterAll` or `onTestFinished`, never on its last line; it waits for a condition with
+  `vi.waitFor`, not a loop of sleeps.
 - Test runs are quiet: console output shows only for failing tests, and test workers write
   nothing to stdout (`vitest.setup.ts`).
 

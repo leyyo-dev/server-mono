@@ -30,7 +30,11 @@ the remote client of leyyo/http-mono calls. This package holds `@Controller`, th
 provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
 Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
 run the shared tests of `@leyyo/server/testing` (`serverSuite`); a platform that refuses
-malformed JSON itself says so with `{ isJsonRefusedByPlatform: true }`.
+malformed JSON itself says so with `{ isJsonRefusedByPlatform: true }`. The same entry has
+`guardSuite(file, packageName, load, resets)` (the package guard tests) and
+`defineEchoController()` (`GET /echo?word=...`, defined when it is called) for the tests of a
+function platform's handler. A provider reads the headers of a Node.js request with the
+protected `this.headersOf(req.headers)`.
 
 Front ends never use this package; they share only types with the backend (the leyyo `web`
 rule).
@@ -99,7 +103,9 @@ developer error (`leyyo.http.event-stream-not-iterable`). Function platforms and
 text (an NDJSON failure answers its error instead).
 
 Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
-field is a list); multipart forms within `uploadLimitBytes`. `@Cookie('SessionId')` reads a field
+field is a list); multipart forms within `uploadLimitBytes` (files and fields together; the fields
+together within `bodyLimitBytes`, at most 1000 parts), and reading stops at once when a limit is
+passed (413). `@Cookie('SessionId')` reads a field
 from the `Cookie` header; a handler sets cookies with
 `ctx.find(HTTP_RESPONSE)?.setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`,
 each sent as a `Set-Cookie` header of its own.
@@ -145,10 +151,15 @@ invoice(input: InvoiceNoDto): Promise<Invoice> { ... }
 A body sent as a file (`application/octet-stream`, `application/pdf`, any type that is not text,
 JSON, XML or a form) reaches the handler as bytes (`Uint8Array`).
 
+`drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
+requests, then stops the streams still open (`return()` of the handler's iterator) and closes every
+connection, so an endless stream (server-sent events) never keeps the process from stopping.
+
 Three options act on an answer after the handler (all off by default):
 
 - `compression: true` (or `{ thresholdBytes, encodings }`): Brotli, zstd or gzip by
-  `Accept-Encoding`, for text and JSON above 1 KB, with `Vary: Accept-Encoding`.
+  `Accept-Encoding`, for text and JSON above 1 KB, with `Vary: Accept-Encoding`; it runs on the
+  thread pool (the async zlib calls), never blocking the event loop.
 - `etag: true`: a weak `ETag` on successful GET answers; `If-None-Match` with it answers 304.
 - `serverTiming: true`: `Server-Timing: app;dur=...`.
 
@@ -167,7 +178,8 @@ body (a page of `@Render` is not rendered either). The address is fixed or made 
 create(input: NewOrderDto): Promise<OrderDto> { ... }
 ```
 
-Only a path of this site goes (`/orders/7`, never `//host`), so an address taken from the input
+Only a path of this site goes (`/orders/7`, never `//host`, and never an address with a control
+character or whitespace, which browsers drop: `/\t/host`), so an address taken from the input
 never leads away; another site needs `{ isExternal: true }`. A wrong address is the developer error
 `leyyo.http.redirect.invalid-location`. Inside a handler, `httpRedirect.to(ctx, '/done', { status })`
 does the same.
@@ -190,8 +202,8 @@ httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', has
 - The media type comes from the extension (`text/css; charset=utf-8`, `text/javascript`,
   `image/svg+xml`, `font/woff2`, ...; `application/octet-stream` otherwise), with
   `X-Content-Type-Options: nosniff`.
-- Every file has a strong `ETag` (a hash of its bytes, by `replyFinisher.tagOf`, kept until the file
-  changes) and `Last-Modified`; `If-None-Match` with it answers 304 (`replyFinisher.isFresh`, as the
+- Every file has a strong `ETag` (a hash of its bytes, the tag `replyFinisher.tagOf` gives, kept
+  until the file changes) and `Last-Modified`; `If-None-Match` with it answers 304 (`replyFinisher.isFresh`, as the
   `etag` option does). `Cache-Control` is `public, max-age=300` (`cacheControl` for another); a
   name with a hash of its content (`app.3f2a9c.js`, `chunk-7KQ2ZC3M.js`; `hashedNames` for another
   pattern, `false` for none) gets `public, max-age=31536000, immutable`.
@@ -200,8 +212,9 @@ httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', has
   for one outside the file; an `If-Range` that names another version answers the whole file.
 - No folder is listed and no index file is answered for a folder. A path that could leave the
   folder (`..`, an encoded `/` or `\`, a NUL), a hidden file (`.env`) and a link that leads out of
-  the folder answer 404. A file is read whole for each call, so the folder is for the files of
-  pages, not for large media.
+  the folder answer 404. A file, or its range, is streamed from the disk as it is written
+  (`Content-Length` from its size), never read whole into memory; a function platform, which
+  cannot stream, gets it read to its end.
 - A wrong path or folder, two paths that overlap and a path under `/leyyo/` stop the start
   (`leyyo.http.static.invalid-path`, `leyyo.http.static.invalid-folder`,
   `leyyo.http.static.duplicate-path`, `leyyo.http.reserved-path`). A provider asks
@@ -268,4 +281,10 @@ Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/h
 
 The server measures every route itself, whatever stands in front of it: `http_server_requests_total{method, route, status}` and `http_server_request_duration_seconds{method, route}`, `route` being the template. `@leyyo/app-infra` attaches them to its Prometheus registry (`httpServerMetrics`); without it nothing is measured. `HTTP_SHOULD_LOG_ACCESS=true` writes one `info` line of `leyyo.http.Access` per request (method, route, path without the query, status, duration, client address, correlation id); it is off by default, as an Ingress or a gateway in front often writes one already.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+The context fields another service propagates in the W3C `baggage` header (`propagate: true`) are
+read only from trusted callers: off by default, so a client outside cannot set them. An internal
+service behind the gateway, whose callers are other services, turns it on with
+`.http({ isBaggageTrusted: true })` or `SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins). The
+trace context (`traceparent`) is read either way, so traces still link.
+
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

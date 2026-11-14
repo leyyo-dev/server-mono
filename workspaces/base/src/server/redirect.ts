@@ -29,14 +29,18 @@ export interface HttpRedirect {
    * Makes the answer of `ctx` a redirect to `location`: the status and `Location`, no body; a
    * route of `@Render` renders no page then.
    * @throws {DeveloperError} `leyyo.http.redirect.no-answer` outside an HTTP call,
-   * `leyyo.http.redirect.invalid-location` for an empty address, one with a line break, or one
-   * of another site without `isExternal`.
+   * `leyyo.http.redirect.invalid-location` for an empty address, one with a control character or
+   * whitespace, or one of another site without `isExternal`.
    */
   to(ctx: HandlerContext, location: string, options?: RedirectOptions): void;
 }
 
 /** The statuses `@Redirect` accepts. */
 const STATUSES: readonly number[] = [301, 302, 303, 307, 308];
+
+/** Control characters (C0, DEL, C1) and whitespace; an address never holds one. */
+// eslint-disable-next-line no-control-regex -- control characters are what this rejects
+const CONTROL_OR_SPACE = /[\u0000-\u0020\u007f-\u009f]|\s/u;
 
 /** The methods after which a redirect is 302; any other is 303 (See Other). */
 const SAFE = ['GET', 'HEAD'];
@@ -62,14 +66,18 @@ class HttpRedirectImpl implements HttpRedirect {
     control.setHeader('Location', location);
   }
 
-  /** An address the answer may carry: not empty, one line, of this site unless external. */
+  /**
+   * An address the answer may carry: not empty, of this site unless external, and without any
+   * control character or whitespace (browsers drop tabs and line breaks, so `/\t/evil.com` would
+   * become `//evil.com`); the form left is the one checked for this site.
+   */
   private _check(location: string, options: RedirectOptions): void {
+    const isPlain = location !== '' && !CONTROL_OR_SPACE.test(location);
     const isLocal =
       location.startsWith('/') && !location.startsWith('//') && !location.startsWith('/\\');
     const isUrl = /^https?:\/\/[^/\\]/i.test(location);
     const isValid =
-      location.trim() !== '' &&
-      !/[\r\n]/.test(location) &&
+      isPlain &&
       (isLocal || (options.isExternal === true && isUrl)) &&
       (options.status === undefined || STATUSES.includes(options.status));
     if (!isValid) {

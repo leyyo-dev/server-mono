@@ -43,15 +43,6 @@ const TRACEPARENT = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/;
 /** `<trace id>/<span id>;o=<flag>` of Google's own header. */
 const CLOUD_TRACE = /^([\da-f]{32})\//;
 
-/** Header names in lower case; several values of one header joined with `, `. */
-function headersOf(req: Request): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(req.headers).flatMap(([name, value]) =>
-      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
-    ),
-  );
-}
-
 /** The trace id of the request, else its execution id. */
 function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): string | undefined {
   return (
@@ -109,7 +100,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
 
   /** Answers one request; the application must have started. */
   async invoke(req: Request, res: Response): Promise<void> {
-    const headers = headersOf(req);
+    const headers = this.headersOf(req.headers);
     const header = correlation.header;
     const traceId = this._correlateTraceId ? traceIdOf(req, headers) : undefined;
     if (

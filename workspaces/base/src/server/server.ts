@@ -23,6 +23,7 @@ import {
   stereotypes,
   token,
   testResets,
+  tracing,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
@@ -55,7 +56,7 @@ import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
 import { varyHeader } from './vary.ts';
-import { HttpRouter } from './router.ts';
+import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
 /** Sets the status and headers of the answer from a handler or a middleware. */
@@ -341,10 +342,16 @@ export class HttpServer {
   /**
    * Answers a request through the mounted routes without a network, with the same input
    * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
-   * The path is full, context path included. Used to run requests inside a request (bulk).
+   * The path is full, context path included; a path parameter that is not valid percent-encoding
+   * answers 400. Used to run requests inside a request (bulk).
    */
   dispatch(request: FunctionRequest): Promise<HttpReply> {
-    const found = this._router.match(request.method, request.path);
+    let found: RouteMatch | undefined;
+    try {
+      found = this._router.match(request.method, request.path);
+    } catch (e) {
+      return Promise.resolve(errorReply(e));
+    }
     if (found === undefined) {
       return Promise.resolve(
         errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
@@ -468,7 +475,7 @@ export class HttpServer {
     accessLog.write(request, mounted.fullPath, reply, durationMs);
     return server === undefined
       ? reply
-      : replyFinisher.finish(reply, request, server.finishSettings, durationMs);
+      : await replyFinisher.finish(reply, request, server.finishSettings, durationMs);
   }
 
   /** The answer of the route's call; `refused` fails it before the input is read (a version). */
@@ -524,8 +531,13 @@ export class HttpServer {
         asl.setCorrelationId(given);
       }
       correlation.toHeaders(correlationHeaders);
-      // The fields another service propagated (W3C baggage), through their rules.
-      propagation.fromHeaders(request.headers);
+      // The fields another service propagated (W3C baggage), through their rules, only from a
+      // trusted caller (`isBaggageTrusted`); the caller's trace context is read either way.
+      if (this._provider?.isBaggageTrusted === true) {
+        propagation.fromHeaders(request.headers);
+      } else {
+        tracing.extract(request.headers);
+      }
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
       if (request.faas !== undefined) {
         faasCall.setAll(request.faas);

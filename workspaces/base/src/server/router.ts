@@ -1,3 +1,4 @@
+import { InvalidPathError } from './errors.ts';
 import type { HttpProviderRoute } from './provider.ts';
 
 /** A route found for a request, with its path parameters. */
@@ -90,6 +91,7 @@ export class HttpRouter {
   /**
    * The route of the method and path (without the query), or `undefined`.
    * @param method - The HTTP method of the request.
+   * @throws {InvalidPathError} 400 when a path parameter is not valid percent-encoding.
    * @todo The method can be a literal type.
    */
   match(method: string, path: string): RouteMatch | undefined {
@@ -111,13 +113,22 @@ export class HttpRouter {
           route,
           params: Object.freeze(
             Object.fromEntries(
-              names.map((name, index) => [name, decodeURIComponent(found[index + 1] ?? '')]),
+              names.map((name, index) => [name, this._decode(found[index + 1] ?? '')]),
             ),
           ),
         };
       }
     }
     return undefined;
+  }
+
+  /** A path parameter decoded; malformed percent-encoding is the client's mistake (400). */
+  private _decode(raw: string): string {
+    try {
+      return decodeURIComponent(raw);
+    } catch (e) {
+      throw InvalidPathError.from(e);
+    }
   }
 }
 

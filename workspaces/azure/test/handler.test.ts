@@ -1,9 +1,8 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type * as AzureModule from '@azure/functions';
-import { Field, Input, lifecycle, Output } from '@leyyo/core';
-import { Get, Query } from '@leyyo/common-http';
-import { Controller } from '@leyyo/server';
+import { lifecycle } from '@leyyo/core';
 import { AzureFunctionsProvider, azureFunctions } from '@leyyo/server-azure';
+import { defineEchoController } from '@leyyo/server/testing';
 
 const appHttp = vi.hoisted(() => vi.fn());
 
@@ -12,23 +11,8 @@ vi.mock('@azure/functions', async (original) => {
   return { ...actual, app: { ...actual.app, http: appHttp } };
 });
 
-class EchoQuery {
-  @Query() @Field('text') word!: string;
-}
-
-class EchoDto {
-  @Field('text') word!: string;
-}
-
-@Controller({ path: '/echo' })
-class EchoController {
-  @Get()
-  @Input(EchoQuery)
-  @Output(EchoDto)
-  echo(input: EchoQuery): EchoDto {
-    return Object.assign(new EchoDto(), { word: input.word });
-  }
-}
+// The fixture registers GET /echo?word=... when it is defined.
+const EchoController = defineEchoController();
 
 // The entry module of a function app: attach, then register.
 AzureFunctionsProvider.create().http({ contextPath: 'fn' }).attach();

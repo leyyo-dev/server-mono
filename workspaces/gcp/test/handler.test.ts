@@ -1,28 +1,12 @@
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Field, Input, lifecycle, Output } from '@leyyo/core';
-import { Get, Query } from '@leyyo/common-http';
-import { Controller } from '@leyyo/server';
+import { lifecycle } from '@leyyo/core';
 import { GoogleFunctionsProvider } from '@leyyo/server-gcp';
+import { defineEchoController } from '@leyyo/server/testing';
 import { getTestServer } from '@google-cloud/functions-framework/testing';
 
-class EchoQuery {
-  @Query() @Field('text') word!: string;
-}
-
-class EchoDto {
-  @Field('text') word!: string;
-}
-
-@Controller({ path: '/echo' })
-class EchoController {
-  @Get()
-  @Input(EchoQuery)
-  @Output(EchoDto)
-  echo(input: EchoQuery): EchoDto {
-    return Object.assign(new EchoDto(), { word: input.word });
-  }
-}
+// The fixture registers GET /echo?word=... when it is defined.
+const EchoController = defineEchoController();
 
 // The entry module of a function: attach, then register under the deployment's target.
 GoogleFunctionsProvider.create().http({ contextPath: 'fn' }).attach();

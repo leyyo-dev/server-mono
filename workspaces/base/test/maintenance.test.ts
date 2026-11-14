@@ -1,18 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { Field, Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
-import { Get, Path } from '@leyyo/common-http';
+import { Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
+import { Get } from '@leyyo/common-http';
 import {
   Controller,
   httpMaintenance,
   httpServer,
-  MemoryHttpProvider,
   type HttpMaintenanceCommand,
+  type MemoryHttpProvider,
 } from '@leyyo/server';
-
-class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
-}
+import { OrderIdDto, memoryServer } from './fixtures.ts';
 
 @Fqn('test.maintenance.OrderController')
 @Controller({ path: '/orders' })
@@ -38,11 +35,7 @@ class ProbeController {
   }
 }
 
-function server(): MemoryHttpProvider {
-  const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
-  httpServer.mount({ controllers: [OrderController, ProbeController] });
-  return memory;
-}
+const server = (): MemoryHttpProvider => memoryServer([OrderController, ProbeController]);
 
 const off = (command: HttpMaintenanceCommand): void => {
   httpMaintenance.$testApply('on', command);

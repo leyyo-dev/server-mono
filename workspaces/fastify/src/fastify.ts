@@ -24,6 +24,7 @@ import {
   type HttpProviderRoute,
   type HttpReply,
   type HttpServerSetupOptions,
+  type ReadBody,
 } from '@leyyo/server';
 
 /** Options a Fastify server setup collects. */
@@ -37,20 +38,6 @@ export class FastifySetup extends HttpServerSetup<FastifyProvider, FastifySetupO
   fastify(options: FastifyServerOptions): this {
     return this.set('fastify', options);
   }
-}
-
-/** What a request's body became: JSON or form fields, and the files of a multipart form. */
-interface ReadBody {
-  readonly body: unknown;
-  readonly files: Readonly<Record<string, readonly HttpFile[]>>;
-}
-
-function headersOf(req: FastifyRequest): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(req.headers).flatMap(([name, value]) =>
-      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
-    ),
-  );
 }
 
 function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
@@ -80,7 +67,7 @@ function statusOf(error: unknown): number | undefined {
  * Serves the routes of `@leyyo/server` with Fastify: `FastifyProvider.create().fastify({ ... })
  * .http({ port, contextPath }).attach()`. Fastify parses JSON bodies within `bodyLimitBytes`;
  * multipart forms go through `@fastify/multipart` within `uploadLimitBytes`; `native` is the
- * Fastify instance.
+ * Fastify instance. The fields of a multipart form together stay within `bodyLimitBytes`.
  */
 export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   readonly native: FastifyInstance;
@@ -106,7 +93,9 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     this.native.server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });
-    void this.native.register(multipart, { limits: { fileSize: this.uploadLimitBytes } });
+    void this.native.register(multipart, {
+      limits: { fileSize: this.uploadLimitBytes, fieldSize: this.bodyLimitBytes },
+    });
     // Any other body (a file, gRPC-Web) comes as its bytes, as `readBody` gives it on the others.
     this.native.addContentTypeParser(
       '*',
@@ -131,12 +120,12 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     });
     this.native.setNotFoundHandler(async (req, reply) => {
       const path = req.url.split('?', 1)[0] ?? req.url;
-      const file = await this.staticReply(req.method, path, headersOf(req));
+      const file = await this.staticReply(req.method, path, this.headersOf(req.headers));
       return write(
         reply,
         file ??
           this.finish(
-            errorReply(new RouteNotFoundError({ method: req.method, path: req.url })),
+            errorReply(new RouteNotFoundError({ method: req.method, path })),
             req.headers.origin,
           ),
       );
@@ -170,7 +159,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           path: req.url.split('?', 1)[0] ?? req.url,
           params: req.params as Record<string, string>,
           query: req.query as Record<string, string | readonly string[]>,
-          headers: headersOf(req),
+          headers: this.headersOf(req.headers),
           body: read.body,
           files: read.files,
           ip: req.ip,
@@ -189,7 +178,9 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
 
   /** Stops taking requests and waits for the running ones. */
   async close(): Promise<void> {
-    await this.native.close();
+    await this.drain(this.native.close(), () => {
+      this.native.server.closeAllConnections();
+    });
   }
 
   private async _read(req: FastifyRequest): Promise<ReadBody> {
@@ -198,6 +189,8 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     }
     const fields: Record<string, unknown> = {};
     const files: Record<string, HttpFile[]> = {};
+    // The fields together stay within `bodyLimitBytes`, as `readBody` keeps them on the others.
+    let fieldBytes = 0;
     for await (const part of req.parts()) {
       if (part.type === 'file') {
         let content: Buffer;
@@ -213,6 +206,17 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           new File([new Uint8Array(content)], part.filename, { type: part.mimetype }),
         );
       } else {
+        // A JSON field comes parsed; its text is what it took.
+        const text =
+          typeof part.value === 'string'
+            ? part.value
+            : part.value === undefined
+              ? ''
+              : JSON.stringify(part.value);
+        fieldBytes += Buffer.byteLength(part.fieldname) + Buffer.byteLength(text);
+        if (part.valueTruncated || fieldBytes > this.bodyLimitBytes) {
+          throw new BodyTooLargeError({ limitBytes: this.bodyLimitBytes });
+        }
         const known = fields[part.fieldname];
         fields[part.fieldname] =
           known === undefined

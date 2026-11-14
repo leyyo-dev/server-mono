@@ -1,4 +1,5 @@
-import { promises as fs } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   DeveloperError,
@@ -203,8 +204,7 @@ class HttpStaticImpl implements HttpStatic {
     if (found === undefined) {
       return undefined;
     }
-    const content = await fs.readFile(found.file);
-    return this._reply(request, mount, found, new Uint8Array(content));
+    return this._reply(request, mount, found, await this._tagOf(found));
   }
 
   $testReset(): void {
@@ -258,14 +258,12 @@ class HttpStaticImpl implements HttpStatic {
     return undefined;
   }
 
-  /** The answer of a file: 200, 206 for a range, 304 when the client has it, 416 for a bad range. */
-  private _reply(
-    request: StaticRequest,
-    mount: Mount,
-    found: Found,
-    content: Uint8Array,
-  ): HttpReply {
-    const etag = this._tagOf(found, content);
+  /**
+   * The answer of a file: 200, 206 for a range, 304 when the client has it, 416 for a bad range.
+   * The file (or its range) is read as it is written, never held in memory as a whole.
+   */
+  private _reply(request: StaticRequest, mount: Mount, found: Found, etag: string): HttpReply {
+    const sizeBytes = found.sizeBytes;
     const name = path.basename(found.file);
     const contentType = TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
     const isHashed = mount.hashedNames !== false && mount.hashedNames.test(name);
@@ -279,37 +277,44 @@ class HttpStaticImpl implements HttpStatic {
     if (replyFinisher.isFresh(request.headers['if-none-match'], etag)) {
       return { status: 304, headers, body: undefined };
     }
-    const range = this._rangeOf(request.headers, etag, content.length);
+    const range = this._rangeOf(request.headers, etag, sizeBytes);
     if (range === 'unsatisfiable') {
       const refused = errorReply(
         new FileRangeError({
           range: request.headers['range'] ?? '',
-          sizeBytes: content.length,
+          sizeBytes,
         }),
       );
       return {
         ...refused,
         headers: {
           ...refused.headers,
-          'Content-Range': `bytes */${String(content.length)}`,
+          'Content-Range': `bytes */${String(sizeBytes)}`,
           'Accept-Ranges': 'bytes',
         },
       };
     }
-    const [status, body] =
-      range === undefined ? [200, content] : [206, content.subarray(range.start, range.end + 1)];
+    const status = range === undefined ? 200 : 206;
+    const start = range?.start ?? 0;
+    const end = range?.end ?? sizeBytes - 1;
     if (range !== undefined) {
       headers['Content-Range'] =
-        `bytes ${String(range.start)}-${String(range.end)}/${String(content.length)}`;
+        `bytes ${String(range.start)}-${String(range.end)}/${String(sizeBytes)}`;
     }
-    if (request.method === 'HEAD') {
-      return {
-        status,
-        headers: { ...headers, 'Content-Type': contentType, 'Content-Length': String(body.length) },
-        body: undefined,
-      };
+    headers['Content-Length'] = String(end - start + 1);
+    if (request.method === 'HEAD' || end < start) {
+      return { status, headers: { ...headers, 'Content-Type': contentType }, body: undefined };
     }
-    return { status, headers, body, contentType };
+    return {
+      status,
+      headers,
+      body: undefined,
+      stream: {
+        format: 'bytes',
+        contentType,
+        chunks: createReadStream(found.file, { start, end }),
+      },
+    };
   }
 
   /**
@@ -346,12 +351,19 @@ class HttpStaticImpl implements HttpStatic {
     return start >= sizeBytes ? 'unsatisfiable' : { start, end };
   }
 
-  /** The strong entity tag of a file, hashed once per version of it. */
-  private _tagOf(found: Found, content: Uint8Array): string {
+  /**
+   * The strong entity tag of a file, hashed once per version of it as it is read, the same tag as
+   * `replyFinisher.tagOf` of its content.
+   */
+  private async _tagOf(found: Found): Promise<string> {
     const key = `${found.file}:${String(found.sizeBytes)}:${String(found.modifiedMs)}`;
     let tag = this._tags.get(key);
     if (tag === undefined) {
-      tag = replyFinisher.tagOf(content);
+      const hash = createHash('sha1');
+      for await (const chunk of createReadStream(found.file)) {
+        hash.update(chunk as Buffer);
+      }
+      tag = `"${hash.digest('base64url').slice(0, 27)}"`;
       if (this._tags.size >= TAGS_SIZE) {
         this._tags.clear();
       }

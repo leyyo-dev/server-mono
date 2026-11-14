@@ -39,14 +39,6 @@ export class NodeHttpSetup extends HttpServerSetup<NodeHttpProvider, NodeHttpSet
   }
 }
 
-function headersOf(req: IncomingMessage): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(req.headers).flatMap(([name, value]) =>
-      value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
-    ),
-  );
-}
-
 function write(res: ServerResponse, reply: HttpReply): void {
   if (reply.stream !== undefined) {
     res.writeHead(reply.status, {
@@ -90,7 +82,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
   protected constructor(name: string | undefined, options: Readonly<NodeHttpSetupOptions>) {
     super('node', name, options.http);
     this.native = createServer((req, res) => {
-      void this._serve(req, res);
+      void this.serveGuarded(req, res, () => this._serve(req, res));
     });
     this.native.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
@@ -121,16 +113,22 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     return { host: address.address, port: address.port };
   }
 
-  /** Stops taking requests and waits for the running ones. */
+  /**
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; then it stops
+   * the open streams and closes every connection.
+   */
   async close(): Promise<void> {
     if (!this.native.listening) {
       return;
     }
-    await new Promise<void>((resolve) => {
+    const closing = new Promise<void>((resolve) => {
       this.native.close(() => {
         resolve();
       });
-      this.native.closeIdleConnections();
+    });
+    this.native.closeIdleConnections();
+    await this.drain(closing, () => {
+      this.native.closeAllConnections();
     });
   }
 
@@ -146,7 +144,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     const found = this._router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
-      const file = await this.staticReply(method, url.pathname, headersOf(req));
+      const file = await this.staticReply(method, url.pathname, this.headersOf(req.headers));
       if (file !== undefined) {
         write(res, file);
         return;
@@ -160,7 +158,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
       );
       return;
     }
-    const headers = headersOf(req);
+    const headers = this.headersOf(req.headers);
     let answer: HttpReply;
     try {
       const read = await readBody(req, headers, this);

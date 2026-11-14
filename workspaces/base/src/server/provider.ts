@@ -1,14 +1,24 @@
-import type { IncomingMessage } from 'node:http';
+import {
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   type AnyClass,
+  BaseError,
+  config,
   DeveloperError,
+  logger,
   provider,
   Provider,
   ProviderSetup,
   setupError,
 } from '@leyyo/core';
 import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
+import { BaggageConfig } from './baggage.ts';
+import { errorReply, InvalidPathError } from './errors.ts';
 import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
@@ -164,7 +174,10 @@ export interface HttpServerOptions {
   readonly contextPath?: string | false;
   /** The largest JSON body; 1 MB by default. Larger ones are answered with 413. */
   readonly bodyLimitBytes?: number;
-  /** The largest multipart request (all its files); 10 MB by default. */
+  /**
+   * The largest multipart request (all its files and fields); 10 MB by default. Its fields
+   * together stay within `bodyLimitBytes`.
+   */
   readonly uploadLimitBytes?: number;
   /** Cross-origin requests from browsers; off by default (a gateway in front answers them). */
   readonly cors?: CorsOptions;
@@ -185,6 +198,19 @@ export interface HttpServerOptions {
   readonly etag?: boolean;
   /** `Server-Timing: app;dur=...` with the time the server spent on the call. Off by default. */
   readonly serverTiming?: boolean;
+  /**
+   * Whether the context fields of an incoming W3C `baggage` header are taken into the call
+   * (`propagation.fromHeaders`); else `SERVER_IS_BAGGAGE_TRUSTED`, off by default, so a client
+   * outside cannot set them. Turn it on for an internal service whose callers are other services
+   * (behind the gateway). The trace context (`traceparent`) is read either way.
+   */
+  readonly isBaggageTrusted?: boolean;
+  /**
+   * How long `close` waits for the running requests, 10 seconds by default. After it the streams
+   * still open are stopped and every connection is closed, so an endless stream (server-sent
+   * events) never keeps a shutdown waiting.
+   */
+  readonly drainTimeoutMs?: number;
 }
 
 /** How the query of a request is read: as flat keys, or nested by `qs`. */
@@ -221,6 +247,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly contextPath: string;
   readonly bodyLimitBytes: number;
   readonly uploadLimitBytes: number;
+  /** How long `close` waits for the running requests before it closes their connections. */
+  readonly drainTimeoutMs: number;
   /** How the query is read (`HttpServerOptions.query`). */
   readonly queryMode: HttpQueryMode;
   /** What the server does to an answer after the handler: compression, ETag, Server-Timing. */
@@ -231,8 +259,11 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   readonly supportsUpgrade: boolean = false;
   private readonly _upgrades = new Map<string, HttpUpgrade>();
+  private readonly _isBaggageTrusted: boolean | undefined;
   private readonly _cors: CorsPolicy | undefined;
   private readonly _security: SecurityHeaders | undefined;
+  /** The streams being written, stopped when `close` runs out of time. */
+  private readonly _streams = new Set<HttpReplyStream>();
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
@@ -258,7 +289,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.contextPath = contextPath === false ? '' : `/${contextPath}`;
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
+    this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
     this.queryMode = options.query ?? 'flat';
+    this._isBaggageTrusted = options.isBaggageTrusted;
     this.finishSettings = {
       compression:
         options.compression === undefined || options.compression === false
@@ -277,6 +310,28 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * Whether the server takes the context fields of an incoming `baggage` header: the setup's
+   * `isBaggageTrusted`, else `SERVER_IS_BAGGAGE_TRUSTED`, else off.
+   */
+  get isBaggageTrusted(): boolean {
+    return (
+      this._isBaggageTrusted ?? (config.isLoaded && config.get(BaggageConfig).isBaggageTrusted)
+    );
+  }
+
+  /**
+   * The headers of a Node.js request as `HttpRequest` takes them: names in lowercase as Node
+   * gives them, several values of one header joined with `, `.
+   */
+  protected headersOf(headers: IncomingHttpHeaders): Record<string, string> {
+    return Object.fromEntries(
+      Object.entries(headers).flatMap(([name, value]) =>
+        value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
+      ),
+    );
+  }
+
+  /**
    * The answer to a CORS preflight, before any route is looked up; `undefined` when CORS is off
    * or the request is not a preflight. Every provider asks it first.
    */
@@ -292,7 +347,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * writes its answers through it, error answers too. The handler's own headers win; `Vary`
    * keeps the names of both.
    */
-  protected finish(reply: HttpReply, origin?: string): HttpReply {
+  protected finish(answer: HttpReply, origin?: string): HttpReply {
+    const reply =
+      answer.stream === undefined ? answer : { ...answer, stream: this._tracked(answer.stream) };
     if (this._cors === undefined && this._security === undefined) {
       return reply;
     }
@@ -367,17 +424,89 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
-   * Passes an upgrade to the handler of its path; another path is answered with 404 and closed.
-   * Providers on `node:http` call it from the server's `upgrade` event.
+   * Passes an upgrade to the handler of its path; another path is answered with 404 and closed,
+   * a target that is not a URL with 400. Providers on `node:http` call it from the server's
+   * `upgrade` event.
    */
   protected upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
-    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    let path: string;
+    try {
+      path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    } catch {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     const found = this._upgrades.get(path);
     if (found === undefined) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
     found.handle(request, socket, head);
+  }
+
+  /**
+   * Serves one request of a server on `node:http` so that the client always gets an answer and
+   * the process never sees an unhandled rejection: whatever `serve` throws (a target that is not
+   * a URL, a header Node refuses to write, a file that cannot be read) is answered with its error
+   * reply, 400 for the client's mistakes and 500 otherwise, with the security and CORS headers;
+   * a 5xx is logged once here. An answer that had started already cannot change, so its
+   * connection is closed. The providers on `node:http` serve every request through it.
+   */
+  protected async serveGuarded(
+    request: IncomingMessage,
+    response: ServerResponse,
+    serve: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await serve();
+    } catch (e) {
+      this._answerFailure(request, response, e);
+    }
+  }
+
+  /** The answer of a request whose serving failed; see `serveGuarded`. */
+  private _answerFailure(
+    request: IncomingMessage,
+    response: ServerResponse,
+    thrown: unknown,
+  ): void {
+    const error = this._errorOf(thrown);
+    const reply = this.finish(errorReply(error), request.headers.origin);
+    if (reply.status >= 500) {
+      logger.named('leyyo.http.HttpServerProvider').error('an http request failed', {
+        provider: this.label,
+        method: request.method,
+        cause: thrown,
+      });
+    }
+    if (response.headersSent || response.writableEnded) {
+      response.destroy();
+      return;
+    }
+    try {
+      for (const name of response.getHeaderNames()) {
+        response.removeHeader(name);
+      }
+      const payload = replyPayload(reply);
+      const headers = replyHeaders(reply);
+      if (payload !== undefined) {
+        headers['Content-Type'] = payload.contentType;
+      }
+      response
+        .writeHead(reply.status, reply.statusText ?? STATUS_CODES[reply.status] ?? '', headers)
+        .end(payload?.content);
+    } catch {
+      // Not even the error answer could be written; the client sees the connection close.
+      response.destroy();
+    }
+  }
+
+  /** The error to answer: Node's refusals of a malformed request are the client's (400). */
+  private _errorOf(thrown: unknown): BaseError {
+    const code = (thrown as { code?: unknown } | undefined)?.code;
+    return thrown instanceof URIError || code === 'ERR_INVALID_URL'
+      ? InvalidPathError.from(thrown)
+      : BaseError.cast(thrown);
   }
 
   /**
@@ -401,8 +530,52 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   /** Starts listening; the routes are registered by then. */
   abstract listen(): Promise<HttpAddress>;
 
-  /** Stops taking requests and waits for the running ones. */
+  /**
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; then the open
+   * streams are stopped and every connection is closed.
+   */
   abstract close(): Promise<void>;
+
+  /**
+   * Waits for `closing` (the server's close, which waits for the running requests); after
+   * `drainTimeoutMs` stops the open streams, calls `closeAll` (to close every connection) and waits
+   * for `closing` again. A provider's `close` runs through it.
+   */
+  protected async drain(closing: Promise<void>, closeAll: () => void): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<false>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, this.drainTimeoutMs);
+    });
+    try {
+      if (await Promise.race([closing.then(() => true), deadline])) {
+        return;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    for (const stream of this._streams) {
+      stream.stop?.();
+    }
+    this._streams.clear();
+    closeAll();
+    await closing;
+  }
+
+  /** A stream that stays in `_streams` while it is written, for `drain`. */
+  private _tracked(stream: HttpReplyStream): HttpReplyStream {
+    const streams = this._streams;
+    streams.add(stream);
+    async function* chunks(): AsyncGenerator<string | Uint8Array> {
+      try {
+        yield* stream.chunks;
+      } finally {
+        streams.delete(stream);
+      }
+    }
+    return { ...stream, chunks: chunks() };
+  }
 }
 
 provider.defineArea<HttpServerProvider>({ area: 'http-server', base: HttpServerProvider });

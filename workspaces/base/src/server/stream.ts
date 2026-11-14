@@ -5,10 +5,11 @@ import type { HttpReply } from './provider.ts';
 
 /**
  * How a stream goes out: server-sent events or newline-delimited JSON, which the server writes
- * from a handler's items, or `multipart/mixed`, which a package writes itself (the parts of a
- * GraphQL answer with `@defer`).
+ * from a handler's items, `multipart/mixed`, which a package writes itself (the parts of a
+ * GraphQL answer with `@defer`), or `bytes`, the content of a file read as it is written (a static
+ * file).
  */
-export type StreamFormat = 'sse' | 'ndjson' | 'multipart';
+export type StreamFormat = 'sse' | 'ndjson' | 'multipart' | 'bytes';
 
 /** The answer of a handler that returned an async iterable, ready to be written. */
 export interface HttpReplyStream {
@@ -19,16 +20,23 @@ export interface HttpReplyStream {
    * The encoded text, one chunk per item. An SSE stream ends a failure with an `error` event; an
    * NDJSON stream throws it, and the provider aborts the answer.
    */
-  readonly chunks: AsyncIterable<string>;
+  readonly chunks: AsyncIterable<string | Uint8Array>;
+  /**
+   * Stops the handler's items at once (`return()` of their iterator), for a shutdown that cannot
+   * wait for the stream to end; the server's own streams have it, a package's may not.
+   */
+  readonly stop?: () => void;
 }
 
-const CONTENT_TYPES: Readonly<Record<Exclude<StreamFormat, 'multipart'>, string>> = {
+const CONTENT_TYPES: Readonly<Record<'sse' | 'ndjson', string>> = {
   sse: 'text/event-stream; charset=utf-8',
   ndjson: 'application/x-ndjson; charset=utf-8',
 };
 
 /** The format a media type names, or `undefined` for another one. */
-function formatOfType(type: string | undefined): Exclude<StreamFormat, 'multipart'> | undefined {
+function formatOfType(
+  type: string | undefined,
+): Exclude<StreamFormat, 'multipart' | 'bytes'> | undefined {
   const base = type?.split(';', 1)[0]?.trim().toLowerCase();
   if (base === 'text/event-stream') {
     return 'sse';
@@ -46,7 +54,7 @@ function formatOfType(type: string | undefined): Exclude<StreamFormat, 'multipar
 export function streamFormatOf(
   accept: string | undefined,
   contentType?: string,
-): Exclude<StreamFormat, 'multipart'> {
+): Exclude<StreamFormat, 'multipart' | 'bytes'> {
   const own = formatOfType(contentType);
   if (own !== undefined) {
     return own;
@@ -62,10 +70,19 @@ export function streamFormatOf(
  */
 export function encodeStream(
   items: AsyncIterable<unknown>,
-  format: Exclude<StreamFormat, 'multipart'>,
+  format: Exclude<StreamFormat, 'multipart' | 'bytes'>,
   options: EventStreamOptions = {},
 ): HttpReplyStream {
-  return { format, contentType: CONTENT_TYPES[format], chunks: encode(items, format, options) };
+  const iterator = items[Symbol.asyncIterator]();
+  return {
+    format,
+    contentType: CONTENT_TYPES[format],
+    chunks: encode(iterator, format, options),
+    stop: () => {
+      // Never awaited: an iterator waiting for an item finishes its return() only after it.
+      void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    },
+  };
 }
 
 /** A value of an SSE field: one line, without the characters that would end it. */
@@ -93,11 +110,10 @@ function eventOf(item: unknown, options: EventStreamOptions): string {
  * @yields {string} The text of each item.
  */
 async function* encode(
-  items: AsyncIterable<unknown>,
-  format: Exclude<StreamFormat, 'multipart'>,
+  iterator: AsyncIterator<unknown>,
+  format: Exclude<StreamFormat, 'multipart' | 'bytes'>,
   options: EventStreamOptions,
 ): AsyncGenerator<string> {
-  const iterator = items[Symbol.asyncIterator]();
   const keepAliveMs =
     format === 'sse' ? (options.keepAliveMs ?? EVENT_STREAM_DEFAULTS.keepAliveMs) : undefined;
   // Ended by the items themselves (their end or their error); otherwise they are stopped.
@@ -184,18 +200,20 @@ export async function bufferReply(reply: HttpReply): Promise<HttpReply> {
   if (reply.stream === undefined) {
     return reply;
   }
-  let text = '';
+  const parts: Uint8Array[] = [];
   try {
     for await (const chunk of reply.stream.chunks) {
-      text += chunk;
+      parts.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
     }
   } catch (e) {
     return errorReply(e);
   }
+  const bytes = Buffer.concat(parts);
   return {
     status: reply.status,
     headers: reply.headers,
-    body: text,
+    // The bytes of a file stay bytes; the encoded items are text.
+    body: reply.stream.format === 'bytes' ? new Uint8Array(bytes) : bytes.toString('utf8'),
     contentType: reply.stream.contentType,
   };
 }

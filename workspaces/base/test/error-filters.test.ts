@@ -6,29 +6,25 @@ import {
   correlation,
   ErrorDef,
   errorTexts,
-  Field,
   Input,
   provider,
   type ErrorResponse,
 } from '@leyyo/core';
-import { Get, Path } from '@leyyo/common-http';
+import { Get } from '@leyyo/common-http';
 import {
   Controller,
   ErrorFilter,
   errorReply,
   httpErrorFilters,
   httpServer,
-  MemoryHttpProvider,
   problemJsonFilter,
   type HttpErrorFilter,
+  type MemoryHttpProvider,
 } from '@leyyo/server';
+import { OrderIdDto, memoryServer } from './fixtures.ts';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.filters.OrderLockedError' })
 class OrderLockedError extends ConflictError {}
-
-class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
-}
 
 /** Answers every error as plain text: `text:<name>`. */
 const textFilter =
@@ -73,11 +69,7 @@ class PlainController {
   }
 }
 
-function server(): MemoryHttpProvider {
-  const memory = MemoryHttpProvider.create().attach();
-  httpServer.mount({ controllers: [OrderController, PlainController] });
-  return memory;
-}
+const server = (): MemoryHttpProvider => memoryServer([OrderController, PlainController], null);
 
 afterEach(() => {
   httpErrorFilters.$testReset();

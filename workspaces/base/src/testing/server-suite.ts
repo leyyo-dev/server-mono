@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ConflictError,
   correlation,
@@ -168,6 +168,12 @@ class SuiteApi {
   pay(input: OrderIdDto): Promise<OrderDto> {
     return contract(input);
   }
+
+  @Get('/:orderId/tag')
+  @Input(OrderIdDto)
+  tag(input: OrderIdDto): Promise<string> {
+    return contract(input);
+  }
 }
 
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
@@ -266,6 +272,14 @@ class SuiteController extends SuiteApi {
     return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'paid' }));
   }
 
+  /** A header Node refuses to write: a line break (1) or a character above U+00FF (2). */
+  override tag(input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
+    ctx
+      ?.find(HTTP_RESPONSE)
+      ?.setHeader('Order-Tag', input.orderId === 1 ? 'a\r\nInjected: 1' : 'ğ');
+    return Promise.resolve('tag');
+  }
+
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
     if (input.orderId === 99) {
       try {
@@ -318,6 +332,7 @@ export function serverSuite(
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   let origin = '';
   let server: HttpServerProvider;
+  let assets = '';
   const call = (path: string, init?: RequestInit): Promise<Response> =>
     send === undefined
       ? fetch(`${origin}/suite${path}`, init)
@@ -325,7 +340,7 @@ export function serverSuite(
 
   beforeAll(async () => {
     // The static files of the suite: an application folder of assets with a public folder.
-    const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-suite-'));
+    assets = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-suite-'));
     const files: Readonly<Record<string, string>> = {
       'public/app.css': 'body{color:red}',
       'public/app.3f2a9c.js': 'run();',
@@ -338,6 +353,9 @@ export function serverSuite(
       fs.mkdirSync(path.dirname(path.join(assets, file)), { recursive: true });
       fs.writeFileSync(path.join(assets, file), text);
     }
+    // A file that is found but cannot be read.
+    fs.writeFileSync(path.join(assets, 'public/locked.txt'), 'locked');
+    fs.chmodSync(path.join(assets, 'public/locked.txt'), 0o000);
     packageAssets.useAppDir(assets);
     httpStatic.serve('/static');
     server = attach({
@@ -347,6 +365,7 @@ export function serverSuite(
       bodyLimitBytes: 200,
       cors: { origins: [APP], credentials: true, maxAgeSeconds: 600 },
       securityHeaders: true,
+      drainTimeoutMs: 300,
     });
     httpServer.mount({ controllers: [SuiteController] });
     const address = await server.listen();
@@ -359,6 +378,9 @@ export function serverSuite(
     httpStatic.$testReset();
     packageAssets.$testReset();
     provider.$testClear('http-server');
+    if (assets !== '') {
+      fs.rmSync(assets, { recursive: true, force: true });
+    }
   });
 
   describe(`${id(1)} HTTP server provider`, () => {
@@ -588,10 +610,12 @@ export function serverSuite(
       const reader = res.body?.getReader();
       expect((await reader?.read())?.done).toBe(false);
       abort.abort();
-      for (let tries = 0; tries < 100 && !endless.isStopped; tries++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      expect(endless.isStopped).toBe(true);
+      await vi.waitFor(
+        () => {
+          expect(endless.isStopped).toBe(true);
+        },
+        { timeout: 1000, interval: 10 },
+      );
     });
 
     it(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
@@ -724,17 +748,135 @@ export function serverSuite(
       expect(await (await call('/static/sub/inner.txt')).text()).toBe('inner');
       expect((await call('/static/app.css', { method: 'POST' })).status).toBe(404);
     });
+
+    it(`${id(1, 20)} a path parameter that is not valid percent-encoding answers 400`, async () => {
+      const bad = await call('/orders/%E0%A4%A');
+      expect(bad.status).toBe(400);
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 21)} a 404 never repeats the query of the request`, async () => {
+      const missing = await call('/nothing?token=s3cret');
+      expect(missing.status).toBe(404);
+      const text = await missing.text();
+      expect(text).toContain('/suite/nothing');
+      expect(text).not.toContain('s3cret');
+    });
+
+    it(`${id(1, 22)} the fields of a multipart form count against bodyLimitBytes`, async () => {
+      const form = new FormData();
+      form.append('caption', 'x'.repeat(300));
+      form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
+      const large = await call('/orders/1/avatar', { method: 'POST', body: form });
+      expect(large.status).toBe(413);
+    });
+
+    it(`${id(1, 23)} a header Node refuses to write answers 500, and the server goes on`, async () => {
+      if (send !== undefined) {
+        // A platform writes no headers itself.
+        return;
+      }
+      for (const orderId of [1, 2]) {
+        const tag = await call(`/orders/${String(orderId)}/tag`);
+        expect(tag.status).toBe(500);
+        expect(tag.headers.get('order-tag')).toBeNull();
+        expect(tag.headers.get('injected')).toBeNull();
+      }
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 24)} a request target that is not a URL answers 400, and the server goes on`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const url = new URL(origin);
+      const head = await rawRequest(
+        origin,
+        `GET http://[x/suite/orders/7 HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
+      );
+      expect(head).toMatch(/^HTTP\/1\.1 4\d\d /);
+      const upgrade = await rawRequest(
+        origin,
+        `GET http://[x/suite/echo HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+      );
+      expect(upgrade).toMatch(/^HTTP\/1\.1 400 /);
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 25)} a client that leaves mid-upload never stops the server`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const url = new URL(origin);
+      await new Promise<void>((resolve, reject) => {
+        const socket = connect(Number(url.port), url.hostname, () => {
+          socket.write(
+            `POST /suite/orders/1/avatar HTTP/1.1\r\nHost: ${url.host}\r\n` +
+              'Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\n\r\n' +
+              '--b\r\nContent-Disposition: form-data; name="image"; filename="a.png"\r\n' +
+              'Content-Type: image/png\r\n\r\npng',
+          );
+          setTimeout(() => {
+            socket.destroy();
+            resolve();
+          }, 30);
+        });
+        socket.on('error', reject);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 26)} a static file that cannot be read answers 500`, async () => {
+      if (send !== undefined || process.getuid?.() === 0) {
+        // Root reads any file.
+        return;
+      }
+      const locked = await call('/static/locked.txt');
+      expect(locked.status).toBe(500);
+      expect((await call('/static/app.css')).status).toBe(200);
+    });
+
+    // The last test: it closes the server.
+    it(`${id(1, 27)} close stops an endless stream after drainTimeoutMs instead of waiting forever`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      endless.isStopped = false;
+      const res = await fetch(`${origin}/suite/orders/99/events`);
+      const reader = res.body?.getReader();
+      expect((await reader?.read())?.done).toBe(false);
+      const startedAt = Date.now();
+      await httpServer.close();
+      expect(Date.now() - startedAt).toBeLessThan(3000);
+      // Read through a function: the flag changes in the handler, out of the test's sight.
+      const isStopped = (): boolean => endless.isStopped;
+      await vi.waitFor(
+        () => {
+          expect(isStopped()).toBe(true);
+        },
+        { timeout: 1000, interval: 10 },
+      );
+      await reader?.cancel().catch(() => undefined);
+    });
   });
 }
 
 /** Sends an upgrade request with a raw socket and gives the first line of the answer. */
 function upgradeTo(origin: string, path: string): Promise<string> {
   const url = new URL(origin);
+  return rawRequest(
+    origin,
+    `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+  );
+}
+
+/** Sends `request` as it is with a raw socket and gives the first line of the answer. */
+function rawRequest(origin: string, request: string): Promise<string> {
+  const url = new URL(origin);
   return new Promise((resolve, reject) => {
     const socket = connect(Number(url.port), url.hostname, () => {
-      socket.write(
-        `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
-      );
+      socket.write(request);
     });
     let text = '';
     socket.setEncoding('utf8');

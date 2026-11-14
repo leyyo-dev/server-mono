@@ -3,8 +3,10 @@
     "BodyTooLargeError": "The request body is larger than {{limitBytes}} bytes",
     "FileRangeError": "The range {{range}} is outside the file of {{sizeBytes}} bytes",
     "InvalidBodyError": "The request body cannot be read",
+    "InvalidPathError": "The request path cannot be read",
     "RouteMaintenanceError": "The route is off for maintenance",
     "RouteNotFoundError": "No route for {{method}} {{path}}",
+    "TooManyPartsError": "The form has more than {{limit}} parts",
     "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",
     "UploadTypeError": "The file of {{field}} must be one of {{types}}"
   }

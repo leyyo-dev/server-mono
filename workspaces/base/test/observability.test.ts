@@ -16,9 +16,10 @@ import {
   Controller,
   httpServer,
   httpServerMetrics,
-  MemoryHttpProvider,
+  type MemoryHttpProvider,
   type MetricFactory,
 } from '@leyyo/server';
+import { memoryServer } from './fixtures.ts';
 
 @Controller({ path: '/orders' })
 class OrderController {
@@ -75,11 +76,7 @@ afterEach(() => {
   provider.$testClear('http-server');
 });
 
-function server(): MemoryHttpProvider {
-  const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
-  httpServer.mount({ controllers: [OrderController] });
-  return memory;
-}
+const server = (): MemoryHttpProvider => memoryServer([OrderController]);
 
 describe('[6.1] request metrics', () => {
   test('[6.1.1] a request is counted by its route template and status, and timed', async () => {

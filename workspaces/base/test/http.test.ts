@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { brotliDecompressSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   asl,
   CALL_REQUEST,
@@ -53,6 +53,7 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
+  BodyTooLargeError,
   Controller,
   Download,
   errorReply,
@@ -67,14 +68,20 @@ import {
   httpDownload,
   httpRedirect,
   httpStatic,
+  InvalidBodyError,
+  InvalidPathError,
   MemoryHttpProvider,
   Redirect,
   parseQuery,
   readBody,
+  replyFinisher,
   replyPayload,
+  TooManyPartsError,
+  UploadTooLargeError,
   type HttpProviderRoute,
   type HttpReply,
 } from '@leyyo/server';
+import { OrderIdDto, memoryServer } from './fixtures.ts';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
@@ -82,10 +89,6 @@ class OrderLockedError extends ConflictError {}
 class OrderDto {
   @Field('integer') id!: number;
   @Field('text') title!: string;
-}
-
-class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
 }
 
 class NewOrderDto {
@@ -184,11 +187,7 @@ class OrderController extends OrderApi {
 
 const file = (size: number, type: string): HttpFile => new File(['x'.repeat(size)], 'a', { type });
 
-function server(): MemoryHttpProvider {
-  const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
-  httpServer.mount({ controllers: [OrderController] });
-  return memory;
-}
+const server = (): MemoryHttpProvider => memoryServer([OrderController]);
 
 afterEach(() => {
   errorTexts.$testReset();
@@ -340,10 +339,12 @@ describe('[1.2] server', () => {
       container: new Container({ classes: [HttpServerHost] }),
       registry: new Registry(),
     });
+    onTestFinished(async () => {
+      await lifecycle.stop();
+    });
     await lifecycle.start();
     expect(httpServer.routes.length).toBeGreaterThan(0);
     expect((await memory.inject({ method: 'GET', path: '/orders/1' })).status).toBe(200);
-    await lifecycle.stop();
   });
 
   it('[1.2.7] setup mistakes stop the start: no server, a route twice, an unknown path parameter', () => {
@@ -393,6 +394,13 @@ describe('[1.3] router', () => {
     const users = route('/users');
     router.add(users);
     expect(router.match('GET', '/users')?.route).toBe(users);
+  });
+
+  it('[1.3.3] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
+    const router = new HttpRouter();
+    router.add(route('/items/:itemId'));
+    expect(router.match('GET', '/items/%C3%A7')?.params).toEqual({ itemId: 'ç' });
+    expect(() => router.match('GET', '/items/%E0%A4%A')).toThrow(InvalidPathError);
   });
 
   it('[1.3.2] every caller gets its own copy of a cached query', () => {
@@ -469,6 +477,20 @@ describe('[1.4] dispatch', () => {
         httpServer.addRoute(route);
       }).code,
     ).toBe('leyyo.http.duplicate-route');
+  });
+
+  it('[1.4.4] a path parameter that is not valid percent-encoding answers 400, never throws', async () => {
+    server();
+    const reply = await httpServer.dispatch({
+      method: 'GET',
+      path: '/orders-api/orders/%E0%A4%A',
+      query: {},
+      headers: {},
+      body: undefined,
+      files: {},
+    });
+    expect(reply.status).toBe(400);
+    expect(reply.body).toMatchObject({ name: 'leyyo.http.InvalidPathError' });
   });
 });
 
@@ -735,7 +757,9 @@ describe('[1.9] call fields', () => {
 
 describe('[1.10] propagation', () => {
   it('[1.10.1] the fields of the baggage header are set in the call context', async () => {
-    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    const memory = MemoryHttpProvider.create()
+      .http({ contextPath: 'orders-api', isBaggageTrusted: true })
+      .attach();
     httpServer.mount({ controllers: [CallController] });
     const reply = await memory.inject({
       method: 'GET',
@@ -743,6 +767,32 @@ describe('[1.10] propagation', () => {
       headers: { baggage: 'test.server.Tenant.tenantId=%22t-3%22,other=1' },
     });
     expect(reply.body).toMatchObject({ tenantId: 't-3' });
+  });
+
+  it('[1.10.2] the baggage header is not read by default; SERVER_IS_BAGGAGE_TRUSTED turns it on', async () => {
+    const call = (memory: MemoryHttpProvider) =>
+      memory.inject({
+        method: 'GET',
+        path: '/orders-api/calls/7',
+        headers: { baggage: 'test.server.Tenant.tenantId=%22t-3%22' },
+      });
+    const untrusted = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    expect((await call(untrusted)).body).toMatchObject({ tenantId: null });
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    const env: Record<string, string> = { SERVER_IS_BAGGAGE_TRUSTED: 'true' };
+    config.load({ sources: [{ name: 'test', keys: () => Object.keys(env), get: (k) => env[k] }] });
+    const trusted = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    expect((await call(trusted)).body).toMatchObject({ tenantId: 't-3' });
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    const refused = MemoryHttpProvider.create()
+      .http({ contextPath: 'orders-api', isBaggageTrusted: false })
+      .attach();
+    httpServer.mount({ controllers: [CallController] });
+    expect((await call(refused)).body).toMatchObject({ tenantId: null });
   });
 });
 
@@ -1049,6 +1099,26 @@ describe('[1.14] what the server does to an answer', () => {
       { bodyLimitBytes: 100, uploadLimitBytes: 100 },
     );
     expect(read.body).toEqual(new Uint8Array([0, 255, 1]));
+  });
+
+  it('[1.14.5] compression runs off the event loop', async () => {
+    const body = { text: 'leyyo '.repeat(2_000_000) };
+    const reply = { status: 200, headers: {}, body };
+    const request = {
+      method: 'GET',
+      path: '/big',
+      headers: { 'accept-encoding': 'gzip' },
+    } as unknown as Parameters<typeof replyFinisher.finish>[1];
+    const settings = { compression: { encodings: ['gzip'] }, isEtag: false, isServerTiming: false };
+    let hasTicked = false;
+    const finishing = replyFinisher.finish(reply, request, settings as never, 1);
+    setImmediate(() => {
+      hasTicked = true;
+    });
+    const finished = await finishing;
+    expect(hasTicked).toBe(true);
+    expect(finished.headers['Content-Encoding']).toBe('gzip');
+    expect(JSON.parse(gunzipSync(finished.body as Uint8Array).toString('utf8'))).toEqual(body);
   });
 });
 
@@ -1442,17 +1512,51 @@ describe('[1.19] redirects', () => {
       }).code,
     ).toBe('leyyo.http.redirect.no-answer');
   });
+
+  it('[1.19.4] an address with a control character or whitespace never goes', () => {
+    const control = { setStatus: () => undefined, setHeader: () => undefined };
+    const ctx = {
+      find: (key: unknown) => (key === HTTP_RESPONSE ? control : undefined),
+    } as unknown as HandlerContext;
+    for (const location of [
+      '/\t/evil.com',
+      '/\n/evil.com',
+      '/\r/evil.com',
+      '/ /evil.com',
+      '\t//evil.com',
+      '/\u0000/evil.com',
+      '/\u007f/evil.com',
+      '/\u00a0/evil.com',
+      '/orders/\u2028x',
+      ' ',
+    ]) {
+      expect(
+        thrown(() => {
+          httpRedirect.to(ctx, location);
+        }).code,
+        JSON.stringify(location),
+      ).toBe('leyyo.http.redirect.invalid-location');
+    }
+    httpRedirect.to(ctx, '/orders/7?tab=a%20b');
+  });
 });
 
 describe('[1.20] static files', () => {
+  /** The folders of the test, removed after it. */
+  const folders: string[] = [];
+
   afterEach(() => {
     httpStatic.$testReset();
     packageAssets.$testReset();
+    for (const folder of folders.splice(0)) {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 
-  /** A folder with the files, under a temporary root. */
+  /** A folder with the files, under a temporary root; removed after the test. */
   function folderWith(files: Readonly<Record<string, string>>): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-static-'));
+    folders.push(dir);
     for (const [file, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       fs.writeFileSync(path.join(dir, file), text);
@@ -1525,5 +1629,116 @@ describe('[1.20] static files', () => {
     httpServer.mount({ controllers: [OrderController] });
     const order = await memory.inject({ method: 'GET', path: '/orders/1' });
     expect(order.body).toMatchObject({ id: 1 });
+  });
+
+  it('[1.20.4] a file and its range are read as they are written, never whole into memory', async () => {
+    packageAssets.useAppDir(folderWith({ 'public/big.txt': '0123456789'.repeat(1000) }));
+    httpStatic.serve('/static');
+    const readFile = vi.spyOn(fs.promises, 'readFile');
+    try {
+      const reply = await httpStatic.answer(
+        { method: 'GET', path: '/static/big.txt', headers: { range: 'bytes=10-14' } },
+        '',
+      );
+      expect(reply?.status).toBe(206);
+      expect(reply?.body).toBeUndefined();
+      expect(reply?.headers['Content-Length']).toBe('5');
+      expect(reply?.stream?.format).toBe('bytes');
+      const parts: Buffer[] = [];
+      for await (const chunk of reply?.stream?.chunks ?? []) {
+        parts.push(Buffer.from(chunk));
+      }
+      expect(Buffer.concat(parts).toString()).toBe('01234');
+      expect(readFile).not.toHaveBeenCalled();
+    } finally {
+      readFile.mockRestore();
+    }
+  });
+});
+
+describe('[1.21] multipart limits', () => {
+  /** The bytes and the headers of a multipart form. */
+  async function formOf(form: FormData): Promise<[Uint8Array, Record<string, string>]> {
+    const request = new Request('http://form.test', { method: 'POST', body: form });
+    return [
+      new Uint8Array(await request.arrayBuffer()),
+      { 'content-type': request.headers.get('content-type') ?? '' },
+    ];
+  }
+
+  const HEAD =
+    '--b\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n' +
+    'Content-Type: application/octet-stream\r\n\r\n';
+  const MULTIPART = { 'content-type': 'multipart/form-data; boundary=b' };
+
+  it('[1.21.1] fields count: within bodyLimitBytes, with the files within uploadLimitBytes, 1000 parts', async () => {
+    const large = new FormData();
+    large.append('caption', 'x'.repeat(300));
+    await expect(
+      readBody(...(await formOf(large)), { bodyLimitBytes: 200, uploadLimitBytes: 10_000 }),
+    ).rejects.toBeInstanceOf(BodyTooLargeError);
+    const spread = new FormData();
+    for (let index = 0; index < 10; index++) {
+      spread.append(`f${String(index)}`, 'x'.repeat(30));
+    }
+    await expect(
+      readBody(...(await formOf(spread)), { bodyLimitBytes: 200, uploadLimitBytes: 10_000 }),
+    ).rejects.toBeInstanceOf(BodyTooLargeError);
+    const mixed = new FormData();
+    mixed.append('caption', 'x'.repeat(150));
+    mixed.append('file', new Blob(['y'.repeat(900)]), 'a.bin');
+    await expect(
+      readBody(...(await formOf(mixed)), { bodyLimitBytes: 200, uploadLimitBytes: 1000 }),
+    ).rejects.toBeInstanceOf(UploadTooLargeError);
+    const many = new FormData();
+    for (let index = 0; index < 1001; index++) {
+      many.append('f', '');
+    }
+    await expect(
+      readBody(...(await formOf(many)), {
+        bodyLimitBytes: 1_000_000,
+        uploadLimitBytes: 10_000_000,
+      }),
+    ).rejects.toBeInstanceOf(TooManyPartsError);
+    const fine = new FormData();
+    fine.append('caption', 'front');
+    expect(
+      await readBody(...(await formOf(fine)), { bodyLimitBytes: 200, uploadLimitBytes: 1000 }),
+    ).toMatchObject({ body: { caption: 'front' } });
+  });
+
+  it('[1.21.2] stops reading an endless form once the limit is passed', async () => {
+    const source = { isStopped: false };
+    async function* endless(): AsyncIterable<Uint8Array> {
+      try {
+        yield Buffer.from(HEAD);
+        for (;;) {
+          await Promise.resolve();
+          yield Buffer.alloc(1024, 'x');
+        }
+      } finally {
+        source.isStopped = true;
+      }
+    }
+    await expect(
+      readBody(endless(), MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+    ).rejects.toBeInstanceOf(UploadTooLargeError);
+    await vi.waitFor(
+      () => {
+        expect(source.isStopped).toBe(true);
+      },
+      { timeout: 250, interval: 5 },
+    );
+  });
+
+  it('[1.21.3] a source that fails mid-upload (a client gone) rejects the read', async () => {
+    async function* dropped(): AsyncIterable<Uint8Array> {
+      yield Buffer.from(HEAD);
+      await Promise.resolve();
+      throw new Error('aborted');
+    }
+    await expect(
+      readBody(dropped(), MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+    ).rejects.toBeInstanceOf(InvalidBodyError);
   });
 });
