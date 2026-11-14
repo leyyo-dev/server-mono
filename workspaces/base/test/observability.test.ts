@@ -6,11 +6,11 @@ import {
   LogWriterProvider,
   LogWriterSetup,
   provider,
-  type ConfigSource,
   type LogFormat,
   type LogLine,
   type LogWriterOptions,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
 import {
   Controller,
@@ -62,12 +62,6 @@ class ArrayWriterProvider extends LogWriterProvider<string[]> {
   }
 }
 
-const source = (values: Record<string, unknown>): ConfigSource => ({
-  name: 'env',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
-
 afterEach(() => {
   logger.$testReset();
   httpServerMetrics.$testReset();
@@ -106,7 +100,7 @@ describe('[6.2] access log', () => {
   test('[6.2.1] off by default', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
-    config.load({ sources: [source({ LOG_FORMAT: 'json' })] });
+    config.load({ sources: [testTool.source({ LOG_FORMAT: 'json' }, 'env')] });
     await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.deepEqual(lines(out), []);
   });
@@ -114,7 +108,9 @@ describe('[6.2] access log', () => {
   test('[6.2.2] HTTP_SHOULD_LOG_ACCESS writes one line per request, without the query', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
-    config.load({ sources: [source({ LOG_FORMAT: 'json', HTTP_SHOULD_LOG_ACCESS: 'true' })] });
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', HTTP_SHOULD_LOG_ACCESS: 'true' }, 'env')],
+    });
     await server().inject({ method: 'GET', path: '/orders-api/orders/7?secret=1' });
     const [line] = lines(out);
     assert.ok(line);

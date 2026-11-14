@@ -9,6 +9,7 @@ import {
   provider,
   type DeveloperError,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { Get, Post } from '@leyyo/common-http';
 import {
   Controller,
@@ -105,14 +106,7 @@ function pages(): MemoryHttpProvider {
 }
 
 /** The developer error `fn` throws. */
-function thrown(fn: () => unknown): DeveloperError {
-  try {
-    fn();
-  } catch (e) {
-    return e as DeveloperError;
-  }
-  throw new Error('nothing was thrown');
-}
+const thrown = (fn: () => unknown): DeveloperError => testTool.errorOf(fn) as DeveloperError;
 
 describe('[1.1] pages', () => {
   it('[1.1.1] the answer after @Output goes to the template under data, as HTML', async () => {

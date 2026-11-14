@@ -10,7 +10,6 @@ import {
   callLanguage,
   config,
   ConflictError,
-  Container,
   correlation,
   defineAslRules,
   DeveloperError,
@@ -19,18 +18,17 @@ import {
   Field,
   Input,
   languagePolicy,
-  Lifecycle,
   MapErrorTextSource,
   MultipleError,
   Output,
   packageAssets,
   provider,
-  Registry,
   stereotypes,
   type HandlerContext,
   Fqn,
   getFqn,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   Body,
   contract,
@@ -199,15 +197,8 @@ afterEach(() => {
   provider.$testClear('http-server');
 });
 
-/** The error `fn` throws; a test without one fails here. */
-function thrown(fn: () => unknown): DeveloperError {
-  try {
-    fn();
-  } catch (e) {
-    return e as DeveloperError;
-  }
-  throw new DeveloperError('test.no-error', 'nothing was thrown');
-}
+/** The developer error `fn` throws. */
+const thrown = (fn: () => unknown): DeveloperError => testTool.errorOf(fn) as DeveloperError;
 
 describe('[1.1] contract', () => {
   it('[1.1.1] routes carry the base path, method, parameters, status, errors and types', () => {
@@ -335,10 +326,7 @@ describe('[1.2] server', () => {
 
   it('[1.2.6] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
     const memory = MemoryHttpProvider.create().attach();
-    const lifecycle = new Lifecycle({
-      container: new Container({ classes: [HttpServerHost] }),
-      registry: new Registry(),
-    });
+    const lifecycle = testTool.lifecycle([HttpServerHost]);
     onTestFinished(async () => {
       await lifecycle.stop();
     });
@@ -515,7 +503,7 @@ describe('[1.5] correlation header', () => {
 
   it('[1.5.2] CORRELATION=off reads nothing and writes no header; error bodies still carry the id', async () => {
     const env: Record<string, string> = { CORRELATION: 'off' };
-    config.load({ sources: [{ name: 'test', keys: () => Object.keys(env), get: (k) => env[k] }] });
+    config.load({ sources: [testTool.source(env)] });
     const memory = server();
     const reply = await memory.inject({
       method: 'GET',
@@ -782,7 +770,7 @@ describe('[1.10] propagation', () => {
     httpServer.$testReset();
     provider.$testClear('http-server');
     const env: Record<string, string> = { SERVER_IS_BAGGAGE_TRUSTED: 'true' };
-    config.load({ sources: [{ name: 'test', keys: () => Object.keys(env), get: (k) => env[k] }] });
+    config.load({ sources: [testTool.source(env)] });
     const trusted = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [CallController] });
     expect((await call(trusted)).body).toMatchObject({ tenantId: 't-3' });

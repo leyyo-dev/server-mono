@@ -13,8 +13,8 @@ import {
   packageAssets,
   provider,
   testResets,
-  type ConfigSource,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
 import { texts } from '@leyyo/common-i18n';
 import { CallerLanguage } from '@leyyo/caller-language';
@@ -50,7 +50,6 @@ class OrderController extends OrderApi {
   }
 }
 
-const source: ConfigSource = { name: 'test', keys: () => [], get: () => undefined };
 let root = '';
 
 /** The language a call gets for `header`: the body and `Content-Language` of a success answer. */
@@ -80,7 +79,7 @@ beforeEach(() => {
     JSON.stringify({ 'acme.shop.error': { OrderLockedError: 'Foo order {{orderId}} is locked' } }),
   );
   packageAssets.useAppDir(path.join(root, 'assets'));
-  config.load({ sources: [source] });
+  config.load({ sources: [testTool.source()] });
 });
 
 afterEach(async () => {

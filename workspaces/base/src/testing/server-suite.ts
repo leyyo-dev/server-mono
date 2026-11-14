@@ -13,6 +13,7 @@ import {
   packageAssets,
   provider,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   Body,
   contract,
@@ -258,7 +259,7 @@ class SuiteController extends SuiteApi {
   override async *feed(input: FeedQuery): AsyncIterable<OrderDto> {
     for (const id of [1, 2].filter((i) => i > Number(input.lastEventId ?? 0))) {
       if (id === 2) {
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        await testTool.settle(60);
       }
       yield Object.assign(new OrderDto(), { id, title: `feed ${String(id)}` });
     }
@@ -285,7 +286,7 @@ class SuiteController extends SuiteApi {
       try {
         for (let index = 1; ; index++) {
           yield Object.assign(new OrderDto(), { id: index, title: 'endless' });
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await testTool.settle(5);
         }
       } finally {
         endless.isStopped = true;
@@ -823,7 +824,7 @@ export function serverSuite(
         });
         socket.on('error', reject);
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await testTool.settle(30);
       expect((await call('/orders/7')).status).toBe(200);
     });
 
