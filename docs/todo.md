@@ -14,3 +14,76 @@
 - [12][acc] Add `@leyyo/server-digital-ocean`: App Platform
 - [13][acc] Add `@leyyo/server-scaleway`: Serverless Containers
 - [14][acc] Add `@leyyo/server-ibm`: Code Engine
+
+# Signed URLs (user, 2026-11-15)
+
+- [20][hot] Add signed URLs of the application's own routes, like Laravel's `signedRoute` and
+  `temporarySignedRoute`: a link with a signature (and an expiry) that the server accepts without
+  a token, for email verification, password reset and unsubscribe links.
+  - A builder makes the link from a route and its params; a check (`@Signed`, a `defineCheck`)
+    refuses a missing, wrong or expired signature with its own error classes.
+  - The signature covers the path and the query; the keys come from the data protection area
+    (leyyo/common-mono `docs/todo.md` [49]) so they rotate.
+
+# Route matching (user, 2026-11-15)
+
+- [21][hot] Match routes by specificity, never by the order they were added, the same on every
+  provider: compared part by part from the left, a fixed part wins over a `:param` at the same
+  place (`GET /categories/all` before `GET /categories/:category`, whichever was written first).
+  - Today the own router (`workspaces/base/src/server/router.ts`, for `node:http` and the function
+    platforms) and Express take the first route that matches, in the order added, while Fastify
+    (find-my-way) lets the fixed part win: one application answers differently per provider.
+  - The own router keeps its routes sorted by specificity; the Express provider adds them to
+    Express in that order, since Leyyo adds them.
+  - What no order can resolve is a developer warning at startup, naming both handlers, never a
+    stop (the warnings of [22]): two routes of one method and one shape (`GET /categories/:id` and
+    `GET /categories/:slug`), and the same route twice (a trailing `/` ignored); the handler no
+    request reaches is closed like a route of [22].
+  - Documents say that a fixed part is never a value of the parameter at its place (no category
+    named `all` through that route).
+  - As in Spring MVC and ASP.NET Core; NestJS on Express only warns in its documents.
+
+# Route checks at startup (user, 2026-11-15)
+
+Every check runs once, as the route table is built; nothing is added to a call. A problem never
+stops the application (the developer-problem rule of the global rules): it is a developer warning
+at startup, also written to `.TODO.md` on a developer machine.
+
+- [22][hot] Close the routes that cannot work: such a route answers every call with a developer
+  error (500) explaining the problem, the other routes run as usual.
+  - A `:param` of the path with no path field in the input, or a path field with no `:param`
+    (`:categoryId` and a field `id`): the value would come as `undefined`.
+  - One parameter name twice in a path (`/users/:id/orders/:id`).
+  - Body fields in the input of a `GET`, `HEAD` or `DELETE`: `fetch` sends no body with `GET` and
+    proxies drop it.
+  - A status 204 with an answer type: a 204 has no body, the value would be lost.
+  - A route no request reaches ([21]), a route behind a catch-all.
+- [23][hot] Warn about a route with neither security nor an explicit `@Public`: on a developer
+  machine a warning; on a server the route is closed like those of [22] by default, a setting
+  turning it into a warning only. What security means is the IAM design's
+  (`~/.claude/notes/leyyo-iam.md`); this only checks that a route says something.
+- [24][mid] Warn, the route running as usual: a handler answering an entity instead of a DTO
+  (internal fields may leak), a `GET` answering a plain array instead of `{ items, pagination }`
+  (the `pag` rules), both on the types of the type reflection (leyyo/common-mono [62]); paths
+  against the naming rules (`nam.6`: lowercase kebab-case parts, a plural resource first, no verbs
+  such as `/getUsers`), a prefix written twice (`/api/api/...`), two paths that differ only in
+  case.
+- [25][mid] Answer 405 with an `Allow` header when the path has routes but none for the method
+  (today 404), answer `HEAD` for every `GET` route without a body, and `OPTIONS` with `Allow`
+  outside CORS preflights (today only static files take `HEAD`, only CORS takes `OPTIONS`).
+
+# Legacy routes and silencing warnings (user, 2026-11-15)
+
+- [26][mid] Make case sensitivity the same on every provider and let legacy APIs be imitated.
+  - Today the own router and Fastify match case-sensitively, Express does not (its default): `/Users`
+    works on Express and is a 404 on Fastify.
+  - The default is case-sensitive everywhere (RFC 3986, Spring, Fastify); Express is given
+    `caseSensitive: true`.
+  - A controller or the application can ask for case-insensitive matching, to imitate an old .NET
+    API (`@Controller('/api/Users', { caseInsensitive: true })`); the naming and case warnings of
+    [24] are then silent for it.
+  - The route warnings of [21]–[24] are `DeveloperWarning`s with dot-case keys
+    (`leyyo.server.route.naming`, `leyyo.server.route.unsecured`, ...), so `@Suppress` of the
+    core silences them on a controller or a handler, with a reason:
+    `@Suppress('leyyo.server.route.naming', 'paths of the old .NET API')` (leyyo/common-mono [63]).
+    Leyyo forbids nothing here; it warns, and every warning has a way out.
