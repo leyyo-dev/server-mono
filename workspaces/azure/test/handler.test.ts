@@ -65,4 +65,24 @@ describe('[2.1] the Azure function', () => {
     testMatch.same(JSON.parse(first.body as string), { word: 'a' });
     testMatch.like(second.headers, { 'Correlation-Id': 'given-1' });
   });
+
+  test('[2.1.3] a body over the limit is refused as it is read, never read whole first', async () => {
+    const big = new azureFunctions.HttpRequest({
+      method: 'POST',
+      url: 'https://app.azurewebsites.net/api/fn/echo',
+      headers: { 'content-type': 'application/json' },
+      params: { path: 'fn/echo' },
+      body: { bytes: new Uint8Array(1_048_577) },
+    });
+    const arrayBuffer = vi.spyOn(big, 'arrayBuffer');
+    const handler = registered[0]?.[1]['handler'] as ReturnType<
+      typeof AzureFunctionsProvider.handler
+    >;
+    const answer = await handler(
+      big,
+      new azureFunctions.InvocationContext({ invocationId: 'i-3' }),
+    );
+    assert.equal(answer.status, 413);
+    assert.equal(arrayBuffer.mock.calls.length, 0);
+  });
 });

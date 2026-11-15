@@ -121,9 +121,8 @@ class HttpErrorFiltersImpl implements HttpErrorFilters {
         }
       } catch (e) {
         // Code of the application: an error page never hides the error, the next one answers.
-        log.error('an error filter failed and is skipped', {
+        log.error('an error filter failed and is skipped', e, {
           error: errorCase.body.name,
-          cause: e,
         });
       }
     }

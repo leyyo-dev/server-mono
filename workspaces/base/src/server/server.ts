@@ -323,6 +323,7 @@ export class HttpServer {
           get acceptsUploads(): boolean {
             return versions.some((v) => v.sources.some((f) => f.source === 'upload'));
           },
+          isEventStream: mounted.route.eventStream !== undefined,
           handle: (request) => this._handle(versions, request),
         };
         this._router.add(providerRoute);
@@ -367,7 +368,9 @@ export class HttpServer {
     }
     return found.route
       .handle({ ...request, method: found.route.method, params: found.params })
-      .then(bufferReply);
+      .then((r) =>
+        bufferReply(r, { timeoutMs: this._provider?.timeouts.requestTimeoutMs ?? 300_000 }),
+      );
   }
 
   /** Stops taking requests and waits for the running ones. */

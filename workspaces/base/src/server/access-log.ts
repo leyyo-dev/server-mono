@@ -1,11 +1,11 @@
 import { config, correlation, logger } from '@leyyo/core';
-import { AccessLogConfig } from '../config/access-log.config.ts';
+import { ServerConfig } from '../config/server.config.ts';
 import type { HttpReply, HttpRequest } from './provider.ts';
 
 /** Writes the access log of the HTTP server: one `info` line of `leyyo.http.Access` per request. */
 export interface AccessLog {
   /**
-   * Writes the line of an answered request when `HTTP_SHOULD_LOG_ACCESS` is on: the method, the
+   * Writes the line of an answered request when `SERVER_SHOULD_LOG_ACCESS` is on: the method, the
    * route template, the path without its query, the status, the duration, the client's address
    * and the correlation id. Never the query, the headers or the bodies.
    */
@@ -16,7 +16,7 @@ const log = logger.named('leyyo.http.Access');
 
 class AccessLogImpl implements AccessLog {
   write(request: HttpRequest, route: string, reply: HttpReply, durationMs: number): void {
-    if (!config.isLoaded || !config.get(AccessLogConfig).shouldLogAccess) {
+    if (!config.isLoaded || !config.get(ServerConfig).shouldLogAccess) {
       return;
     }
     const name = correlation.header;

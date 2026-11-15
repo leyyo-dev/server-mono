@@ -1,4 +1,4 @@
-import { lifecycle } from '@leyyo/core';
+import { developerWarnings, lifecycle } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import {
@@ -25,10 +25,33 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   /** Whether an invocation was answered; the platform runs one provider per process. */
   private _isWarm = false;
 
-  /** Registers a route with the framework, after `addRoute` checked it. */
+  /**
+   * Registers a route with the framework, after `addRoute` checked it. An `@EventStream` route is
+   * warned of (`leyyo.http.buffered-event-stream`): the platform cannot send its events as they
+   * come, so its answer is read to its end, and an endless one is stopped after
+   * `requestTimeoutMs` with `StreamBufferTimeoutError` (504).
+   */
   protected mountRoute(route: HttpProviderRoute): void {
     this._router.add(route);
+    if (route.isEventStream === true && this.shouldWarnOfBufferedStreams) {
+      developerWarnings.warn(
+        'leyyo.http.buffered-event-stream',
+        `${this.tech} cannot send the events of ${route.method} ${route.path} as they come`,
+        {
+          provider: this.tech,
+          path: route.path,
+          hint: 'A function platform answers a call once, so an @EventStream route is read to its end; an endless one is stopped after requestTimeoutMs with a 504.',
+          fix: 'Serve event streams from a listening server (NodeHttpProvider, ExpressProvider, FastifyProvider), or answer once (leave @EventStream out).',
+        },
+      );
+    }
   }
+
+  /**
+   * Whether `mountRoute` warns of an `@EventStream` route; the in-memory server of tests does
+   * not, as its streams end.
+   */
+  protected readonly shouldWarnOfBufferedStreams: boolean = true;
 
   /** There is nothing to listen on; the platform calls the function. */
   listen(): Promise<HttpAddress> {
@@ -79,7 +102,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
               params: found.params,
               ...(faas === undefined ? {} : { faas }),
             })
-            .then(bufferReply);
+            .then((r) => bufferReply(r, { timeoutMs: this.timeouts.requestTimeoutMs }));
     return this.finish(reply, request.headers['origin']);
   }
 }

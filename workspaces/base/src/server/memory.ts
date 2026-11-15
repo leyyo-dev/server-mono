@@ -37,6 +37,9 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
     super('memory', name, options.http);
   }
 
+  /** Tests stream from routes whose streams end; no warning. */
+  protected override readonly shouldWarnOfBufferedStreams: boolean = false;
+
   /** Answers a request without a network. */
   inject(request: InjectedRequest): Promise<HttpReply> {
     const [path = '/', search = ''] = request.path.split('?', 2);

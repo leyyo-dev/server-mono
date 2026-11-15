@@ -15,6 +15,7 @@ import {
   correlation,
   defineAslRules,
   DeveloperError,
+  developerWarnings,
   ErrorDef,
   errorTexts,
   Field,
@@ -64,6 +65,9 @@ import {
   HttpRouter,
   httpServer,
   HttpServerHost,
+  HttpFunctionProvider,
+  HttpServerSetup,
+  type HttpServerSetupOptions,
   httpBodyWriters,
   httpDownload,
   httpRedirect,
@@ -1268,6 +1272,32 @@ class FeedController {
   once(): Promise<PageDto> {
     return Promise.resolve(Object.assign(new PageDto(), { title: 'once' }));
   }
+
+  @Get('/endless')
+  @EventStream()
+  @Output(PageDto)
+  async *endless(): AsyncIterable<PageDto> {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      yield Object.assign(new PageDto(), { title: 'tick' });
+    }
+  }
+}
+
+/** A function platform of the tests: answers by `dispatch`, warns of event streams. */
+class FakeFunctionProvider extends HttpFunctionProvider {
+  readonly native = undefined;
+
+  static create(): HttpServerSetup<FakeFunctionProvider> {
+    return new HttpServerSetup<FakeFunctionProvider>(
+      undefined,
+      (o: HttpServerSetupOptions, n) => new FakeFunctionProvider(n, o),
+    );
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<HttpServerSetupOptions>) {
+    super('fake-function', name, options.http);
+  }
 }
 
 describe('[1.17] event streams', () => {
@@ -1276,6 +1306,28 @@ describe('[1.17] event streams', () => {
     httpServer.mount({ controllers: [FeedController] });
     const reply = await memory.inject({ method: 'GET', path: '/feeds/once' });
     assert.equal(reply.status, 500);
+  });
+  test('[1.17.2] on a platform without streams an endless event stream is stopped after requestTimeoutMs (504)', async () => {
+    const memory = MemoryHttpProvider.create()
+      .http({ requestTimeoutMs: 100, headersTimeoutMs: 50 })
+      .attach();
+    httpServer.mount({ controllers: [FeedController] });
+    const startedAt = performance.now();
+    const reply = await memory.inject({ method: 'GET', path: '/feeds/endless' });
+    assert.equal(reply.status, 504);
+    testMatch.like(reply.body, { name: 'leyyo.http.StreamBufferTimeoutError' });
+    assert.ok(performance.now() - startedAt < 2_000);
+  });
+
+  test('[1.17.3] a function platform warns of an event stream route at mount', () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+    });
+    FakeFunctionProvider.create().attach();
+    httpServer.mount({ controllers: [FeedController] });
+    const keys = warned.mock.calls.map((c) => c[0]);
+    assert.equal(keys.filter((k) => k === 'leyyo.http.buffered-event-stream').length, 2);
   });
 });
 
@@ -1671,6 +1723,24 @@ describe('[1.20] static files', () => {
     } finally {
       readFile.mockRestore();
     }
+  });
+  test('[1.20.5] a small file is hashed once for concurrent requests; a large one is tagged by size and time', async () => {
+    packageAssets.useAppDir(
+      folderWith({
+        'public/small.txt': 'small',
+        'public/large.bin': 'x'.repeat(1024 * 1024 + 1),
+      }),
+    );
+    httpStatic.serve('/static');
+    const ask = (file: string, headers: Record<string, string> = {}) =>
+      httpStatic.answer({ method: 'GET', path: `/static/${file}`, headers }, '');
+    const [first, second] = await Promise.all([ask('small.txt'), ask('small.txt')]);
+    assert.equal(first?.headers['ETag'], second?.headers['ETag']);
+    assert.match(String(first?.headers['ETag']), /^"[\w-]{27}"$/);
+    const large = await ask('large.bin', { range: 'bytes=0-0' });
+    const tag = String(large?.headers['ETag']);
+    assert.match(tag, /^"100001-[0-9a-f]+"$/);
+    assert.equal((await ask('large.bin', { 'if-none-match': tag }))?.status, 304);
   });
 });
 

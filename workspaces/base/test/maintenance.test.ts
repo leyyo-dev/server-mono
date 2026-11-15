@@ -1,10 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
+import { config, Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
 import {
   Controller,
   httpMaintenance,
+  MaintenanceConfig,
   httpServer,
   type HttpMaintenanceCommand,
   type MemoryHttpProvider,
@@ -45,6 +47,7 @@ afterEach(() => {
   httpMaintenance.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');
+  config.$testReset();
 });
 
 describe('[4.1] maintenance', () => {
@@ -110,5 +113,19 @@ describe('[4.1] maintenance', () => {
       httpMaintenance.commands.some((c) => c.path === '/orders-api/big'),
       false,
     );
+  });
+
+  test('[4.1.6] SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB turns the hub commands on; the HTTP_ key is its older alias', () => {
+    for (const key of [
+      'SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB',
+      'HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB',
+    ]) {
+      config.$testReset();
+      config.load({ sources: [testTool.source({ [key]: 'true' })] });
+      assert.equal(config.get(MaintenanceConfig).canSwitchFromHub, true);
+    }
+    config.$testReset();
+    config.load({ sources: [testTool.source()] });
+    assert.equal(config.get(MaintenanceConfig).canSwitchFromHub, false);
   });
 });

@@ -152,7 +152,8 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     }
     let reply: HttpReply;
     try {
-      const read = await readBody(new Uint8Array(await request.arrayBuffer()), headers, this);
+      // Read as a stream, so the limits stop a large body as it comes, never after it was read.
+      const read = await readBody(this._bodyOf(request), headers, this);
       reply = await this.dispatch({
         method: request.method.toUpperCase(),
         path: `/${request.params[PATH_PARAM] ?? ''}`,
@@ -166,6 +167,11 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
     return this._result(reply);
+  }
+
+  /** The body of a request as it comes; empty without one. */
+  private _bodyOf(request: HttpRequest): AsyncIterable<Uint8Array> | Uint8Array {
+    return (request.body as ReadableStream<Uint8Array> | null) ?? new Uint8Array();
   }
 
   private _result(reply: HttpReply): HttpResponseInit {

@@ -85,6 +85,12 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 const HASHED = /[.-]([0-9a-f]{6,}|(?=[A-Z]*[0-9])[0-9A-Z]{8,})\.[a-z0-9]+$/;
 /** How many entity tags are kept, by file, size and time. */
 const TAGS_SIZE = 1000;
+/**
+ * The largest file whose entity tag is a hash of its bytes: 1 MiB. A larger file (a video, a
+ * WebAssembly module) gets a tag of its size and time, as nginx gives, so its first request never
+ * waits for the whole file to be read.
+ */
+const HASHED_TAG_MAX_BYTES = 1024 * 1024;
 
 /** The media types of the files pages use; others are `application/octet-stream`. */
 const TYPES: Readonly<Record<string, string>> = {
@@ -124,8 +130,11 @@ const TYPES: Readonly<Record<string, string>> = {
 
 class HttpStaticImpl implements HttpStatic {
   private readonly _mounts: Mount[] = [];
-  /** Entity tags by `file:size:time`, so a file is hashed once until it changes. */
-  private readonly _tags = new Map<string, string>();
+  /**
+   * Entity tags by `file:size:time`, so a file is hashed once until it changes; the hash in flight
+   * is shared, so concurrent first requests of a file read it once.
+   */
+  private readonly _tags = new Map<string, Promise<string>>();
 
   serve(path: string, options: StaticOptions = {}): void {
     if (!PATH.test(path)) {
@@ -341,24 +350,39 @@ class HttpStaticImpl implements HttpStatic {
   }
 
   /**
-   * The strong entity tag of a file, hashed once per version of it as it is read, the same tag as
-   * `replyFinisher.tagOf` of its content.
+   * The strong entity tag of a file: up to `HASHED_TAG_MAX_BYTES`, hashed once per version of it as
+   * it is read, the same tag as `replyFinisher.tagOf` of its content; above it, its size and time.
    */
   private async _tagOf(found: Found): Promise<string> {
     const key = `${found.file}:${String(found.sizeBytes)}:${String(found.modifiedMs)}`;
     let tag = this._tags.get(key);
     if (tag === undefined) {
-      const hash = createHash('sha1');
-      for await (const chunk of createReadStream(found.file)) {
-        hash.update(chunk as Buffer);
+      if (found.sizeBytes > HASHED_TAG_MAX_BYTES) {
+        const time = Math.trunc(found.modifiedMs).toString(16);
+        return `"${found.sizeBytes.toString(16)}-${time}"`;
       }
-      tag = `"${hash.digest('base64url').slice(0, 27)}"`;
+      tag = this._hashOf(found.file);
       if (this._tags.size >= TAGS_SIZE) {
         this._tags.clear();
       }
       this._tags.set(key, tag);
+      // A file that cannot be read is tried again by the next request.
+      void tag.catch(() => {
+        if (this._tags.get(key) === tag) {
+          this._tags.delete(key);
+        }
+      });
     }
     return tag;
+  }
+
+  /** The SHA-1 of a file's bytes as an entity tag, read as a stream. */
+  private async _hashOf(file: string): Promise<string> {
+    const hash = createHash('sha1');
+    for await (const chunk of createReadStream(file)) {
+      hash.update(chunk as Buffer);
+    }
+    return `"${hash.digest('base64url').slice(0, 27)}"`;
   }
 }
 

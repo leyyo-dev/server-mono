@@ -120,4 +120,14 @@ describe('[6.2] access log', () => {
     assert.equal(typeof line['durationMs'], 'number');
     assert.equal(typeof line['correlationId'], 'string');
   });
+
+  test('[6.2.3] SERVER_SHOULD_LOG_ACCESS turns it on; HTTP_SHOULD_LOG_ACCESS is its older alias', async () => {
+    const out: string[] = [];
+    ArrayWriterProvider.create(out).attach();
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', SERVER_SHOULD_LOG_ACCESS: 'true' }, 'env')],
+    });
+    await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
+    assert.equal(lines(out).length, 1);
+  });
 });

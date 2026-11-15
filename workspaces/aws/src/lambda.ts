@@ -3,6 +3,7 @@ import {
   errorReply,
   HttpFunctionProvider,
   HttpServerSetup,
+  InvalidPathError,
   parseQuery,
   readBody,
   startFunction,
@@ -135,12 +136,24 @@ function headersOf(event: AwsLambdaEvent): Record<string, string> {
   return out;
 }
 
+/**
+ * A part of an ALB query, still URL-encoded; malformed percent-encoding is the client's mistake.
+ * @throws {InvalidPathError} 400 for a part that is not valid percent-encoding.
+ */
+function decodeQueryPart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    throw InvalidPathError.from(e);
+  }
+}
+
 function queryOf(event: AwsLambdaEvent): Record<string, string | readonly string[]> {
   if (isHttpEvent(event)) {
     return parseQuery(event.rawQueryString ?? '');
   }
   // ALB sends the query as it came, still URL-encoded; API Gateway decodes it.
-  const decode = event.requestContext?.elb === undefined ? (v: string) => v : decodeURIComponent;
+  const decode = event.requestContext?.elb === undefined ? (v: string) => v : decodeQueryPart;
   const multi = event.multiValueQueryStringParameters;
   if (multi !== undefined && multi !== null) {
     return Object.fromEntries(

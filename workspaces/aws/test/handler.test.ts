@@ -81,4 +81,15 @@ describe('[2.1] the Lambda handler', () => {
     );
     assert.equal(single.headers?.['Set-Cookie'], 'b=2');
   });
+
+  test('[2.1.4] an ALB query with malformed percent-encoding is 400, not 500', async () => {
+    const result = await handler(
+      rest({
+        queryStringParameters: { word: '%E0%A4%A' },
+        requestContext: { elb: { targetGroupArn: 'x' } },
+      }),
+    );
+    testMatch.like(result, { statusCode: 400 });
+    testMatch.like(JSON.parse(result.body), { name: 'leyyo.http.InvalidPathError' });
+  });
 });

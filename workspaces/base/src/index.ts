@@ -24,6 +24,7 @@ export {
   encodeStream,
   pipeStream,
   streamFormatOf,
+  type BufferLimits,
   type HttpReplyStream,
   type StreamFormat,
 } from './server/stream.ts';
@@ -45,6 +46,7 @@ export {
 } from './server/body-writer.ts';
 export { errorReply, type ErrorReplyOptions, localizeErrorReply } from './server/errors.ts';
 export { BodyTooLargeError } from './server/errors/body-too-large.error.ts';
+export { StreamBufferTimeoutError } from './server/errors/stream-buffer-timeout.error.ts';
 export { InvalidBodyError } from './server/errors/invalid-body.error.ts';
 export { InvalidPathError } from './server/errors/invalid-path.error.ts';
 export { RouteNotFoundError } from './server/errors/route-not-found.error.ts';
@@ -60,8 +62,7 @@ export {
 export { RouteMaintenanceError } from './server/errors/route-maintenance.error.ts';
 export { MaintenanceConfig } from './config/maintenance.config.ts';
 export { accessLog, type AccessLog } from './server/access-log.ts';
-export { AccessLogConfig } from './config/access-log.config.ts';
-export { BaggageConfig } from './config/baggage.config.ts';
+export { AccessLogConfig, BaggageConfig, ServerConfig } from './config/server.config.ts';
 export { httpServerMetrics, type HttpServerMetrics, type MetricFactory } from './server/metrics.ts';
 export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './server/memory.ts';
 export {

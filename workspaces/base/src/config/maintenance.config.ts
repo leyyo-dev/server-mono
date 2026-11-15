@@ -1,10 +1,11 @@
-import { Config, Field } from '@leyyo/core';
+import { Alias, Config, Field } from '@leyyo/core';
 
 /**
- * `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB`: whether the central application may turn routes off
- * through the hub; off by default, so its channels are not even listened to.
+ * `SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB`: whether the central application may turn routes off
+ * through the hub; off by default, so its channels are not even listened to. The older key
+ * `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` is still read when the new one is not set.
  */
-@Config('leyyo.http.MaintenanceConfig', { prefix: 'HTTP_MAINTENANCE' })
+@Config('leyyo.http.MaintenanceConfig', { prefix: 'SERVER_MAINTENANCE' })
 export class MaintenanceConfig {
-  @Field('boolean') canSwitchFromHub = false;
+  @Field('boolean') @Alias('HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB') canSwitchFromHub = false;
 }

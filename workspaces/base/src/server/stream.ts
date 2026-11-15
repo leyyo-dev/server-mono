@@ -2,6 +2,7 @@ import { Readable, pipeline, type Writable } from 'node:stream';
 import { logger } from '@leyyo/core';
 import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
+import { StreamBufferTimeoutError } from './errors/stream-buffer-timeout.error.ts';
 import type { HttpReply } from './provider.ts';
 
 /**
@@ -226,21 +227,57 @@ function logFailure(error: unknown): void {
   }
 }
 
+/** Limits of `bufferReply`. */
+export interface BufferLimits {
+  /**
+   * The longest time the stream is read; past it the stream is stopped and the answer is
+   * `StreamBufferTimeoutError` (504). Without it, or `0`, the stream is read to its end.
+   */
+  readonly timeoutMs?: number;
+}
+
 /**
  * A stream read to its end as one text answer, for platforms that cannot send an answer in parts
- * (function platforms, `dispatch`); a failing NDJSON stream answers its error instead.
+ * (function platforms, `dispatch`); a failing NDJSON stream answers its error instead, and one
+ * that does not end within `limits.timeoutMs` (an endless event stream) is stopped and answers
+ * `StreamBufferTimeoutError`.
  */
-export async function bufferReply(reply: HttpReply): Promise<HttpReply> {
+export async function bufferReply(reply: HttpReply, limits: BufferLimits = {}): Promise<HttpReply> {
   if (reply.stream === undefined) {
     return reply;
   }
   const parts: Uint8Array[] = [];
+  const timeoutMs = limits.timeoutMs ?? 0;
+  const iterator = reply.stream.chunks[Symbol.asyncIterator]();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late =
+    timeoutMs > 0
+      ? new Promise<'late'>((resolve) => {
+          timer = setTimeout(() => {
+            resolve('late');
+          }, timeoutMs);
+        })
+      : undefined;
   try {
-    for await (const chunk of reply.stream.chunks) {
+    for (;;) {
+      const next = iterator.next();
+      const step = late === undefined ? await next : await Promise.race([next, late]);
+      if (step === 'late') {
+        // The pending read settles when the stream stops; its outcome is not needed.
+        next.catch(() => undefined);
+        void Promise.resolve(iterator.return?.()).catch(() => undefined);
+        return errorReply(new StreamBufferTimeoutError({ timeoutMs }));
+      }
+      if (step.done === true) {
+        break;
+      }
+      const chunk = step.value;
       parts.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
     }
   } catch (e) {
     return errorReply(e);
+  } finally {
+    clearTimeout(timer);
   }
   const bytes = Buffer.concat(parts);
   return {

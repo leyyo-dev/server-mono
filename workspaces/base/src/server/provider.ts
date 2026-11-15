@@ -18,7 +18,7 @@ import {
   setupError,
 } from '@leyyo/core';
 import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
-import { BaggageConfig } from '../config/baggage.config.ts';
+import { ServerConfig } from '../config/server.config.ts';
 import type { BodyLimits } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
@@ -150,6 +150,11 @@ export interface HttpProviderRoute {
    * such as a GraphQL endpoint with uploads) takes files.
    */
   readonly acceptsUploads?: boolean;
+  /**
+   * Whether the route answers server-sent events (`@EventStream`): a platform that cannot send an
+   * answer in parts warns of it at mount. Unset: no.
+   */
+  readonly isEventStream?: boolean;
   handle(request: HttpRequest): Promise<HttpReply>;
 }
 
@@ -373,9 +378,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * `isBaggageTrusted`, else `SERVER_IS_BAGGAGE_TRUSTED`, else off.
    */
   get isBaggageTrusted(): boolean {
-    return (
-      this._isBaggageTrusted ?? (config.isLoaded && config.get(BaggageConfig).isBaggageTrusted)
-    );
+    return this._isBaggageTrusted ?? (config.isLoaded && config.get(ServerConfig).isBaggageTrusted);
   }
 
   /**
@@ -570,10 +573,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     const error = this._errorOf(thrown);
     const reply = this.finish(errorReply(error), request.headers.origin);
     if (reply.status >= 500) {
-      logger.named('leyyo.http.HttpServerProvider').error('an http request failed', {
+      logger.named('leyyo.http.HttpServerProvider').error('an http request failed', thrown, {
         provider: this.label,
         method: request.method,
-        cause: thrown,
       });
     }
     if (response.headersSent || response.writableEnded) {
