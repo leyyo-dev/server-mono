@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   ConflictError,
   ErrorDef,
@@ -9,7 +10,7 @@ import {
   provider,
   type DeveloperError,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { Get, Post } from '@leyyo/common-http';
 import {
   Controller,
@@ -109,63 +110,61 @@ function pages(): MemoryHttpProvider {
 const thrown = (fn: () => unknown): DeveloperError => testTool.errorOf(fn) as DeveloperError;
 
 describe('[1.1] pages', () => {
-  it('[1.1.1] the answer after @Output goes to the template under data, as HTML', async () => {
+  test('[1.1.1] the answer after @Output goes to the template under data, as HTML', async () => {
     const memory = pages();
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect([reply.status, reply.contentType, reply.body]).toEqual([
-      200,
-      'text/html; charset=utf-8',
-      '<h1>A &amp; B</h1>',
-    ]);
+    testMatch.same(
+      [reply.status, reply.contentType, reply.body],
+      [200, 'text/html; charset=utf-8', '<h1>A &amp; B</h1>'],
+    );
     const json = await memory.inject({ method: 'GET', path: '/orders/json' });
-    expect(json.body).toEqual({ title: 'J' });
+    testMatch.same(json.body, { title: 'J' });
   });
 
-  it('[1.1.2] an error is answered with the error page of the route or of the application; false is JSON', async () => {
+  test('[1.1.2] an error is answered with the error page of the route or of the application; false is JSON', async () => {
     httpRender.configure({ error: 'error' });
     const memory = pages();
     const locked = await memory.inject({ method: 'GET', path: '/orders/locked' });
-    expect([locked.status, locked.contentType, locked.body]).toEqual([
-      409,
-      'text/html; charset=utf-8',
-      '<h1>OrderLockedError</h1><p>Order 7 is locked</p>',
-    ]);
+    testMatch.same(
+      [locked.status, locked.contentType, locked.body],
+      [409, 'text/html; charset=utf-8', '<h1>OrderLockedError</h1><p>Order 7 is locked</p>'],
+    );
     const plain = await memory.inject({ method: 'GET', path: '/orders/plain' });
-    expect([plain.status, (plain.body as { name: string }).name]).toEqual([
-      409,
-      'OrderLockedError',
-    ]);
+    testMatch.same(
+      [plain.status, (plain.body as { name: string }).name],
+      [409, 'OrderLockedError'],
+    );
     const own = await memory.inject({ method: 'GET', path: '/orders/own' });
-    expect([own.status, own.body]).toEqual([409, '<p>own: OrderLockedError</p>']);
+    testMatch.same([own.status, own.body], [409, '<p>own: OrderLockedError</p>']);
   });
 
-  it('[1.1.3] without an error page, or when it fails, the plain page of Leyyo answers', async () => {
+  test('[1.1.3] without an error page, or when it fails, the plain page of Leyyo answers', async () => {
     const memory = pages();
     const locked = await memory.inject({
       method: 'GET',
       path: '/orders/locked',
       headers: { 'correlation-id': 'c-1' },
     });
-    expect([locked.status, locked.contentType]).toEqual([409, 'text/html; charset=utf-8']);
+    testMatch.same([locked.status, locked.contentType], [409, 'text/html; charset=utf-8']);
     const page = locked.body as string;
-    expect(page).toContain('<title>409 OrderLockedError</title>');
-    expect(page).toContain('<p>Order 7 is locked</p>');
-    expect(page).toContain('<small>OrderLockedError · c-1 · 20');
+    assert.ok(page.includes('<title>409 OrderLockedError</title>'));
+    assert.ok(page.includes('<p>Order 7 is locked</p>'));
+    assert.ok(page.includes('<small>OrderLockedError · c-1 · 20'));
     const odd = await memory.inject({ method: 'GET', path: '/orders/odd' });
-    expect(odd.body).toContain('<p>Order &lt;b&gt;&amp; is locked</p>');
+    assert.ok(String(odd.body).includes('<p>Order &lt;b&gt;&amp; is locked</p>'));
     httpRender.configure({ error: 'no-such-page' });
     const failed = await pages().inject({ method: 'GET', path: '/orders/locked' });
-    expect([failed.status, failed.body]).toEqual([409, expect.stringContaining('<h1>409</h1>')]);
+    testMatch.same([failed.status, failed.body], [409, testMatch.text('<h1>409</h1>')]);
   });
 
-  it('[1.1.4] a text answer cannot be shown; it is a developer error', async () => {
+  test('[1.1.4] a text answer cannot be shown; it is a developer error', async () => {
     const reply = await pages().inject({ method: 'GET', path: '/orders/text' });
-    expect(reply.status).toBe(500);
+    assert.equal(reply.status, 500);
   });
 });
 
 describe('[1.2] setup', () => {
-  it('[1.2.1] @Render needs @Output and never goes with @Download', () => {
+  test('[1.2.1] @Render needs @Output and never goes with @Download', () => {
     @Controller({ path: '/a' })
     class NoOutput {
       @Get('/x')
@@ -185,74 +184,77 @@ describe('[1.2] setup', () => {
       }
     }
     MemoryHttpProvider.create().attach();
-    expect(thrown(() => httpServer.mount({ controllers: [NoOutput] })).code).toBe(
+    assert.equal(
+      thrown(() => httpServer.mount({ controllers: [NoOutput] })).code,
       'leyyo.http.render.no-output',
     );
     httpServer.$testReset();
-    expect(thrown(() => httpServer.mount({ controllers: [WithDownload] })).code).toBe(
+    assert.equal(
+      thrown(() => httpServer.mount({ controllers: [WithDownload] })).code,
       'leyyo.http.render.with-download',
     );
   });
 
-  it('[1.2.2] a route without an engine attached stops the mount with a developer error', () => {
+  test('[1.2.2] a route without an engine attached stops the mount with a developer error', () => {
     MemoryHttpProvider.create().attach();
-    expect(() => httpServer.mount({ controllers: [OrderPages] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.http.render.no-engine' }),
+    assert.throws(
+      () => httpServer.mount({ controllers: [OrderPages] }),
+      testMatch.error({ code: 'leyyo.http.render.no-engine' }),
     );
   });
 
-  it('[1.2.3] of several engines, one is given by its name or as itself', async () => {
+  test('[1.2.3] of several engines, one is given by its name or as itself', async () => {
     const memory = MemoryHttpProvider.create().attach();
     TemplateMemory.create('plain').templates(TEMPLATES).attach();
     const fancy = TemplateMemory.create('fancy')
       .templates({ ...TEMPLATES, 'order-detail': '<h2>{{data.title}}</h2>' })
       .attach();
-    expect(() => httpServer.mount({ controllers: [OrderPages] })).toThrow(
-      expect.objectContaining({ code: 'leyyo.http.render.no-engine' }),
+    assert.throws(
+      () => httpServer.mount({ controllers: [OrderPages] }),
+      testMatch.error({ code: 'leyyo.http.render.no-engine' }),
     );
     httpServer.$testReset();
     httpRender.configure({ engine: fancy });
     httpServer.mount({ controllers: [OrderPages] });
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect(reply.body).toContain('<h2>');
+    assert.ok(String(reply.body).includes('<h2>'));
   });
 });
 
 describe('[1.3] maintenance', () => {
-  it('[1.3.1] without a maintenance page the error page answers, with 503 and Retry-After', async () => {
+  test('[1.3.1] without a maintenance page the error page answers, with 503 and Retry-After', async () => {
     const memory = pages();
     const until = new Date(Date.now() + 60_000).toISOString();
     httpMaintenance.$testApply('on', { path: '/orders/one', reason: 'upgrade', until });
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect([reply.status, reply.body]).toEqual([503, expect.stringContaining('<h1>503</h1>')]);
-    expect(reply.headers['Retry-After']).toBeDefined();
+    testMatch.same([reply.status, reply.body], [503, testMatch.text('<h1>503</h1>')]);
+    assert.notEqual(reply.headers['Retry-After'], undefined);
   });
 
-  it('[1.3.2] the maintenance template gets the reason and the end', async () => {
+  test('[1.3.2] the maintenance template gets the reason and the end', async () => {
     httpRender.configure({ maintenance: 'maintenance' });
     const memory = pages();
     const until = new Date(Date.now() + 60_000).toISOString();
     httpMaintenance.$testApply('on', { path: '/orders/one', reason: 'upgrade', until });
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect([reply.status, reply.body]).toEqual([503, `<p>upgrade until ${until}</p>`]);
+    testMatch.same([reply.status, reply.body], [503, `<p>upgrade until ${until}</p>`]);
     const locked = await memory.inject({ method: 'GET', path: '/orders/locked' });
-    expect([locked.status, locked.body]).toEqual([409, expect.stringContaining('<h1>409</h1>')]);
+    testMatch.same([locked.status, locked.body], [409, testMatch.text('<h1>409</h1>')]);
   });
 
-  it('[1.3.3] the page of the command wins on a @Render route; a JSON route stays JSON', async () => {
+  test('[1.3.3] the page of the command wins on a @Render route; a JSON route stays JSON', async () => {
     httpRender.configure({ maintenance: 'maintenance' });
     const memory = pages();
     httpMaintenance.$testApply('on', { path: '/orders/one', page: '<h1>Back soon</h1>' });
     httpMaintenance.$testApply('on', { path: '/orders/json', page: '<h1>Back soon</h1>' });
     const page = await memory.inject({ method: 'GET', path: '/orders/one' });
-    expect([page.status, page.contentType, page.body]).toEqual([
-      503,
-      'text/html; charset=utf-8',
-      '<h1>Back soon</h1>',
-    ]);
+    testMatch.same(
+      [page.status, page.contentType, page.body],
+      [503, 'text/html; charset=utf-8', '<h1>Back soon</h1>'],
+    );
     const json = await memory.inject({ method: 'GET', path: '/orders/json' });
-    expect(json.status).toBe(503);
-    expect(JSON.stringify(json.body)).not.toContain('Back soon');
+    assert.equal(json.status, 503);
+    assert.ok(!JSON.stringify(json.body).includes('Back soon'));
   });
 });
 
@@ -342,58 +344,57 @@ function more(): MemoryHttpProvider {
 }
 
 describe('[1.4] templates by answer, error pages by name or status, redirects', () => {
-  it('[1.4.1] the template is picked by the answer; a pick without a name is a developer error', async () => {
+  test('[1.4.1] the template is picked by the answer; a pick without a name is a developer error', async () => {
     const memory = more();
     const draft = await memory.inject({ method: 'GET', path: '/more/draft' });
-    expect([draft.status, draft.body]).toEqual([200, '<p>draft D</p>']);
+    testMatch.same([draft.status, draft.body], [200, '<p>draft D</p>']);
     const final = await memory.inject({ method: 'GET', path: '/more/final' });
-    expect([final.status, final.body]).toEqual([200, '<h1>F</h1>']);
+    testMatch.same([final.status, final.body], [200, '<h1>F</h1>']);
     const nameless = await memory.inject({ method: 'GET', path: '/more/nameless' });
-    expect(nameless.status).toBe(500);
+    assert.equal(nameless.status, 500);
   });
 
-  it('[1.4.2] an error page by the name of the error or a class it extends, before its status; the route over the application', async () => {
+  test('[1.4.2] an error page by the name of the error or a class it extends, before its status; the route over the application', async () => {
     httpRender.configure({
       error: 'error',
       errors: { NotFoundError: 'not-found', 404: 'any-404', OrderLockedError: 'conflict' },
     });
     const memory = more();
     const gone = await memory.inject({ method: 'GET', path: '/more/gone' });
-    expect([gone.status, gone.body]).toEqual([404, '<p>not found: OrderMissingError</p>']);
+    testMatch.same([gone.status, gone.body], [404, '<p>not found: OrderMissingError</p>']);
     const locked = await memory.inject({ method: 'GET', path: '/more/locked' });
-    expect([locked.status, locked.body]).toEqual([409, '<p>conflict Order 5 is locked</p>']);
+    testMatch.same([locked.status, locked.body], [409, '<p>conflict Order 5 is locked</p>']);
     // The route's 404 does not replace the application's name: a name wins over a status.
     const missing = await memory.inject({ method: 'GET', path: '/more/missing' });
-    expect(missing.body).toBe('<p>not found: OrderMissingError</p>');
+    assert.equal(missing.body, '<p>not found: OrderMissingError</p>');
     httpRender.configure({ error: 'error' });
     const own = await more().inject({ method: 'GET', path: '/more/missing' });
-    expect([own.status, own.body]).toEqual([404, '<p>own 404</p>']);
+    testMatch.same([own.status, own.body], [404, '<p>own 404</p>']);
     const plain = await more().inject({ method: 'GET', path: '/more/gone' });
-    expect(plain.body).toBe('<h1>OrderMissingError</h1><p>Order 4 is missing</p>');
+    assert.equal(plain.body, '<h1>OrderMissingError</h1><p>Order 4 is missing</p>');
   });
 
-  it('[1.4.3] an error page keyed by no error status or name stops the mount', () => {
+  test('[1.4.3] an error page keyed by no error status or name stops the mount', () => {
     httpRender.configure({ errors: { 200: 'error' } });
     MemoryHttpProvider.create().attach();
     TemplateMemory.create().templates(MORE_TEMPLATES).attach();
-    expect(thrown(() => httpServer.mount({ controllers: [MorePages] })).code).toBe(
+    assert.equal(
+      thrown(() => httpServer.mount({ controllers: [MorePages] })).code,
       'leyyo.http.render.invalid-error-page',
     );
   });
 
-  it('[1.4.4] a redirect renders no page; without one the page answers', async () => {
+  test('[1.4.4] a redirect renders no page; without one the page answers', async () => {
     const memory = more();
     const saved = await memory.inject({ method: 'POST', path: '/more/save', body: {} });
-    expect([saved.status, saved.headers['Location'], saved.body]).toEqual([
-      303,
-      '/more/final',
-      undefined,
-    ]);
+    testMatch.same(
+      [saved.status, saved.headers['Location'], saved.body],
+      [303, '/more/final', undefined],
+    );
     const other = await memory.inject({ method: 'POST', path: '/more/save', body: { title: 'x' } });
-    expect([other.status, other.contentType, other.body]).toEqual([
-      201,
-      'text/html; charset=utf-8',
-      '<h1>x</h1>',
-    ]);
+    testMatch.same(
+      [other.status, other.contentType, other.body],
+      [201, 'text/html; charset=utf-8', '<h1>x</h1>'],
+    );
   });
 });

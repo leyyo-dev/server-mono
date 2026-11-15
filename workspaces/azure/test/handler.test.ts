@@ -1,4 +1,6 @@
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import type * as AzureModule from '@azure/functions';
 import { lifecycle } from '@leyyo/core';
 import { AzureFunctionsProvider, azureFunctions } from '@leyyo/server-azure';
@@ -34,15 +36,15 @@ afterAll(async () => {
 });
 
 describe('[2.1] the Azure function', () => {
-  it('[2.1.1] registers one anonymous function for every method and path', () => {
-    expect(registered).toHaveLength(1);
-    expect(registered[0]?.[0]).toBe('leyyo-http');
-    expect(registered[0]?.[1]).toMatchObject({ route: '{*path}', authLevel: 'anonymous' });
-    expect(registered[0]?.[1]['methods']).toContain('OPTIONS');
-    expect(EchoController.name).toBe('EchoController');
+  test('[2.1.1] registers one anonymous function for every method and path', () => {
+    assert.equal(registered.length, 1);
+    assert.equal(registered[0]?.[0], 'leyyo-http');
+    testMatch.like(registered[0][1], { route: '{*path}', authLevel: 'anonymous' });
+    assert.ok((registered[0][1]['methods'] as unknown[]).includes('OPTIONS'));
+    assert.equal(EchoController.name, 'EchoController');
   });
 
-  it('[2.1.2] starts the application on the first call only; the invocation id correlates', async () => {
+  test('[2.1.2] starts the application on the first call only; the invocation id correlates', async () => {
     const handler = registered[0]?.[1]['handler'] as ReturnType<
       typeof AzureFunctionsProvider.handler
     >;
@@ -57,10 +59,10 @@ describe('[2.1] the Azure function', () => {
         new azureFunctions.InvocationContext({ invocationId: 'i-2' }),
       ),
     ]);
-    expect(lifecycle.state).toBe('running');
-    expect(start).toHaveBeenCalledTimes(1);
-    expect(first).toMatchObject({ status: 200, headers: { 'Correlation-Id': 'i-1' } });
-    expect(JSON.parse(first.body as string)).toEqual({ word: 'a' });
-    expect(second.headers).toMatchObject({ 'Correlation-Id': 'given-1' });
+    assert.equal(lifecycle.state, 'running');
+    assert.equal(start.mock.calls.length, 1);
+    testMatch.like(first, { status: 200, headers: { 'Correlation-Id': 'i-1' } });
+    testMatch.same(JSON.parse(first.body as string), { word: 'a' });
+    testMatch.like(second.headers, { 'Correlation-Id': 'given-1' });
   });
 });

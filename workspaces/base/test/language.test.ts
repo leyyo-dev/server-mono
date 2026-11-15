@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   callLanguage,
   config,
@@ -15,7 +16,7 @@ import {
   testResets,
   type HandlerContext,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
 import { texts } from '@leyyo/common-i18n';
 import { CallerLanguage } from '@leyyo/caller-language';
@@ -74,7 +75,7 @@ async function ask(
     path: '/orders',
     headers: { 'accept-language': header },
   });
-  expect(reply.status).toBe(200);
+  assert.equal(reply.status, 200);
   return { body: reply.body, language: reply.headers['Content-Language'] };
 }
 
@@ -103,32 +104,32 @@ afterEach(async () => {
 });
 
 describe('[7.1] the language policy end to end', () => {
-  it('[7.1.1] without @leyyo/i18n-locale a call carries two-letter languages only', async () => {
+  test('[7.1.1] without @leyyo/i18n-locale a call carries two-letter languages only', async () => {
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
-    expect(await ask(server, 'pt-BR')).toEqual({
+    testMatch.same(await ask(server, 'pt-BR'), {
       body: { language: 'pt', locale: 'pt' },
       language: 'pt',
     });
-    expect(await ask(server, 'zh-Hant-TW')).toMatchObject({ language: 'zh' });
-    expect(await ask(server, 'en-x-foo-bar')).toMatchObject({ language: 'en' });
-    expect((await ask(server, 'fil')).language).toBeUndefined();
+    testMatch.like(await ask(server, 'zh-Hant-TW'), { language: 'zh' });
+    testMatch.like(await ask(server, 'en-x-foo-bar'), { language: 'en' });
+    assert.equal((await ask(server, 'fil')).language, undefined);
   });
 
-  it('[7.1.2] with it regions, scripts, custom locales and aliases reach Content-Language', async () => {
+  test('[7.1.2] with it regions, scripts, custom locales and aliases reach Content-Language', async () => {
     locales.register('en-x-foo-bar', { parent: 'en', aliases: ['en-Foo-Bar'] });
     locales.attach();
     errorTexts.use(texts.errorSource);
-    expect(languagePolicy.isUsed).toBe(true);
+    assert.equal(languagePolicy.isUsed, true);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
-    expect(await ask(server, 'pt-br')).toEqual({
+    testMatch.same(await ask(server, 'pt-br'), {
       body: { language: 'pt', locale: 'pt-BR' },
       language: 'pt-BR',
     });
-    expect(await ask(server, 'zh-hant')).toMatchObject({ language: 'zh-Hant' });
-    expect(await ask(server, 'en-x-foo-bar')).toMatchObject({ language: 'en-x-foo-bar' });
-    expect(await ask(server, 'en-Foo-Bar, tr;q=0.5')).toEqual({
+    testMatch.like(await ask(server, 'zh-hant'), { language: 'zh-Hant' });
+    testMatch.like(await ask(server, 'en-x-foo-bar'), { language: 'en-x-foo-bar' });
+    testMatch.same(await ask(server, 'en-Foo-Bar, tr;q=0.5'), {
       body: { language: 'en', locale: 'en-x-foo-bar' },
       language: 'en-x-foo-bar',
     });
@@ -137,24 +138,24 @@ describe('[7.1] the language policy end to end', () => {
       path: '/orders/locked',
       headers: { 'accept-language': 'en-Foo-Bar' },
     });
-    expect(failed.status).toBe(409);
-    expect(failed.headers['Content-Language']).toBe('en-x-foo-bar');
-    expect(failed.body).toMatchObject({ message: 'Foo order 5 is locked' });
+    assert.equal(failed.status, 409);
+    assert.equal(failed.headers['Content-Language'], 'en-x-foo-bar');
+    testMatch.like(failed.body, { message: 'Foo order 5 is locked' });
   });
 
-  it('[7.1.3] an answer in the language of the call varies by Accept-Language', async () => {
+  test('[7.1.3] an answer in the language of the call varies by Accept-Language', async () => {
     errorTexts.use(texts.errorSource);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
     const headers = { 'accept-language': 'tr' };
     const ok = await server.inject({ method: 'GET', path: '/orders', headers });
-    expect(ok.headers['Content-Language']).toBe('tr');
-    expect(ok.headers['Vary']).toContain('Accept-Language');
+    assert.equal(ok.headers['Content-Language'], 'tr');
+    assert.ok(ok.headers['Vary']?.includes('Accept-Language'));
     const failed = await server.inject({ method: 'GET', path: '/orders/locked', headers });
-    expect(failed.headers['Content-Language']).toBeDefined();
-    expect(failed.headers['Vary']).toContain('Accept-Language');
+    assert.notEqual(failed.headers['Content-Language'], undefined);
+    assert.ok(failed.headers['Vary']?.includes('Accept-Language'));
     const own = await server.inject({ method: 'GET', path: '/orders/own', headers });
-    expect(own.headers['content-language']).toBe('de');
-    expect(own.headers['Content-Language']).toBeUndefined();
+    assert.equal(own.headers['content-language'], 'de');
+    assert.equal(own.headers['Content-Language'], undefined);
   });
 });

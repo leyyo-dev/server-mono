@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { DeveloperError, packageGuard } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 
@@ -17,24 +18,25 @@ export function guardSuite(
 ): void {
   const id = String(file);
   describe(`[${id}.1] one copy per process`, () => {
-    it(`[${id}.1.1] the key is set on globalThis under the shared symbol`, async () => {
+    test(`[${id}.1.1] the key is set on globalThis under the shared symbol`, async () => {
       await load();
-      expect((globalThis as Record<symbol, unknown>)[Symbol.for(`${packageName}/registry`)]).toBe(
+      assert.equal(
+        (globalThis as Record<symbol, unknown>)[Symbol.for(`${packageName}/registry`)],
         true,
       );
-      expect(packageGuard.has(packageName)).toBe(true);
+      assert.equal(packageGuard.has(packageName), true);
     });
 
-    it(`[${id}.1.2] importing the package again throws a duplicate-package error with its name`, async () => {
+    test(`[${id}.1.2] importing the package again throws a duplicate-package error with its name`, async () => {
       await load();
       vi.resetModules();
       for (const name of resets) {
         packageGuard.$testReset(name);
       }
       const error = await testTool.rejectionOf(load());
-      expect(error).toBeInstanceOf(DeveloperError);
-      expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
-      expect((error as DeveloperError).params['packageName']).toBe(packageName);
+      assert.ok(error instanceof DeveloperError);
+      assert.equal(error.code, 'leyyo.core.package.duplicate');
+      assert.equal(error.params['packageName'], packageName);
     });
   });
 }

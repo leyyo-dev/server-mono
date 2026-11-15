@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-azure",
-  "version": "4.1.66",
+  "version": "4.1.67",
   "description": "The Azure servers of the Leyyo platform: Azure Functions serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -63,7 +63,7 @@
   },
   "devDependencies": {
     "@leyyo/common-http": "^4.1.220",
-    "@leyyo/core": "^4.1.220",
+    "@leyyo/core": "^4.1.223",
     "@leyyo/server": "*"
   },
   "dependencies": {

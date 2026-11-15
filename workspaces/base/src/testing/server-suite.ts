@@ -3,7 +3,8 @@ import type { Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import {
   ConflictError,
   correlation,
@@ -16,7 +17,7 @@ import {
   provider,
   type DurationReport,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Body,
   contract,
@@ -437,24 +438,24 @@ export function serverSuite(
   });
 
   describe(`${id(1)} HTTP server provider`, () => {
-    it(`${id(1, 1)} reads path and query; a list is the items and pagination envelope`, async () => {
+    test(`${id(1, 1)} reads path and query; a list is the items and pagination envelope`, async () => {
       const one = await call('/orders/7');
-      expect(one.status).toBe(200);
-      expect(one.headers.get('content-type')).toContain('application/json');
-      expect(await one.json()).toEqual({ id: 7, title: 'one' });
+      assert.equal(one.status, 200);
+      assert.ok(one.headers.get('content-type')?.includes('application/json'));
+      testMatch.same(await one.json(), { id: 7, title: 'one' });
       const list = await call('/orders?limit=2');
-      expect(await list.json()).toEqual({
+      testMatch.same(await list.json(), {
         items: [
           { id: 1, title: 't' },
           { id: 2, title: 't' },
         ],
         pagination: { limit: 2, offset: 0, total: 3 },
       });
-      expect(list.headers.get('total-count')).toBeNull();
-      expect(list.headers.get('result-offset')).toBeNull();
+      assert.equal(list.headers.get('total-count'), null);
+      assert.equal(list.headers.get('result-offset'), null);
     });
 
-    it(`${id(1, 2)} reads a JSON body and headers; statuses and response headers follow the handler`, async () => {
+    test(`${id(1, 2)} reads a JSON body and headers; statuses and response headers follow the handler`, async () => {
       const created = await call('/orders', {
         method: 'POST',
         headers: {
@@ -464,32 +465,32 @@ export function serverSuite(
         },
         body: JSON.stringify({ title: 'new' }),
       });
-      expect(created.status).toBe(201);
-      expect(created.headers.get('content-language')).toBe('tr');
-      expect(created.headers.get('correlation-id')).toBe('suite-1');
-      expect(await created.json()).toEqual({ id: 9, title: 'new' });
+      assert.equal(created.status, 201);
+      assert.equal(created.headers.get('content-language'), 'tr');
+      assert.equal(created.headers.get('correlation-id'), 'suite-1');
+      testMatch.same(await created.json(), { id: 9, title: 'new' });
       const removed = await call('/orders/7', { method: 'DELETE' });
-      expect(removed.status).toBe(204);
-      expect(await removed.text()).toBe('');
+      assert.equal(removed.status, 204);
+      assert.equal(await removed.text(), '');
     });
 
-    it(`${id(1, 3)} errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
+    test(`${id(1, 3)} errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
       const locked = await call('/orders/13');
-      expect(locked.status).toBe(409);
+      assert.equal(locked.status, 409);
       const lockedBody = (await locked.json()) as Record<string, unknown>;
-      expect(lockedBody).toMatchObject({ name: 'OrderLockedError' });
+      testMatch.like(lockedBody, { name: 'OrderLockedError' });
       // The standard body: the time and the services next to the error.
-      expect(typeof lockedBody['time']).toBe('number');
-      expect(Array.isArray(lockedBody['services'])).toBe(true);
+      assert.equal(typeof lockedBody['time'], 'number');
+      assert.equal(Array.isArray(lockedBody['services']), true);
       const missing = await call('/nothing');
-      expect(missing.status).toBe(404);
-      expect(await missing.json()).toMatchObject({
+      assert.equal(missing.status, 404);
+      testMatch.like(await missing.json(), {
         name: 'leyyo.http.RouteNotFoundError',
       });
       // A server on a port writes the name as the status text (HTTP/1.1); a platform cannot.
       if (send === undefined) {
-        expect(locked.statusText).toBe('OrderLockedError');
-        expect(missing.statusText).toBe('leyyo.http.RouteNotFoundError');
+        assert.equal(locked.statusText, 'OrderLockedError');
+        assert.equal(missing.statusText, 'leyyo.http.RouteNotFoundError');
       }
       const post = (body: string) =>
         call('/orders', {
@@ -498,18 +499,18 @@ export function serverSuite(
           body,
         });
       const broken = await post('{"title":');
-      expect(broken.status).toBe(400);
+      assert.equal(broken.status, 400);
       if (options.isJsonRefusedByPlatform !== true) {
-        expect(await broken.json()).toMatchObject({ name: 'leyyo.http.InvalidBodyError' });
+        testMatch.like(await broken.json(), { name: 'leyyo.http.InvalidBodyError' });
       }
       const large = await post(JSON.stringify({ title: 'x'.repeat(500) }));
-      expect(large.status).toBe(413);
-      expect(await large.json()).toMatchObject({
+      assert.equal(large.status, 413);
+      testMatch.like(await large.json(), {
         name: 'leyyo.http.BodyTooLargeError',
       });
     });
 
-    it(`${id(1, 4)} takes multipart uploads with their form fields; limits are checked`, async () => {
+    test(`${id(1, 4)} takes multipart uploads with their form fields; limits are checked`, async () => {
       const send = (content: string, type: string) => {
         const form = new FormData();
         form.append('caption', 'front');
@@ -517,40 +518,40 @@ export function serverSuite(
         return call('/orders/1/avatar', { method: 'POST', body: form });
       };
       const ok = await send('png!', 'image/png');
-      expect(ok.status).toBe(202);
-      expect(await ok.json()).toEqual({ size: 4, caption: 'front', text: 'png!' });
-      expect((await send('x'.repeat(40), 'image/png')).status).toBe(413);
-      expect((await send('txt', 'text/plain')).status).toBe(422);
+      assert.equal(ok.status, 202);
+      testMatch.same(await ok.json(), { size: 4, caption: 'front', text: 'png!' });
+      assert.equal((await send('x'.repeat(40), 'image/png')).status, 413);
+      assert.equal((await send('txt', 'text/plain')).status, 422);
     });
 
-    it(`${id(1, 5)} answers text as it is when the handler sets its media type`, async () => {
+    test(`${id(1, 5)} answers text as it is when the handler sets its media type`, async () => {
       const text = await call('/orders/7/label');
-      expect(text.status).toBe(200);
-      expect(text.headers.get('content-type')).toContain('text/plain');
-      expect(text.headers.get('content-type')).toContain('version=0.0.4');
-      expect(await text.text()).toBe('order_label{id="7"} 1\n');
+      assert.equal(text.status, 200);
+      assert.ok(text.headers.get('content-type')?.includes('text/plain'));
+      assert.ok(text.headers.get('content-type')?.includes('version=0.0.4'));
+      assert.equal(await text.text(), 'order_label{id="7"} 1\n');
       const wrong = await call('/orders/13/label');
-      expect(wrong.status).toBe(500);
-      expect(wrong.headers.get('content-type')).toContain('application/json');
+      assert.equal(wrong.status, 500);
+      assert.ok(wrong.headers.get('content-type')?.includes('application/json'));
     });
 
-    it(`${id(1, 6)} reads and writes the correlation id under the configured header; off writes none`, async () => {
+    test(`${id(1, 6)} reads and writes the correlation id under the configured header; off writes none`, async () => {
       try {
         correlation.configure({ header: 'Request-Id' });
         const renamed = await call('/orders/2', { headers: { 'request-id': 'suite-2' } });
-        expect(renamed.headers.get('request-id')).toBe('suite-2');
-        expect(renamed.headers.get('correlation-id')).toBeNull();
+        assert.equal(renamed.headers.get('request-id'), 'suite-2');
+        assert.equal(renamed.headers.get('correlation-id'), null);
         correlation.configure({ isEnabled: false });
         const off = await call('/orders/2', { headers: { 'request-id': 'suite-3' } });
-        expect(off.status).toBe(200);
-        expect(off.headers.get('request-id')).toBeNull();
-        expect(off.headers.get('correlation-id')).toBeNull();
+        assert.equal(off.status, 200);
+        assert.equal(off.headers.get('request-id'), null);
+        assert.equal(off.headers.get('correlation-id'), null);
       } finally {
         correlation.$testReset();
       }
     });
 
-    it(`${id(1, 7)} reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
+    test(`${id(1, 7)} reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
       const noted = await call('/orders/4/notes', {
         method: 'POST',
         headers: {
@@ -559,21 +560,21 @@ export function serverSuite(
         },
         body: 'text=hello+world%21',
       });
-      expect(noted.status).toBe(200);
-      expect(await noted.json()).toEqual({ orderId: 4, text: 'hello world!', theme: 'dark' });
+      assert.equal(noted.status, 200);
+      testMatch.same(await noted.json(), { orderId: 4, text: 'hello world!', theme: 'dark' });
       const cookies = noted.headers.getSetCookie();
-      expect(cookies).toHaveLength(2);
-      expect(cookies[0]).toMatch(/^seen=4; Path=\/; HttpOnly; SameSite=Lax$/);
-      expect(cookies[1]).toMatch(/^flash=; Max-Age=0$/);
+      assert.equal(cookies.length, 2);
+      assert.match(cookies[0] ?? '', /^seen=4; Path=\/; HttpOnly; SameSite=Lax$/);
+      assert.match(cookies[1] ?? '', /^flash=; Max-Age=0$/);
       const large = await call('/orders/4/notes', {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: `text=${'x'.repeat(300)}`,
       });
-      expect(large.status).toBe(413);
+      assert.equal(large.status, 413);
     });
 
-    it(`${id(1, 8)} answers CORS preflights and writes CORS and security headers on every answer`, async () => {
+    test(`${id(1, 8)} answers CORS preflights and writes CORS and security headers on every answer`, async () => {
       const preflight = await call('/orders/2', {
         method: 'OPTIONS',
         headers: {
@@ -582,78 +583,80 @@ export function serverSuite(
           'access-control-request-headers': 'authorization',
         },
       });
-      expect(preflight.status).toBe(204);
-      expect(preflight.headers.get('access-control-allow-origin')).toBe(APP);
-      expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
-      expect(preflight.headers.get('access-control-allow-methods')).toContain('DELETE');
-      expect(preflight.headers.get('access-control-allow-headers')).toBe('authorization');
-      expect(preflight.headers.get('access-control-max-age')).toBe('600');
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), APP);
+      assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+      assert.ok(preflight.headers.get('access-control-allow-methods')?.includes('DELETE'));
+      assert.equal(preflight.headers.get('access-control-allow-headers'), 'authorization');
+      assert.equal(preflight.headers.get('access-control-max-age'), '600');
       const refused = await call('/orders/2', {
         method: 'OPTIONS',
         headers: { origin: 'https://evil.test', 'access-control-request-method': 'GET' },
       });
-      expect(refused.status).toBe(204);
-      expect(refused.headers.get('access-control-allow-origin')).toBeNull();
+      assert.equal(refused.status, 204);
+      assert.equal(refused.headers.get('access-control-allow-origin'), null);
       const one = await call('/orders/2', { headers: { origin: APP } });
-      expect(one.status).toBe(200);
-      expect(one.headers.get('access-control-allow-origin')).toBe(APP);
-      expect(one.headers.get('access-control-expose-headers')).toBe('Correlation-Id');
-      expect(one.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(one.headers.get('strict-transport-security')).toContain('max-age=');
+      assert.equal(one.status, 200);
+      assert.equal(one.headers.get('access-control-allow-origin'), APP);
+      assert.equal(one.headers.get('access-control-expose-headers'), 'Correlation-Id');
+      assert.equal(one.headers.get('x-content-type-options'), 'nosniff');
+      assert.ok(one.headers.get('strict-transport-security')?.includes('max-age='));
       const missing = await call('/nothing', { headers: { origin: APP } });
-      expect(missing.status).toBe(404);
-      expect(missing.headers.get('access-control-allow-origin')).toBe(APP);
-      expect(missing.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+      assert.equal(missing.status, 404);
+      assert.equal(missing.headers.get('access-control-allow-origin'), APP);
+      assert.equal(missing.headers.get('x-frame-options'), 'SAMEORIGIN');
     });
 
-    it(`${id(1, 10)} streams the items of an async iterable as NDJSON or as server-sent events`, async () => {
+    test(`${id(1, 10)} streams the items of an async iterable as NDJSON or as server-sent events`, async () => {
       const ndjson = await call('/orders/7/events');
-      expect(ndjson.status).toBe(200);
-      expect(ndjson.headers.get('content-type')).toContain('application/x-ndjson');
-      expect(await ndjson.text()).toBe('{"id":1,"title":"event 1"}\n{"id":2,"title":"event 2"}\n');
+      assert.equal(ndjson.status, 200);
+      assert.ok(ndjson.headers.get('content-type')?.includes('application/x-ndjson'));
+      assert.equal(await ndjson.text(), '{"id":1,"title":"event 1"}\n{"id":2,"title":"event 2"}\n');
       const sse = await call('/orders/7/events', { headers: { accept: 'text/event-stream' } });
-      expect(sse.headers.get('content-type')).toContain('text/event-stream');
-      expect(sse.headers.get('cache-control')).toBe('no-cache');
-      expect(await sse.text()).toBe(
+      assert.ok(sse.headers.get('content-type')?.includes('text/event-stream'));
+      assert.equal(sse.headers.get('cache-control'), 'no-cache');
+      assert.equal(
+        await sse.text(),
         'data: {"id":1,"title":"event 1"}\n\ndata: {"id":2,"title":"event 2"}\n\n',
       );
       const own = await call('/orders/14/events');
-      expect(own.headers.get('content-type')).toContain('text/event-stream');
+      assert.ok(own.headers.get('content-type')?.includes('text/event-stream'));
     });
 
-    it(`${id(1, 14)} an event stream route answers SSE with ids, its event name, retry and keep-alives`, async () => {
+    test(`${id(1, 14)} an event stream route answers SSE with ids, its event name, retry and keep-alives`, async () => {
       const feed = await call('/orders/7/feed');
-      expect(feed.headers.get('content-type')).toContain('text/event-stream');
+      assert.ok(feed.headers.get('content-type')?.includes('text/event-stream'));
       const text = await feed.text();
-      expect(text.startsWith('retry: 3000\n\n')).toBe(true);
-      expect(text).toContain('id: 1\nevent: order-changed\ndata: {"id":1,"title":"feed 1"}\n\n');
-      expect(text).toContain(': keep-alive\n\n');
-      expect(
+      assert.equal(text.startsWith('retry: 3000\n\n'), true);
+      assert.ok(text.includes('id: 1\nevent: order-changed\ndata: {"id":1,"title":"feed 1"}\n\n'));
+      assert.ok(text.includes(': keep-alive\n\n'));
+      assert.equal(
         text.endsWith('id: 2\nevent: order-changed\ndata: {"id":2,"title":"feed 2"}\n\n'),
-      ).toBe(true);
+        true,
+      );
       const again = await call('/orders/7/feed', { headers: { 'last-event-id': '1' } });
       const rest = await again.text();
-      expect(rest).not.toContain('"id":1');
-      expect(rest).toContain('id: 2\n');
+      assert.ok(!rest.includes('"id":1'));
+      assert.ok(rest.includes('id: 2\n'));
     });
 
-    it(`${id(1, 11)} a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {
+    test(`${id(1, 11)} a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {
       const sse = await call('/orders/13/events', { headers: { accept: 'text/event-stream' } });
       const text = await sse.text();
-      expect(text).toContain('data: {"id":1,"title":"event 1"}\n\n');
-      expect(text).toMatch(/event: error\ndata: \{"name":"OrderLockedError"/);
+      assert.ok(text.includes('data: {"id":1,"title":"event 1"}\n\n'));
+      assert.match(text, /event: error\ndata: \{"name":"OrderLockedError"/);
       if (send !== undefined) {
         // A platform that buffers the answer sends the error instead.
         const ndjson = await call('/orders/13/events');
-        expect(ndjson.status).toBe(409);
+        assert.equal(ndjson.status, 409);
         return;
       }
       const ndjson = await call('/orders/13/events');
-      expect(ndjson.status).toBe(200);
-      await expect(ndjson.text()).rejects.toThrow();
+      assert.equal(ndjson.status, 200);
+      await assert.rejects(ndjson.text());
     });
 
-    it(`${id(1, 12)} stops the handler's stream when the client goes away`, async () => {
+    test(`${id(1, 12)} stops the handler's stream when the client goes away`, async () => {
       if (send !== undefined) {
         // Buffering platforms read every item; an endless stream has no place there.
         return;
@@ -661,17 +664,17 @@ export function serverSuite(
       const abort = new AbortController();
       const res = await fetch(`${origin}/suite/orders/99/events`, { signal: abort.signal });
       const reader = res.body?.getReader();
-      expect((await reader?.read())?.done).toBe(false);
+      assert.equal((await reader?.read())?.done, false);
       abort.abort();
       await vi.waitFor(
         () => {
-          expect(endless.isStopped).toBe(true);
+          assert.equal(endless.isStopped, true);
         },
         { timeout: 1000, interval: 10 },
       );
     });
 
-    it(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
+    test(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
       const upgrade = {
         path: '/suite/echo',
         handle: (_request: unknown, socket: { end(text: string): void }) => {
@@ -681,110 +684,116 @@ export function serverSuite(
         },
       };
       if (!server.canUpgrade) {
-        expect(() => {
-          server.addUpgrade(upgrade);
-        }).toThrow(expect.objectContaining({ code: 'leyyo.http.upgrade-unsupported' }));
+        assert.throws(
+          () => {
+            server.addUpgrade(upgrade);
+          },
+          testMatch.error({ code: 'leyyo.http.upgrade-unsupported' }),
+        );
         return;
       }
       server.addUpgrade(upgrade);
-      expect(() => {
-        server.addUpgrade(upgrade);
-      }).toThrow(expect.objectContaining({ code: 'leyyo.http.duplicate-upgrade' }));
-      expect(await upgradeTo(origin, '/suite/echo')).toMatch(/^HTTP\/1\.1 101 /);
-      expect(await upgradeTo(origin, '/suite/other')).toMatch(/^HTTP\/1\.1 404 /);
+      assert.throws(
+        () => {
+          server.addUpgrade(upgrade);
+        },
+        testMatch.error({ code: 'leyyo.http.duplicate-upgrade' }),
+      );
+      assert.match(await upgradeTo(origin, '/suite/echo'), /^HTTP\/1\.1 101 /);
+      assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 
-    it(`${id(1, 13)} a body of an unknown media type reaches the handler as its bytes`, async () => {
+    test(`${id(1, 13)} a body of an unknown media type reaches the handler as its bytes`, async () => {
       const scanned = await call('/orders/scan', {
         method: 'POST',
         headers: { 'content-type': 'application/grpc-web+proto' },
         body: new Uint8Array([0, 0, 0, 0, 3, 1, 2, 3]),
       });
-      expect(scanned.status).toBe(200);
-      expect(await scanned.json()).toEqual({ size: 8, isBytes: true });
+      assert.equal(scanned.status, 200);
+      testMatch.same(await scanned.json(), { size: 8, isBytes: true });
     });
 
-    it(`${id(1, 15)} picks the version of a route by the media types and names it in the answer`, async () => {
+    test(`${id(1, 15)} picks the version of a route by the media types and names it in the answer`, async () => {
       const send = (headers: Record<string, string>): Promise<Response> =>
         call('/orders', { method: 'POST', headers, body: JSON.stringify({ title: 'v' }) });
       const one = await send({ 'content-type': 'application/json' });
-      expect(one.status).toBe(201);
-      expect(one.headers.get('content-type')).toBe('application/json; charset=utf-8');
-      expect(one.headers.get('vary')).toContain('Accept');
-      expect(await one.json()).toEqual({ id: 9, title: 'v' });
+      assert.equal(one.status, 201);
+      assert.equal(one.headers.get('content-type'), 'application/json; charset=utf-8');
+      assert.ok(one.headers.get('vary')?.includes('Accept'));
+      testMatch.same(await one.json(), { id: 9, title: 'v' });
       const two = await send({ 'content-type': 'application/json; version=2' });
-      expect(two.status).toBe(201);
-      expect(two.headers.get('content-type')).toBe('application/json; charset=utf-8; version=2');
-      expect(await two.json()).toEqual({ id: 2, title: 'v' });
+      assert.equal(two.status, 201);
+      assert.equal(two.headers.get('content-type'), 'application/json; charset=utf-8; version=2');
+      testMatch.same(await two.json(), { id: 2, title: 'v' });
       const accepted = await send({
         'content-type': 'application/json',
         accept: 'application/json; version=2',
       });
-      expect(await accepted.json()).toEqual({ id: 2, title: 'v' });
+      testMatch.same(await accepted.json(), { id: 2, title: 'v' });
       const unsupported = await send({ 'content-type': 'application/json; version=3' });
-      expect(unsupported.status).toBe(415);
+      assert.equal(unsupported.status, 415);
       const unacceptable = await call('/orders/1', {
         headers: { accept: 'application/json; version=3' },
       });
-      expect(unacceptable.status).toBe(406);
+      assert.equal(unacceptable.status, 406);
     });
 
-    it(`${id(1, 16)} a redirect answers its status and Location without a body`, async () => {
+    test(`${id(1, 16)} a redirect answers its status and Location without a body`, async () => {
       const paid = await call('/orders/7/pay', { method: 'POST', redirect: 'manual' });
-      expect(paid.status).toBe(303);
-      expect(paid.headers.get('location')).toBe('/suite/orders/7');
-      expect(await paid.text()).toBe('');
+      assert.equal(paid.status, 303);
+      assert.equal(paid.headers.get('location'), '/suite/orders/7');
+      assert.equal(await paid.text(), '');
     });
 
-    it(`${id(1, 17)} serves static files with their type, caching, ETag and 304`, async () => {
+    test(`${id(1, 17)} serves static files with their type, caching, ETag and 304`, async () => {
       const css = await call('/static/app.css', { headers: { origin: APP } });
-      expect(css.status).toBe(200);
-      expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
-      expect(css.headers.get('cache-control')).toBe('public, max-age=300');
-      expect(css.headers.get('accept-ranges')).toBe('bytes');
-      expect(css.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(css.headers.get('access-control-allow-origin')).toBe(APP);
-      expect(css.headers.get('last-modified')).not.toBeNull();
+      assert.equal(css.status, 200);
+      assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+      assert.equal(css.headers.get('cache-control'), 'public, max-age=300');
+      assert.equal(css.headers.get('accept-ranges'), 'bytes');
+      assert.equal(css.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(css.headers.get('access-control-allow-origin'), APP);
+      assert.notEqual(css.headers.get('last-modified'), null);
       const etag = css.headers.get('etag') ?? '';
-      expect(etag).toMatch(/^"[\w-]+"$/);
-      expect(await css.text()).toBe('body{color:red}');
+      assert.match(etag, /^"[\w-]+"$/);
+      assert.equal(await css.text(), 'body{color:red}');
       const again = await call('/static/app.css', { headers: { 'if-none-match': etag } });
-      expect(again.status).toBe(304);
-      expect(again.headers.get('etag')).toBe(etag);
-      expect(await again.text()).toBe('');
+      assert.equal(again.status, 304);
+      assert.equal(again.headers.get('etag'), etag);
+      assert.equal(await again.text(), '');
       const hashed = await call('/static/app.3f2a9c.js');
-      expect(hashed.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
-      expect(hashed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-      expect(await hashed.text()).toBe('run();');
+      assert.equal(hashed.headers.get('content-type'), 'text/javascript; charset=utf-8');
+      assert.equal(hashed.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+      assert.equal(await hashed.text(), 'run();');
       const head = await call('/static/docs/guide.txt', { method: 'HEAD' });
-      expect(head.status).toBe(200);
-      expect(head.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-      expect(head.headers.get('content-length')).toBe('10');
-      expect(await head.text()).toBe('');
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('content-type'), 'text/plain; charset=utf-8');
+      assert.equal(head.headers.get('content-length'), '10');
+      assert.equal(await head.text(), '');
     });
 
-    it(`${id(1, 18)} answers ranges of a static file (206, 416); If-Range of another version gets it all`, async () => {
+    test(`${id(1, 18)} answers ranges of a static file (206, 416); If-Range of another version gets it all`, async () => {
       const part = await call('/static/docs/guide.txt', { headers: { range: 'bytes=2-5' } });
-      expect(part.status).toBe(206);
-      expect(part.headers.get('content-range')).toBe('bytes 2-5/10');
-      expect(await part.text()).toBe('2345');
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
+      assert.equal(await part.text(), '2345');
       const tail = await call('/static/docs/guide.txt', { headers: { range: 'bytes=-3' } });
-      expect(tail.status).toBe(206);
-      expect(await tail.text()).toBe('789');
+      assert.equal(tail.status, 206);
+      assert.equal(await tail.text(), '789');
       const open = await call('/static/docs/guide.txt', { headers: { range: 'bytes=8-' } });
-      expect(await open.text()).toBe('89');
+      assert.equal(await open.text(), '89');
       const outside = await call('/static/docs/guide.txt', { headers: { range: 'bytes=20-' } });
-      expect(outside.status).toBe(416);
-      expect(outside.headers.get('content-range')).toBe('bytes */10');
-      expect(await outside.json()).toMatchObject({ name: 'leyyo.http.FileRangeError' });
+      assert.equal(outside.status, 416);
+      assert.equal(outside.headers.get('content-range'), 'bytes */10');
+      testMatch.like(await outside.json(), { name: 'leyyo.http.FileRangeError' });
       const stale = await call('/static/docs/guide.txt', {
         headers: { range: 'bytes=2-5', 'if-range': '"other"' },
       });
-      expect(stale.status).toBe(200);
-      expect(await stale.text()).toBe('0123456789');
+      assert.equal(stale.status, 200);
+      assert.equal(await stale.text(), '0123456789');
     });
 
-    it(`${id(1, 19)} never lists a folder, leaves the folder, shows a hidden file or takes a POST`, async () => {
+    test(`${id(1, 19)} never lists a folder, leaves the folder, shows a hidden file or takes a POST`, async () => {
       for (const missing of [
         '/static/sub',
         '/static/sub/',
@@ -795,50 +804,50 @@ export function serverSuite(
         '/static',
       ]) {
         const answer = await call(missing);
-        expect(answer.status, missing).toBe(404);
-        expect(await answer.json()).toMatchObject({ name: 'leyyo.http.RouteNotFoundError' });
+        assert.equal(answer.status, 404, missing);
+        testMatch.like(await answer.json(), { name: 'leyyo.http.RouteNotFoundError' });
       }
-      expect(await (await call('/static/sub/inner.txt')).text()).toBe('inner');
-      expect((await call('/static/app.css', { method: 'POST' })).status).toBe(404);
+      assert.equal(await (await call('/static/sub/inner.txt')).text(), 'inner');
+      assert.equal((await call('/static/app.css', { method: 'POST' })).status, 404);
     });
 
-    it(`${id(1, 20)} a path parameter that is not valid percent-encoding answers 400`, async () => {
+    test(`${id(1, 20)} a path parameter that is not valid percent-encoding answers 400`, async () => {
       const bad = await call('/orders/%E0%A4%A');
-      expect(bad.status).toBe(400);
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal(bad.status, 400);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 21)} a 404 never repeats the query of the request`, async () => {
+    test(`${id(1, 21)} a 404 never repeats the query of the request`, async () => {
       const missing = await call('/nothing?token=s3cret');
-      expect(missing.status).toBe(404);
+      assert.equal(missing.status, 404);
       const text = await missing.text();
-      expect(text).toContain('/suite/nothing');
-      expect(text).not.toContain('s3cret');
+      assert.ok(text.includes('/suite/nothing'));
+      assert.ok(!text.includes('s3cret'));
     });
 
-    it(`${id(1, 22)} the fields of a multipart form count against bodyLimitBytes`, async () => {
+    test(`${id(1, 22)} the fields of a multipart form count against bodyLimitBytes`, async () => {
       const form = new FormData();
       form.append('caption', 'x'.repeat(300));
       form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
       const large = await call('/orders/1/avatar', { method: 'POST', body: form });
-      expect(large.status).toBe(413);
+      assert.equal(large.status, 413);
     });
 
-    it(`${id(1, 23)} a header Node refuses to write answers 500, and the server goes on`, async () => {
+    test(`${id(1, 23)} a header Node refuses to write answers 500, and the server goes on`, async () => {
       if (send !== undefined) {
         // A platform writes no headers itself.
         return;
       }
       for (const orderId of [1, 2]) {
         const tag = await call(`/orders/${String(orderId)}/tag`);
-        expect(tag.status).toBe(500);
-        expect(tag.headers.get('order-tag')).toBeNull();
-        expect(tag.headers.get('injected')).toBeNull();
+        assert.equal(tag.status, 500);
+        assert.equal(tag.headers.get('order-tag'), null);
+        assert.equal(tag.headers.get('injected'), null);
       }
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 24)} a request target that is not a URL answers 400, and the server goes on`, async () => {
+    test(`${id(1, 24)} a request target that is not a URL answers 400, and the server goes on`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -847,16 +856,16 @@ export function serverSuite(
         origin,
         `GET http://[x/suite/orders/7 HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
       );
-      expect(head).toMatch(/^HTTP\/1\.1 4\d\d /);
+      assert.match(head, /^HTTP\/1\.1 4\d\d /);
       const upgrade = await rawRequest(
         origin,
         `GET http://[x/suite/echo HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
       );
-      expect(upgrade).toMatch(/^HTTP\/1\.1 400 /);
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.match(upgrade, /^HTTP\/1\.1 400 /);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 25)} a client that leaves mid-upload never stops the server`, async () => {
+    test(`${id(1, 25)} a client that leaves mid-upload never stops the server`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -877,20 +886,20 @@ export function serverSuite(
         socket.on('error', reject);
       });
       await testTool.settle(30);
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 26)} a static file that cannot be read answers 500`, async () => {
+    test(`${id(1, 26)} a static file that cannot be read answers 500`, async () => {
       if (send !== undefined || process.getuid?.() === 0) {
         // Root reads any file.
         return;
       }
       const locked = await call('/static/locked.txt');
-      expect(locked.status).toBe(500);
-      expect((await call('/static/app.css')).status).toBe(200);
+      assert.equal(locked.status, 500);
+      assert.equal((await call('/static/app.css')).status, 200);
     });
 
-    it(`${id(1, 28)} a client that resets a refused upgrade never stops the server`, async () => {
+    test(`${id(1, 28)} a client that resets a refused upgrade never stops the server`, async () => {
       if (send !== undefined || !server.canUpgrade) {
         return;
       }
@@ -902,10 +911,10 @@ export function serverSuite(
         );
       }
       await testTool.settle(30);
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 29)} the files of a multipart form together count against uploadLimitBytes`, async () => {
+    test(`${id(1, 29)} the files of a multipart form together count against uploadLimitBytes`, async () => {
       const form = new FormData();
       form.append('caption', 'front');
       form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
@@ -913,22 +922,22 @@ export function serverSuite(
         form.append(`extra${String(index)}`, new Blob(['x'.repeat(1000)]), 'x.bin');
       }
       const large = await call('/orders/1/avatar', { method: 'POST', body: form });
-      expect(large.status).toBe(413);
-      expect(await large.json()).toMatchObject({ name: 'leyyo.http.UploadTooLargeError' });
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal(large.status, 413);
+      testMatch.like(await large.json(), { name: 'leyyo.http.UploadTooLargeError' });
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 30)} a multipart form with more parts than the limit answers 413`, async () => {
+    test(`${id(1, 30)} a multipart form with more parts than the limit answers 413`, async () => {
       const form = new FormData();
       for (let index = 0; index < 1001; index++) {
         form.append('f', new Blob([]), 'e.bin');
       }
       const many = await call('/orders/1/avatar', { method: 'POST', body: form });
-      expect(many.status).toBe(413);
-      expect(await many.json()).toMatchObject({ name: 'leyyo.http.TooManyPartsError' });
+      assert.equal(many.status, 413);
+      testMatch.like(await many.json(), { name: 'leyyo.http.TooManyPartsError' });
     });
 
-    it(`${id(1, 31)} a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
+    test(`${id(1, 31)} a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
       if (send !== undefined) {
         // A function platform hands the whole body over before the route is known.
         return;
@@ -937,27 +946,27 @@ export function serverSuite(
       form.append('text', 'hi');
       form.append('file', new Blob(['x'.repeat(1000)]), 'x.bin');
       const large = await call('/orders/4/notes', { method: 'POST', body: form });
-      expect(large.status).toBe(413);
+      assert.equal(large.status, 413);
       const small = new FormData();
       small.append('text', 'hi');
-      expect((await call('/orders/4/notes', { method: 'POST', body: small })).status).toBe(200);
+      assert.equal((await call('/orders/4/notes', { method: 'POST', body: small })).status, 200);
     });
 
-    it(`${id(1, 32)} an unreadable path answers the standard error with the security headers, never a stack`, async () => {
+    test(`${id(1, 32)} an unreadable path answers the standard error with the security headers, never a stack`, async () => {
       const bad = await call('/orders/%E0%A4%A', { headers: { origin: APP } });
-      expect(bad.status).toBe(400);
+      assert.equal(bad.status, 400);
       if (options.isPathRefusedByPlatform === true) {
         return;
       }
-      expect(bad.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(bad.headers.get('access-control-allow-origin')).toBe(APP);
+      assert.equal(bad.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(bad.headers.get('access-control-allow-origin'), APP);
       const text = await bad.text();
-      expect(text).not.toContain('URIError');
-      expect(text).not.toContain('node_modules');
-      expect(JSON.parse(text)).toMatchObject({ name: 'leyyo.http.InvalidPathError' });
+      assert.ok(!text.includes('URIError'));
+      assert.ok(!text.includes('node_modules'));
+      testMatch.like(JSON.parse(text), { name: 'leyyo.http.InvalidPathError' });
     });
 
-    it(`${id(1, 33)} a target with empty, dot or backslash segments answers 400, upgrades too`, async () => {
+    test(`${id(1, 33)} a target with empty, dot or backslash segments answers 400, upgrades too`, async () => {
       if (send !== undefined) {
         // A URL of the Fetch API resolves these before the platform sees them.
         return;
@@ -977,16 +986,16 @@ export function serverSuite(
           origin,
           `GET ${target} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
         );
-        expect(head, target).toMatch(/^HTTP\/1\.1 400 /);
+        assert.match(head, /^HTTP\/1\.1 400 /, target);
       }
       if (server.canUpgrade) {
-        expect(await upgradeTo(origin, '/suite/x/../echo')).toMatch(/^HTTP\/1\.1 400 /);
-        expect(await upgradeTo(origin, '/suite/echo')).toMatch(/^HTTP\/1\.1 101 /);
+        assert.match(await upgradeTo(origin, '/suite/x/../echo'), /^HTTP\/1\.1 400 /);
+        assert.match(await upgradeTo(origin, '/suite/echo'), /^HTTP\/1\.1 101 /);
       }
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 34)} a stream whose client left before it was written is stopped`, async () => {
+    test(`${id(1, 34)} a stream whose client left before it was written is stopped`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -1010,7 +1019,7 @@ export function serverSuite(
       const startedCalls = (): number => late.calls;
       await vi.waitFor(
         () => {
-          expect(startedCalls()).toBe(calls + 1);
+          assert.equal(startedCalls(), calls + 1);
         },
         { timeout: 1000, interval: 5 },
       );
@@ -1018,47 +1027,50 @@ export function serverSuite(
       await pending;
       await vi.waitFor(
         () => {
-          expect(ended.some((target) => target.includes('late'))).toBe(true);
+          assert.equal(
+            ended.some((target) => target.includes('late')),
+            true,
+          );
         },
         { timeout: 1000, interval: 10 },
       );
-      expect((await call('/orders/7')).status).toBe(200);
+      assert.equal((await call('/orders/7')).status, 200);
     });
 
-    it(`${id(1, 35)} the server times out slow requests, headers and idle connections`, () => {
+    test(`${id(1, 35)} the server times out slow requests, headers and idle connections`, () => {
       const native = send === undefined ? options.nodeServer?.(server) : undefined;
       if (native === undefined) {
         return;
       }
-      expect(native.requestTimeout).toBe(120_000);
-      expect(native.headersTimeout).toBe(60_000);
-      expect(native.keepAliveTimeout).toBe(72_000);
+      assert.equal(native.requestTimeout, 120_000);
+      assert.equal(native.headersTimeout, 60_000);
+      assert.equal(native.keepAliveTimeout, 72_000);
     });
 
-    it(`${id(1, 36)} gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
+    test(`${id(1, 36)} gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
       const scanned = await call('/orders/scan', {
         method: 'POST',
         headers: { 'content-type': 'application/grpc-web+json' },
         body: new Uint8Array([0, 0, 0, 0, 2, 123, 125]),
       });
-      expect(scanned.status).toBe(200);
-      expect(await scanned.json()).toEqual({ size: 7, isBytes: true });
+      assert.equal(scanned.status, 200);
+      testMatch.same(await scanned.json(), { size: 7, isBytes: true });
     });
 
     // The last test: it closes the server.
-    it(`${id(1, 27)} close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
+    test(`${id(1, 27)} close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
       if (send !== undefined) {
         return;
       }
       endless.isStopped = false;
       const res = await fetch(`${origin}/suite/orders/99/events`);
       const reader = res.body?.getReader();
-      expect((await reader?.read())?.done).toBe(false);
+      assert.equal((await reader?.read())?.done, false);
       // An upgraded socket whose owner (a WebSocket server) has not closed it yet.
       const held = server.canUpgrade ? await holdUpgrade(server, origin) : undefined;
       const startedAt = Date.now();
       await httpServer.close();
-      expect(Date.now() - startedAt).toBeLessThan(3000);
+      assert.ok(Date.now() - startedAt < 3000);
       if (held !== undefined) {
         await held.closed;
       }
@@ -1066,7 +1078,7 @@ export function serverSuite(
       const isStopped = (): boolean => endless.isStopped;
       await vi.waitFor(
         () => {
-          expect(isStopped()).toBe(true);
+          assert.equal(isStopped(), true);
         },
         { timeout: 1000, interval: 10 },
       );
