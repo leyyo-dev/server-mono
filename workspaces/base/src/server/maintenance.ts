@@ -21,7 +21,10 @@ export interface HttpMaintenanceCommand {
   readonly path?: string;
   /** Why, in a few words; it goes into the answer's params. */
   readonly reason?: string;
-  /** When it ends, ISO 8601; the route is on again from then on, and `Retry-After` tells it. */
+  /**
+   * When it ends, ISO 8601; the route is on again from then on, and `Retry-After` tells it.
+   * @see ISO 8601
+   */
   readonly until?: string;
   /** Who sent it. */
   readonly by?: string;

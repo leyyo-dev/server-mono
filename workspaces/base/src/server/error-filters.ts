@@ -39,6 +39,7 @@ export type HttpErrorFilter = (errorCase: HttpErrorCase) => HttpReply | undefine
  * `params`, `items`, `time` and `services` follow as extension members.
  * `httpErrorFilters.add(problemJsonFilter)` for the application, `@ErrorFilter(problemJsonFilter)`
  * for a controller or a route.
+ * @see RFC 9457
  */
 export const problemJsonFilter: HttpErrorFilter = ({ standard, body }) => {
   const { name, message, correlation, ...rest } = body;

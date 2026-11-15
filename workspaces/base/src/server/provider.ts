@@ -156,6 +156,7 @@ export interface HttpProviderRoute {
 /**
  * A protocol upgrade on one path (a WebSocket server), handed on from Node's `upgrade` event of
  * the HTTP server, so the protocol shares the server's port.
+ * @see RFC 6455
  */
 export interface HttpUpgrade {
   /** The full path, context path included: `/orders-api/ws`. */

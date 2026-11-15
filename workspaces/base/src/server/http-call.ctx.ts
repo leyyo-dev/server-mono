@@ -2,7 +2,10 @@ import { defineAslRules } from '@leyyo/core';
 
 /** What the context knows about the running HTTP call. */
 export interface HttpCallFields {
-  /** The method, e.g. `GET` (OpenTelemetry `http.request.method`). */
+  /**
+   * The method, e.g. `GET` (OpenTelemetry `http.request.method`).
+   * @see OpenTelemetry Semantic Conventions
+   */
   readonly method: string;
   /** The route template, context path included, e.g. `/orders-api/orders/:orderId` (`http.route`). */
   readonly route: string;

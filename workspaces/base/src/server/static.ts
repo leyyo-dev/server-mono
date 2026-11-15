@@ -309,6 +309,7 @@ class HttpStaticImpl implements HttpStatic {
    * The range of `Range` (RFC 9110, one range of bytes); `undefined` for the whole file: no
    * `Range`, one that cannot be read or asks for several parts (the whole file answers them), or
    * an `If-Range` that names another version of the file.
+   * @see RFC 9110
    */
   private _rangeOf(
     headers: Readonly<Record<string, string>>,

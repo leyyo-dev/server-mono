@@ -53,6 +53,7 @@ export interface ReplyFinisher {
   /**
    * Whether `If-None-Match` names `etag` (or is `*`), by the weak comparison of RFC 9110: the
    * answer is then 304 without a body.
+   * @see RFC 9110
    */
   isFresh(ifNoneMatch: string | undefined, etag: string): boolean;
 }
