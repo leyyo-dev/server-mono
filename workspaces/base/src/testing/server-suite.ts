@@ -382,12 +382,30 @@ export function serverSuite(
 ): void {
   const id = (suite: number, test?: number): string =>
     `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
+  /**
+   * An answer of fetch with its body read at once, so its connection goes back to the client's
+   * pool: a body never read keeps the connection of undici (Node's fetch) busy, and a later call
+   * of the test may wait for it until the test times out. Streams (event-stream, ndjson) and HEAD
+   * answers stay as they are; their tests read them.
+   */
+  const read = async (res: Response): Promise<Response> => {
+    const type = res.headers.get('content-type') ?? '';
+    if (res.body === null || /event-stream|ndjson/.test(type)) {
+      return res;
+    }
+    const bytes = await res.arrayBuffer();
+    return new Response(bytes.byteLength === 0 ? null : bytes, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+  };
   let origin = '';
   let server: HttpServerProvider;
   let assets = '';
-  const call = (path: string, init?: RequestInit): Promise<Response> =>
+  const call = async (path: string, init?: RequestInit): Promise<Response> =>
     send === undefined
-      ? fetch(`${origin}/suite${path}`, init)
+      ? read(await fetch(`${origin}/suite${path}`, init))
       : send(server, new Request(`http://function.test/suite${path}`, init));
 
   beforeAll(async () => {
@@ -843,6 +861,8 @@ export function serverSuite(
         assert.equal(tag.status, 500);
         assert.equal(tag.headers.get('order-tag'), null);
         assert.equal(tag.headers.get('injected'), null);
+        // The standard error answer, never the framework's own with Node's message.
+        testMatch.like(await tag.json(), { name: 'InternalError' });
       }
       assert.equal((await call('/orders/7')).status, 200);
     });

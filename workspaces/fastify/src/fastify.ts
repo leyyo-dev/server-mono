@@ -18,11 +18,11 @@ import {
   MULTIPART_PARTS_LIMIT,
   MultipartForm,
   parseForm,
+  replyHeaders,
+  replyPayload,
   requestTarget,
   RouteNotFoundError,
   TooManyPartsError,
-  replyHeaders,
-  replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,
@@ -185,6 +185,14 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           : status !== undefined && status >= 400 && status < 500
             ? InvalidBodyError.from(error)
             : BaseError.cast(error);
+      // A header the handler set may be the failure itself (one Node refuses to write); the
+      // error answer starts clean, as on node:http (`answerFailure`).
+      for (const name of Object.keys(reply.getHeaders())) {
+        reply.removeHeader(name);
+      }
+      for (const name of reply.raw.getHeaderNames()) {
+        reply.raw.removeHeader(name);
+      }
       return write(reply, this.finish(errorReply(mapped), req.headers.origin));
     });
   }
