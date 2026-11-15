@@ -40,7 +40,9 @@ afterAll(() => {
   testServer?.close();
 });
 
-// The Functions Framework parses JSON first and answers a malformed body with its own 400.
+// The Functions Framework parses JSON first and answers a malformed body with its own 400; it
+// decodes the path itself too.
 serverSuite(1, (http) => GoogleFunctionsProvider.create().http(http).attach(), send, {
   isJsonRefusedByPlatform: true,
+  isPathRefusedByPlatform: true,
 });

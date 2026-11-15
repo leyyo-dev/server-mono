@@ -1,70 +1,7 @@
-import {
-  asl,
-  BadRequestError,
-  callLanguage,
-  ContentTooLargeError,
-  ErrorDef,
-  errorTexts,
-  NotFoundError,
-  toErrorResult,
-  UnprocessableContentError,
-} from '@leyyo/core';
+import { asl, callLanguage, errorTexts, toErrorResult } from '@leyyo/core';
 import { httpErrorFilters, type HttpErrorCase, type HttpErrorFilter } from './error-filters.ts';
 import type { HttpReply, HttpRequest } from './provider.ts';
-
-/** No route has the method and the path. */
-@ErrorDef({
-  message: 'No route for {{method}} {{path}}',
-  fqn: 'leyyo.http.RouteNotFoundError',
-})
-export class RouteNotFoundError extends NotFoundError {}
-
-/** The request body is larger than the server takes. */
-@ErrorDef({
-  message: 'The request body is larger than {{limitBytes}} bytes',
-  group: 'validation',
-  fqn: 'leyyo.http.BodyTooLargeError',
-})
-export class BodyTooLargeError extends ContentTooLargeError {}
-
-/** The request body is not valid JSON (or not a readable form). */
-@ErrorDef({
-  message: 'The request body cannot be read',
-  group: 'validation',
-  fqn: 'leyyo.http.InvalidBodyError',
-})
-export class InvalidBodyError extends BadRequestError {}
-
-/** The path of the request cannot be read: a malformed URL or percent-encoding. */
-@ErrorDef({
-  message: 'The request path cannot be read',
-  group: 'validation',
-  fqn: 'leyyo.http.InvalidPathError',
-})
-export class InvalidPathError extends BadRequestError {}
-
-/** A multipart form has more parts (fields and files) than the server takes. */
-@ErrorDef({
-  message: 'The form has more than {{limit}} parts',
-  group: 'validation',
-  fqn: 'leyyo.http.TooManyPartsError',
-})
-export class TooManyPartsError extends ContentTooLargeError {}
-
-/** An uploaded file is larger than its field takes. */
-@ErrorDef({
-  message: 'The file of {{field}} is larger than {{maxSizeBytes}} bytes',
-  group: 'validation',
-  fqn: 'leyyo.http.UploadTooLargeError',
-})
-export class UploadTooLargeError extends ContentTooLargeError {}
-
-/** An uploaded file has a media type its field does not take. */
-@ErrorDef({
-  message: 'The file of {{field}} must be one of {{types}}',
-  fqn: 'leyyo.http.UploadTypeError',
-})
-export class UploadTypeError extends UnprocessableContentError {}
+import { varyHeader } from './vary.ts';
 
 /** Where an error is answered. */
 export interface ErrorReplyOptions {
@@ -115,13 +52,20 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
 }
 /**
  * An error reply with `Content-Language` when the process has error texts: the core wrote its
- * message, and its items', in the language of the call (`toErrorResult`). A hidden 5xx
- * (`InternalError`) has no text of the call and stays as it is.
+ * message, and its items', in the language of the call (`toErrorResult`); `Vary` names
+ * `Accept-Language`, so a cache keeps an answer per language. A hidden 5xx (`InternalError`) has
+ * no text of the call and stays as it is.
  */
 export function localizeErrorReply(reply: HttpReply): HttpReply {
   const name = (reply.body as { name?: unknown } | undefined)?.name;
   if (name === 'InternalError' || errorTexts.source === undefined) {
     return reply;
   }
-  return { ...reply, headers: { ...reply.headers, 'Content-Language': callLanguage.locale } };
+  return {
+    ...reply,
+    headers: varyHeader.add(
+      { ...reply.headers, 'Content-Language': callLanguage.locale },
+      'Accept-Language',
+    ),
+  };
 }

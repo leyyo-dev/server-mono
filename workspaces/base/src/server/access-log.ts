@@ -1,15 +1,6 @@
-import { Config, config, correlation, Field, logger } from '@leyyo/core';
+import { config, correlation, logger } from '@leyyo/core';
+import { AccessLogConfig } from '../config/access-log.config.ts';
 import type { HttpReply, HttpRequest } from './provider.ts';
-
-/**
- * `HTTP_SHOULD_LOG_ACCESS`: whether the server writes an access log line per answered request;
- * off by default, as what stands in front of the service (an Ingress, a gateway, a load balancer)
- * often writes one already.
- */
-@Config('leyyo.http.AccessLogConfig', { prefix: 'HTTP' })
-export class AccessLogConfig {
-  @Field('boolean') shouldLogAccess = false;
-}
 
 /** Writes the access log of the HTTP server: one `info` line of `leyyo.http.Access` per request. */
 export interface AccessLog {

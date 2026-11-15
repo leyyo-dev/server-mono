@@ -1,5 +1,6 @@
 import { lifecycle } from '@leyyo/core';
-import { errorReply, RouteNotFoundError } from './errors.ts';
+import { errorReply } from './errors.ts';
+import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import {
   HttpServerProvider,
   type HttpAddress,
@@ -7,6 +8,7 @@ import {
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
+import { requestTarget } from './request-target.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply } from './stream.ts';
 
@@ -41,7 +43,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   /**
    * Answers one request through the routes, with the security and CORS headers; a preflight
    * when CORS is on; a static file (`httpStatic`) or 404 when no route matches; 400 for a path
-   * parameter that is not valid percent-encoding.
+   * parameter that is not valid percent-encoding and for a path `requestTarget` refuses.
    */
   async dispatch(request: FunctionRequest): Promise<HttpReply> {
     const preflight = this.preflight(request.method, request.headers);
@@ -50,6 +52,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     }
     let found: RouteMatch | undefined;
     try {
+      requestTarget.check(request.path);
       found = this._router.match(request.method, request.path);
     } catch (e) {
       return this.finish(errorReply(e), request.headers['origin']);

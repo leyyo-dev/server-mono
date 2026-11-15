@@ -1,17 +1,12 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
-import {
-  DeveloperError,
-  ErrorDef,
-  packageAssets,
-  RangeNotSatisfiableError,
-  testResets,
-} from '@leyyo/core';
+import { DeveloperError, packageAssets, testResets } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import type { HttpReply } from './provider.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
+import { FileRangeError } from './errors/file-range.error.ts';
 
 /** How a folder of static files is served (`httpStatic.serve`). */
 export interface StaticOptions {
@@ -65,13 +60,6 @@ export interface HttpStatic {
   /** Forgets the served folders. Only for tests. */
   $testReset(): void;
 }
-
-/** A range that is outside the file. */
-@ErrorDef({
-  message: 'The range {{range}} is outside the file of {{sizeBytes}} bytes',
-  fqn: 'leyyo.http.FileRangeError',
-})
-export class FileRangeError extends RangeNotSatisfiableError {}
 
 /** A served folder. */
 interface Mount {

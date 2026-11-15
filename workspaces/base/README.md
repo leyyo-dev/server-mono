@@ -105,7 +105,11 @@ text (an NDJSON failure answers its error instead).
 Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
 field is a list); multipart forms within `uploadLimitBytes` (files and fields together; the fields
 together within `bodyLimitBytes`, at most 1000 parts), and reading stops at once when a limit is
-passed (413). `@Cookie('SessionId')` reads a field
+passed (413). A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
+only, so no large form is buffered before its checks run; a route a package adds
+(`httpServer.addRoute`) takes uploads unless it says `acceptsUploads: false`. Form fields are always
+own properties of the body: a field named `__proto__` or `toString` never reaches its prototype.
+`@Cookie('SessionId')` reads a field
 from the `Cookie` header; a handler sets cookies with
 `ctx.find(HTTP_RESPONSE)?.setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`,
 each sent as a `Set-Cookie` header of its own.
@@ -149,11 +153,26 @@ invoice(input: InvoiceNoDto): Promise<Invoice> { ... }
 ```
 
 A body sent as a file (`application/octet-stream`, `application/pdf`, any type that is not text,
-JSON, XML or a form) reaches the handler as bytes (`Uint8Array`).
+JSON, XML or a form) reaches the handler as bytes (`Uint8Array`); so do gRPC and gRPC-Web bodies
+(`application/grpc*`, `application/grpc-web+json` too), which are framed.
+
+The target of a request is checked the same way on every provider before its route is looked up
+(`requestTarget`): a path with an empty segment (`//`), a backslash or a dot segment (`.`, `..`,
+also as `%2e`) is answered with 400 (`leyyo.http.InvalidPathError`), protocol upgrades too.
+`node:http` would resolve such a path (`/x/%2e%2e/leyyo/metrics` is `/leyyo/metrics` there) and
+Express and Fastify would not, so a rule of a gateway in front could be passed around.
+
+The servers on `node:http` (node, express, fastify) share their timeouts, options of `.http(...)`:
+`requestTimeoutMs` (300 seconds by default; the whole request, a slow upload included),
+`headersTimeoutMs` (60 seconds; at most `requestTimeoutMs`) and `keepAliveTimeoutMs` (72 seconds,
+longer than the idle timeout of a load balancer in front), so a client that sends a byte now and
+then (slowloris) cannot hold a connection.
 
 `drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
 requests, then stops the streams still open (`return()` of the handler's iterator) and closes every
-connection, so an endless stream (server-sent events) never keeps the process from stopping.
+connection, upgraded sockets (WebSocket) included that their server has not closed yet, so an
+endless stream (server-sent events) or a WebSocket server that drains later never keeps the
+process from stopping.
 
 Three options act on an answer after the handler (all off by default):
 
@@ -225,7 +244,9 @@ set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself
 application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))`.
 The items of a `MultipleError` are localized one by one, and such answers carry `Content-Language`:
 the locale of the call (`callLanguage.locale`). A success answer of a call whose middleware set a
-language carries it too, unless the handler set its own `Content-Language`. The tag is the one the
+language carries it too, unless the handler set its own `Content-Language` (in any case of the
+name). An answer with the call's `Content-Language` names `Accept-Language` in `Vary`, so a cache
+keeps one answer per language. The tag is the one the
 language policy of leyyo/core accepted (`languagePolicy`): the language (`pt`) by default, the full
 locale (`pt-BR`, `zh-Hant`, `en-x-foo-bar`) once `@leyyo/i18n-locale` is attached.
 Without error texts the message is the error's own; 5xx messages stay hidden either way. Errors
@@ -275,7 +296,7 @@ const lockedAs423: HttpErrorFilter = ({ error, standard }) =>
 class OrderController extends OrderApi { ... }
 ```
 
-The central application may turn routes off for maintenance through the hub (leyyo/common-mono `docs/hooks.md`, section 8), when `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB=true` (off by default). A command names routes by `controller` (FQN), `method` and `path` (the template, context path included); a field left out matches every route, and `service` and `pod` narrow it. A route that is off answers 503 `leyyo.http.RouteMaintenanceError` with `reason` and `until` in its params (shown, not hidden like other 5xx) and `Retry-After` when the end is known; it is on again at `until` or with `http.maintenance-off`. Leyyo's own routes (the probes, the metrics) are never turned off. `httpMaintenance.find(route)` tells whether a route is off.
+The central application may turn routes off for maintenance through the hub (leyyo/common-mono `docs/hooks.md`, section 8), when `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB=true` (off by default). A command names routes by `controller` (FQN), `method` and `path` (the template, context path included); a field left out matches every route, and `service` and `pod` narrow it. A route that is off answers 503 `leyyo.http.RouteMaintenanceError` with `reason` and `until` in its params (shown, not hidden like other 5xx) and `Retry-After` when the end is known; it is on again at `until` or with `http.maintenance-off`. Leyyo's own routes (the probes, the metrics) are never turned off. `httpMaintenance.find(route)` tells whether a route is off. Commands come from outside, so they are bounded: those whose `until` passed are dropped when the next one comes, at most 1,000 are kept (the oldest go, with a warning), and a command whose `page` is longer than 64 KiB is refused.
 
 Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/hooks.md`, section 9): `http.endpoint-declared` when it is mounted, `http.endpoint-observed` at its first call, with its method and path template; metadata only.
 
@@ -287,4 +308,4 @@ service behind the gateway, whose callers are other services, turns it on with
 `.http({ isBaggageTrusted: true })` or `SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins). The
 trace context (`traceparent`) is read either way, so traces still link.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable) or read with `bufferReply(reply)`. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable; a writable gone already stops the stream instead) or read with `bufferReply(reply)`. A provider on `node:http` calls `this.applyTimeouts(server)` once, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

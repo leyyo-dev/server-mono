@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
-import multipart from '@fastify/multipart';
+import multipart, { type MultipartFile } from '@fastify/multipart';
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -8,21 +8,25 @@ import Fastify, {
   type FastifyServerOptions,
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
-import type { HttpFile } from '@leyyo/common-http';
 import {
   BodyTooLargeError,
   errorReply,
   HttpServerProvider,
   HttpServerSetup,
   InvalidBodyError,
+  InvalidPathError,
+  MULTIPART_PARTS_LIMIT,
+  MultipartForm,
   parseForm,
+  requestTarget,
   RouteNotFoundError,
-  UploadTooLargeError,
+  TooManyPartsError,
   replyHeaders,
   replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,
+  type BodyLimits,
   type HttpServerSetupOptions,
   type ReadBody,
 } from '@leyyo/server';
@@ -34,7 +38,10 @@ export interface FastifySetupOptions extends HttpServerSetupOptions {
 
 /** The setup of `FastifyProvider`. */
 export class FastifySetup extends HttpServerSetup<FastifyProvider, FastifySetupOptions> {
-  /** Fastify's own options; `bodyLimit` is Leyyo's (`bodyLimitBytes`) and is overridden. */
+  /**
+   * Fastify's own options; `bodyLimit` is Leyyo's (`bodyLimitBytes`) and is overridden.
+   * `requestTimeout` and `keepAliveTimeout` win over the timeouts of `.http(...)`.
+   */
   fastify(options: FastifyServerOptions): this {
     return this.set('fastify', options);
   }
@@ -63,15 +70,29 @@ function statusOf(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
+/** The code of an error Fastify or `@fastify/multipart` raised (`FST_PARTS_LIMIT`). */
+function codeOf(error: unknown): unknown {
+  return (error as { code?: unknown } | undefined)?.code;
+}
+
+/** The limit errors of `@fastify/multipart` that count the parts of a form. */
+const PARTS_LIMITS: ReadonlySet<unknown> = new Set([
+  'FST_PARTS_LIMIT',
+  'FST_FILES_LIMIT',
+  'FST_FIELDS_LIMIT',
+]);
+
 /**
  * Serves the routes of `@leyyo/server` with Fastify: `FastifyProvider.create().fastify({ ... })
  * .http({ port, contextPath }).attach()`. Fastify parses JSON bodies within `bodyLimitBytes`;
  * multipart forms go through `@fastify/multipart` within `uploadLimitBytes`; `native` is the
- * Fastify instance. The fields of a multipart form together stay within `bodyLimitBytes`.
+ * Fastify instance. The fields of a multipart form together stay within `bodyLimitBytes`, its
+ * fields and files together within `uploadLimitBytes` (`bodyLimitBytes` on a route without
+ * uploads), as `readBody` keeps them on the other providers.
  */
 export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   readonly native: FastifyInstance;
-  override readonly supportsUpgrade = true;
+  override readonly canUpgrade = true;
 
   /** The setup of a Fastify server: `.fastify(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): FastifySetup {
@@ -89,12 +110,32 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           bodyLimitBytes: this.bodyLimitBytes,
         });
     }
-    this.native = Fastify({ ...options.fastify, bodyLimit: this.bodyLimitBytes });
+    const { requestTimeoutMs, keepAliveTimeoutMs, headersTimeoutMs } = this.timeouts;
+    this.native = Fastify({
+      requestTimeout: requestTimeoutMs,
+      keepAliveTimeout: keepAliveTimeoutMs,
+      // A URL Fastify cannot read answers like every other failure, with the leyyo headers.
+      frameworkErrors: (error, req, reply) => {
+        const mapped =
+          codeOf(error) === 'FST_ERR_BAD_URL'
+            ? InvalidPathError.from(error)
+            : BaseError.cast(error);
+        void write(reply, this.finish(errorReply(mapped), req.headers.origin));
+      },
+      ...options.fastify,
+      bodyLimit: this.bodyLimitBytes,
+    });
+    this.native.server.headersTimeout = headersTimeoutMs;
     this.native.server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });
     void this.native.register(multipart, {
-      limits: { fileSize: this.uploadLimitBytes, fieldSize: this.bodyLimitBytes },
+      limits: {
+        fileSize: this.uploadLimitBytes,
+        fieldSize: this.bodyLimitBytes,
+        fields: MULTIPART_PARTS_LIMIT,
+        parts: MULTIPART_PARTS_LIMIT,
+      },
     });
     // Any other body (a file, gRPC-Web) comes as its bytes, as `readBody` gives it on the others.
     this.native.addContentTypeParser(
@@ -112,6 +153,12 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
       },
     );
     this.native.addHook('onRequest', async (req, reply) => {
+      // Fastify reads `//`, dot segments and backslashes otherwise than node:http; refused alike.
+      try {
+        requestTarget.check(req.raw.url ?? '/');
+      } catch (e) {
+        return write(reply, this.finish(errorReply(e), req.headers.origin));
+      }
       const preflight = this.preflight(req.method, req.headers);
       if (preflight !== undefined) {
         return write(reply, preflight);
@@ -150,7 +197,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
       handler: async (req, reply) => {
         let read: ReadBody;
         try {
-          read = await this._read(req);
+          read = await this._read(req, this.bodyLimitsOf(route));
         } catch (e) {
           return write(reply, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
         }
@@ -183,47 +230,70 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
     });
   }
 
-  private async _read(req: FastifyRequest): Promise<ReadBody> {
+  /**
+   * The body of a request: Fastify's parsed body, or a multipart form read through
+   * `MultipartForm` within `limits`, so it is refused as on the other providers.
+   * @throws {BodyTooLargeError} 413, {UploadTooLargeError} 413, {TooManyPartsError} 413,
+   * {InvalidBodyError} 400.
+   */
+  private async _read(req: FastifyRequest, limits: BodyLimits): Promise<ReadBody> {
     if (!req.isMultipart()) {
       return { body: req.body, files: {} };
     }
-    const fields: Record<string, unknown> = {};
-    const files: Record<string, HttpFile[]> = {};
-    // The fields together stay within `bodyLimitBytes`, as `readBody` keeps them on the others.
-    let fieldBytes = 0;
-    for await (const part of req.parts()) {
-      if (part.type === 'file') {
-        let content: Buffer;
-        try {
-          content = await part.toBuffer();
-        } catch (e) {
-          throw UploadTooLargeError.from(e, {
-            field: part.fieldname,
-            maxSizeBytes: this.uploadLimitBytes,
-          });
+    const form = new MultipartForm(limits);
+    try {
+      for await (const part of req.parts({ limits: { fileSize: limits.uploadLimitBytes } })) {
+        if (part.type === 'file') {
+          form.addFile(part.fieldname, await this._file(form, part));
+        } else {
+          // A JSON field comes parsed; its text is what it took.
+          const text =
+            typeof part.value === 'string'
+              ? part.value
+              : part.value === undefined
+                ? ''
+                : JSON.stringify(part.value);
+          form.addField(part.fieldname, part.value, text, part.valueTruncated);
         }
-        (files[part.fieldname] ??= []).push(
-          new File([new Uint8Array(content)], part.filename, { type: part.mimetype }),
-        );
-      } else {
-        // A JSON field comes parsed; its text is what it took.
-        const text =
-          typeof part.value === 'string'
-            ? part.value
-            : part.value === undefined
-              ? ''
-              : JSON.stringify(part.value);
-        fieldBytes += Buffer.byteLength(part.fieldname) + Buffer.byteLength(text);
-        if (part.valueTruncated || fieldBytes > this.bodyLimitBytes) {
-          throw new BodyTooLargeError({ limitBytes: this.bodyLimitBytes });
-        }
-        const known = fields[part.fieldname];
-        fields[part.fieldname] =
-          known === undefined
-            ? part.value
-            : [...(Array.isArray(known) ? (known as unknown[]) : [known]), part.value];
       }
+    } catch (e) {
+      throw this._formError(e, form);
     }
-    return { body: fields, files };
+    return form.read;
+  }
+
+  /** A file of a form, counted chunk by chunk as it is read, never buffered past the limit. */
+  private async _file(form: MultipartForm, part: MultipartFile): Promise<File> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of part.file as AsyncIterable<Buffer>) {
+      form.countFile(part.fieldname, chunk.length);
+      chunks.push(chunk);
+    }
+    if (part.file.truncated) {
+      throw form.tooLarge(part.fieldname);
+    }
+    return new File([new Uint8Array(Buffer.concat(chunks))], part.filename, {
+      type: part.mimetype,
+    });
+  }
+
+  /**
+   * The error of a form that could not be read: the limits' own (`MultipartForm`), the part limits
+   * and the file size of `@fastify/multipart` as on the other providers, anything else (a client
+   * gone mid-upload, a malformed form) 400.
+   */
+  private _formError(error: unknown, form: MultipartForm): BaseError {
+    if (error instanceof BaseError) {
+      return error;
+    }
+    const code = codeOf(error);
+    if (PARTS_LIMITS.has(code)) {
+      return TooManyPartsError.from(error, { limit: MULTIPART_PARTS_LIMIT });
+    }
+    if (code === 'FST_REQ_FILE_TOO_LARGE') {
+      const field = (error as { part?: { fieldname?: unknown } }).part?.fieldname;
+      return form.tooLarge(typeof field === 'string' ? field : '');
+    }
+    return InvalidBodyError.from(error);
   }
 }

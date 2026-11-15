@@ -45,4 +45,4 @@ NodeHttpProvider.create()
   .attach();
 ```
 
-Bodies are read by Leyyo (`readBody` of `@leyyo/server`): JSON within `bodyLimitBytes`, multipart forms within `uploadLimitBytes`. `native` is the `node:http` server.
+Bodies are read by Leyyo (`readBody` of `@leyyo/server`): JSON within `bodyLimitBytes`, multipart forms within `uploadLimitBytes` (`bodyLimitBytes` on a route without uploads). `native` is the `node:http` server. Its timeouts are those of `.http(...)` (`requestTimeoutMs` 300 s, `headersTimeoutMs` 60 s, `keepAliveTimeoutMs` 72 s by default); `keepAliveTimeoutMs` and `requestTimeoutMs` of `.node(...)` win over them.

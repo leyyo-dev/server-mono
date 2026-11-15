@@ -1,34 +1,6 @@
-import {
-  type AnyClass,
-  Config,
-  config,
-  ErrorDef,
-  Field,
-  getFqn,
-  hub,
-  logger,
-  ServiceUnavailableError,
-  systemInfo,
-  testResets,
-} from '@leyyo/core';
+import { type AnyClass, config, getFqn, hub, logger, systemInfo, testResets } from '@leyyo/core';
 import type { HttpMethod } from '@leyyo/common-http';
-
-/**
- * `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB`: whether the central application may turn routes off
- * through the hub; off by default, so its channels are not even listened to.
- */
-@Config('leyyo.http.MaintenanceConfig', { prefix: 'HTTP_MAINTENANCE' })
-export class MaintenanceConfig {
-  @Field('boolean') canSwitchFromHub = false;
-}
-
-/** The route is off for maintenance: 503, with the reason and the end time when given. */
-@ErrorDef({
-  message: 'The route is off for maintenance',
-  fqn: 'leyyo.http.RouteMaintenanceError',
-  isShown: true,
-})
-export class RouteMaintenanceError extends ServiceUnavailableError {}
+import { MaintenanceConfig } from '../config/maintenance.config.ts';
 
 /**
  * A maintenance command, sent down by the central application on `http.maintenance-on` and
@@ -85,6 +57,12 @@ const log = logger.named('leyyo.http.Maintenance');
 
 const FIELDS = ['service', 'pod', 'controller', 'method', 'path', 'reason', 'until', 'by', 'page'];
 
+/** The most commands kept at once; the oldest goes when a new one would pass it. */
+const MAX_COMMANDS = 1_000;
+
+/** The largest `page` a command may carry, in characters; a bigger one refuses the command. */
+const MAX_PAGE_LENGTH = 64 * 1024;
+
 class HttpMaintenanceImpl implements HttpMaintenance {
   private _commands: HttpMaintenanceCommand[] = [];
 
@@ -124,8 +102,26 @@ class HttpMaintenanceImpl implements HttpMaintenance {
       return;
     }
     if (change === 'on') {
+      // Commands come from outside: those whose end passed are dropped, and at most MAX_COMMANDS
+      // stay, so the list never grows with the commands sent over the life of the process.
+      const now = Date.now();
+      this._commands = this._commands.filter(
+        (c) => c.until === undefined || Date.parse(c.until) > now,
+      );
       this._commands.push(command);
-      log.info('routes are off for maintenance', { ...command });
+      if (this._commands.length > MAX_COMMANDS) {
+        const dropped = this._commands.length - MAX_COMMANDS;
+        this._commands = this._commands.slice(dropped);
+        log.warn('maintenance commands are at their limit; the oldest are dropped', {
+          dropped,
+          maxCommands: MAX_COMMANDS,
+        });
+      }
+      const { page, ...shown } = command;
+      log.info('routes are off for maintenance', {
+        ...shown,
+        ...(page === undefined ? {} : { pageLength: page.length }),
+      });
       return;
     }
     // An `off` lifts every command it covers: each route field it names is the same there.
@@ -165,7 +161,11 @@ class HttpMaintenanceImpl implements HttpMaintenance {
     const value = data as Readonly<Record<string, unknown>>;
     const isText = FIELDS.every((f) => value[f] === undefined || typeof value[f] === 'string');
     const until = value['until'];
-    return isText && (until === undefined || !Number.isNaN(Date.parse(until as string)))
+    const page = value['page'];
+    const isPageSmall = typeof page !== 'string' || page.length <= MAX_PAGE_LENGTH;
+    return isText &&
+      isPageSmall &&
+      (until === undefined || !Number.isNaN(Date.parse(until as string)))
       ? value
       : undefined;
   }

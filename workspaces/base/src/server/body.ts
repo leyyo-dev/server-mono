@@ -1,13 +1,11 @@
 import { Readable } from 'node:stream';
 import busboy from 'busboy';
-import type { BaseError } from '@leyyo/core';
+import { BaseError } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
-import {
-  BodyTooLargeError,
-  InvalidBodyError,
-  TooManyPartsError,
-  UploadTooLargeError,
-} from './errors.ts';
+import { BodyTooLargeError } from './errors/body-too-large.error.ts';
+import { InvalidBodyError } from './errors/invalid-body.error.ts';
+import { TooManyPartsError } from './errors/too-many-parts.error.ts';
+import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
 
 /** A request body as `HttpRequest` takes it: JSON (or form fields) and the files of a form. */
 export interface ReadBody {
@@ -52,8 +50,14 @@ async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
-/** Whether a media type is text: JSON, forms, XML, `text/*`, or none given. */
+/**
+ * Whether a media type is text: JSON, forms, XML, `text/*`, or none given. gRPC and gRPC-Web
+ * (`application/grpc-web+json` too) are framed bytes, never text.
+ */
 function isTextType(type: string): boolean {
+  if (type.startsWith('application/grpc')) {
+    return false;
+  }
   return (
     type === '' ||
     type.startsWith('text/') ||
@@ -65,6 +69,95 @@ function isTextType(type: string): boolean {
 
 /** The most parts (fields and files) of a multipart form, and the most fields among them. */
 export const MULTIPART_PARTS_LIMIT = 1000;
+
+/**
+ * Adds a value of a form field to `fields`; a repeated field becomes a list. The value is always
+ * an own property, so a field named `__proto__`, `constructor` or `toString` never reaches (or
+ * replaces) the prototype of the body.
+ */
+function addField(fields: Record<string, unknown>, name: string, value: unknown): void {
+  const known = Object.hasOwn(fields, name) ? fields[name] : undefined;
+  Object.defineProperty(fields, name, {
+    value:
+      known === undefined
+        ? value
+        : [...(Array.isArray(known) ? (known as unknown[]) : [known]), value],
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/**
+ * A multipart form being read, within its limits: its fields together within `bodyLimitBytes`,
+ * its fields and files together within `uploadLimitBytes`. `readBody` and the providers with a
+ * multipart parser of their own (Fastify) collect a form through it, so the limits are the same
+ * everywhere.
+ */
+export class MultipartForm {
+  /** The fields; a repeated field is a list. */
+  readonly fields: Record<string, unknown> = {};
+  /** The files, by field. */
+  readonly files: Record<string, HttpFile[]> = {};
+  private readonly _limits: BodyLimits;
+  private _totalBytes = 0;
+  private _fieldBytes = 0;
+
+  /** A form read within `limits`. */
+  constructor(limits: BodyLimits) {
+    this._limits = limits;
+  }
+
+  /** The form as `HttpRequest` takes it. */
+  get read(): ReadBody {
+    return { body: this.fields, files: this.files };
+  }
+
+  /**
+   * Adds a field, counted by its name and `text` (the value as it came).
+   * @param name - The name of the field.
+   * @param value - The value; a parser may give it parsed (a JSON field).
+   * @param text - The value as it came, for the limits.
+   * @param isTruncated - Whether the parser cut the value at its own limit.
+   * @throws {BodyTooLargeError} 413 past `bodyLimitBytes` or `uploadLimitBytes`.
+   */
+  addField(name: string, value: unknown, text: string, isTruncated = false): void {
+    const { bodyLimitBytes, uploadLimitBytes } = this._limits;
+    const bytes = Buffer.byteLength(name) + Buffer.byteLength(text);
+    this._fieldBytes += bytes;
+    this._totalBytes += bytes;
+    if (isTruncated || this._fieldBytes > bodyLimitBytes) {
+      throw new BodyTooLargeError({ limitBytes: bodyLimitBytes });
+    }
+    if (this._totalBytes > uploadLimitBytes) {
+      throw new BodyTooLargeError({ limitBytes: uploadLimitBytes });
+    }
+    addField(this.fields, name, value);
+  }
+
+  /**
+   * Counts a chunk of a file as it is read, before it is kept.
+   * @param field - The field of the file, for the error.
+   * @param bytes - The size of the chunk.
+   * @throws {UploadTooLargeError} 413 past `uploadLimitBytes`.
+   */
+  countFile(field: string, bytes: number): void {
+    this._totalBytes += bytes;
+    if (this._totalBytes > this._limits.uploadLimitBytes) {
+      throw this.tooLarge(field);
+    }
+  }
+
+  /** The error of a file past `uploadLimitBytes` (the parser's own limit of a file too). */
+  tooLarge(field: string): UploadTooLargeError {
+    return new UploadTooLargeError({ field, maxSizeBytes: this._limits.uploadLimitBytes });
+  }
+
+  /** Adds a file read in full. */
+  addFile(field: string, file: HttpFile): void {
+    (this.files[field] ??= []).push(file);
+  }
+}
 
 /**
  * A multipart form: fields into the body (repeated ones as lists), files buffered into `File`s.
@@ -80,10 +173,7 @@ function readMultipart(
 ): Promise<ReadBody> {
   return new Promise((resolve, reject) => {
     const { bodyLimitBytes, uploadLimitBytes } = limits;
-    const fields: Record<string, unknown> = {};
-    const files: Record<string, HttpFile[]> = {};
-    let total = 0;
-    let fieldBytes = 0;
+    const form = new MultipartForm(limits);
     let isDone = false;
     let parser: busboy.Busboy;
     try {
@@ -110,49 +200,38 @@ function readMultipart(
       input.destroy();
       reject(error);
     };
-    const tooLarge = (field: string): void => {
-      fail(new UploadTooLargeError({ field, maxSizeBytes: uploadLimitBytes }));
-    };
     const tooMany = (): void => {
       fail(new TooManyPartsError({ limit: MULTIPART_PARTS_LIMIT }));
     };
     parser.on('field', (name, value, info) => {
-      const bytes = Buffer.byteLength(name) + Buffer.byteLength(value);
-      fieldBytes += bytes;
-      total += bytes;
-      if (info.valueTruncated || fieldBytes > bodyLimitBytes) {
-        fail(new BodyTooLargeError({ limitBytes: bodyLimitBytes }));
-        return;
+      try {
+        form.addField(name, value, value, info.valueTruncated);
+      } catch (e) {
+        fail(BaseError.cast(e));
       }
-      if (total > uploadLimitBytes) {
-        fail(new BodyTooLargeError({ limitBytes: uploadLimitBytes }));
-        return;
-      }
-      const known = fields[name];
-      fields[name] =
-        known === undefined
-          ? value
-          : [...(Array.isArray(known) ? (known as unknown[]) : [known]), value];
     });
     parser.on('file', (name, stream, info) => {
       const chunks: Buffer[] = [];
       stream.on('data', (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > uploadLimitBytes) {
-          tooLarge(name);
-        } else {
+        try {
+          form.countFile(name, chunk.length);
           chunks.push(chunk);
+        } catch (e) {
+          fail(BaseError.cast(e));
         }
       });
       stream.on('limit', () => {
-        tooLarge(name);
+        fail(form.tooLarge(name));
+      });
+      // A form that ends inside the file ("Unexpected end of form"): busboy destroys the file's
+      // stream with the error; without a listener it would end the process.
+      stream.on('error', (e: unknown) => {
+        fail(InvalidBodyError.from(e));
       });
       stream.on('end', () => {
         // A copy into a plain ArrayBuffer, as `File` takes.
         const content = new Uint8Array(Buffer.concat(chunks));
-        (files[name] ??= []).push(
-          new File([content], info.filename ?? name, { type: info.mimeType }),
-        );
+        form.addFile(name, new File([content], info.filename ?? name, { type: info.mimeType }));
       });
     });
     parser.on('fieldsLimit', tooMany);
@@ -166,7 +245,7 @@ function readMultipart(
     parser.on('close', () => {
       if (!isDone) {
         isDone = true;
-        resolve({ body: fields, files });
+        resolve(form.read);
       }
     });
     input.pipe(parser);
@@ -178,7 +257,9 @@ function readMultipart(
  * `bodyLimitBytes` (400 when it is not JSON), url-encoded forms within `bodyLimitBytes` (like a
  * query: repeated fields as lists), multipart forms within `uploadLimitBytes` (their fields within
  * `bodyLimitBytes`, at most `MULTIPART_PARTS_LIMIT` parts), text bodies
- * (`text/*`, XML) as text and any other body (a file: `application/octet-stream`) as bytes.
+ * (`text/*`, XML) as text and any other body (a file: `application/octet-stream`, gRPC and
+ * gRPC-Web) as bytes. A route that takes no files passes `bodyLimitBytes` as `uploadLimitBytes`
+ * (`HttpServerProvider.bodyLimitsOf`).
  * Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413,
  * {TooManyPartsError} 413.
@@ -188,7 +269,7 @@ export async function readBody(
   headers: Readonly<Record<string, string>>,
   limits: BodyLimits,
 ): Promise<ReadBody> {
-  const type = headers['content-type'] ?? '';
+  const type = (headers['content-type'] ?? '').toLowerCase();
   if (type.startsWith('multipart/form-data')) {
     return readMultipart(source, headers, limits);
   }
@@ -216,14 +297,13 @@ export async function readBody(
 
 /**
  * An `application/x-www-form-urlencoded` body as fields, like a query: a repeated field is a
- * list. Providers with a parser of their own (Fastify) use it too.
+ * list; every field is an own property (`__proto__` too). Providers with a parser of their own
+ * (Fastify) use it too.
  */
 export function parseForm(text: string): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
+  const out: Record<string, unknown> = {};
   for (const [key, value] of new URLSearchParams(text)) {
-    const known = out[key];
-    out[key] =
-      known === undefined ? value : Array.isArray(known) ? [...known, value] : [known, value];
+    addField(out, key, value);
   }
-  return out;
+  return out as Record<string, string | string[]>;
 }

@@ -13,13 +13,14 @@ import {
   packageAssets,
   provider,
   testResets,
+  type HandlerContext,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
 import { texts } from '@leyyo/common-i18n';
 import { CallerLanguage } from '@leyyo/caller-language';
 import { locales } from '@leyyo/i18n-locale';
-import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
+import { Controller, HTTP_RESPONSE, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'acme.shop.OrderLockedError' })
 class OrderLockedError extends ConflictError {}
@@ -35,6 +36,11 @@ class OrderApi {
   locked(): Promise<void> {
     return contract({});
   }
+
+  @Get('/own')
+  own(): Promise<{ ok: boolean }> {
+    return contract({});
+  }
 }
 
 @Fqn('acme.shop.OrderController')
@@ -47,6 +53,12 @@ class OrderController extends OrderApi {
 
   override locked(): Promise<void> {
     return Promise.reject(new OrderLockedError({ orderId: 5 }));
+  }
+
+  /** Says its language itself, with a header name in lower case. */
+  override own(_input?: unknown, ctx?: HandlerContext): Promise<{ ok: boolean }> {
+    ctx?.find(HTTP_RESPONSE)?.setHeader('content-language', 'de');
+    return Promise.resolve({ ok: true });
   }
 }
 
@@ -128,5 +140,21 @@ describe('[7.1] the language policy end to end', () => {
     expect(failed.status).toBe(409);
     expect(failed.headers['Content-Language']).toBe('en-x-foo-bar');
     expect(failed.body).toMatchObject({ message: 'Foo order 5 is locked' });
+  });
+
+  it('[7.1.3] an answer in the language of the call varies by Accept-Language', async () => {
+    errorTexts.use(texts.errorSource);
+    const server = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [OrderController] });
+    const headers = { 'accept-language': 'tr' };
+    const ok = await server.inject({ method: 'GET', path: '/orders', headers });
+    expect(ok.headers['Content-Language']).toBe('tr');
+    expect(ok.headers['Vary']).toContain('Accept-Language');
+    const failed = await server.inject({ method: 'GET', path: '/orders/locked', headers });
+    expect(failed.headers['Content-Language']).toBeDefined();
+    expect(failed.headers['Vary']).toContain('Accept-Language');
+    const own = await server.inject({ method: 'GET', path: '/orders/own', headers });
+    expect(own.headers['content-language']).toBe('de');
+    expect(own.headers['Content-Language']).toBeUndefined();
   });
 });

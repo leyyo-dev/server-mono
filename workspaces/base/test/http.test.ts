@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { Writable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -69,9 +70,13 @@ import {
   InvalidBodyError,
   InvalidPathError,
   MemoryHttpProvider,
+  MultipartForm,
   Redirect,
+  parseForm,
   parseQuery,
+  pipeStream,
   readBody,
+  requestTarget,
   replyFinisher,
   replyPayload,
   TooManyPartsError,
@@ -1728,5 +1733,173 @@ describe('[1.21] multipart limits', () => {
     await expect(
       readBody(dropped(), MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
     ).rejects.toBeInstanceOf(InvalidBodyError);
+  });
+
+  it('[1.21.4] a form that ends inside a file, without its closing boundary, rejects the read', async () => {
+    const cut = Buffer.from(`${HEAD}${'x'.repeat(100)}`);
+    await expect(
+      readBody(cut, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+    ).rejects.toBeInstanceOf(InvalidBodyError);
+  });
+});
+
+describe('[1.22] request targets', () => {
+  it('[1.22.1] refuses empty, dot and backslash segments, also percent-encoded; the query is free', () => {
+    for (const target of [
+      '/a//b',
+      '//evil/leyyo/metrics',
+      '/a/../leyyo',
+      '/a/..',
+      '/./a',
+      '/a/%2e%2e/leyyo',
+      '/a/%2E./leyyo',
+      '/a/.%2e/leyyo',
+      '/a/%2e/b',
+      '/a\\..\\leyyo',
+      'http://host/a/../leyyo',
+      'http://host//leyyo',
+    ]) {
+      expect(() => {
+        requestTarget.check(target);
+      }, target).toThrow(InvalidPathError);
+    }
+    for (const target of [
+      '/',
+      '/orders/7',
+      '/orders/7?next=/a/../b//c',
+      '/files/a..b/.env',
+      '/static/..%2Fsecret.txt',
+      'http://host:8040/orders/7',
+      '*',
+      'http://[x/a',
+    ]) {
+      expect(() => {
+        requestTarget.check(target);
+      }, target).not.toThrow();
+    }
+  });
+
+  it('[1.22.2] a function platform refuses such a path before its routes', async () => {
+    const memory = server();
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api//orders/2' });
+    expect(reply.status).toBe(400);
+    expect(reply.body).toMatchObject({ name: 'leyyo.http.InvalidPathError' });
+    const dotted = await memory.inject({ method: 'GET', path: '/orders-api/x/%2e%2e/orders/2' });
+    expect(dotted.status).toBe(400);
+    expect((await memory.inject({ method: 'GET', path: '/orders-api/orders/2' })).status).toBe(200);
+  });
+});
+
+describe('[1.23] form fields', () => {
+  it('[1.23.1] a field named after a member of Object.prototype stays an own field', async () => {
+    const form = parseForm('__proto__=a&__proto__=b&toString=x&constructor=y&title=t');
+    expect(Object.getPrototypeOf(form)).toBe(Object.prototype);
+    expect(Object.hasOwn(form, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(form, '__proto__')?.value).toEqual(['a', 'b']);
+    expect(Object.getOwnPropertyDescriptor(form, 'toString')?.value).toBe('x');
+    expect(Object.getOwnPropertyDescriptor(form, 'constructor')?.value).toBe('y');
+    expect(form['title']).toBe('t');
+    const read = await readBody(
+      Buffer.from('__proto__=a&__proto__=b'),
+      { 'content-type': 'application/x-www-form-urlencoded' },
+      { bodyLimitBytes: 200, uploadLimitBytes: 1000 },
+    );
+    expect(Object.getPrototypeOf(read.body)).toBe(Object.prototype);
+    const request = new Request('http://form.test', {
+      method: 'POST',
+      body: (() => {
+        const multi = new FormData();
+        multi.append('__proto__', 'a');
+        multi.append('__proto__', 'b');
+        multi.append('toString', 'x');
+        return multi;
+      })(),
+    });
+    const multipart = await readBody(
+      new Uint8Array(await request.arrayBuffer()),
+      { 'content-type': request.headers.get('content-type') ?? '' },
+      { bodyLimitBytes: 200, uploadLimitBytes: 1000 },
+    );
+    const body = multipart.body as Record<string, unknown>;
+    expect(Object.getPrototypeOf(body)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(body, '__proto__')?.value).toEqual(['a', 'b']);
+    expect(Object.getOwnPropertyDescriptor(body, 'toString')?.value).toBe('x');
+  });
+
+  it('[1.23.2] MultipartForm counts fields and files against their limits', () => {
+    const form = new MultipartForm({ bodyLimitBytes: 20, uploadLimitBytes: 50 });
+    form.addField('a', 'x', 'x');
+    form.addField('__proto__', 'y', 'y');
+    expect(Object.getPrototypeOf(form.fields)).toBe(Object.prototype);
+    expect(() => {
+      form.addField('b', 'x'.repeat(30), 'x'.repeat(30));
+    }).toThrow(BodyTooLargeError);
+    const files = new MultipartForm({ bodyLimitBytes: 20, uploadLimitBytes: 50 });
+    files.countFile('f', 40);
+    expect(() => {
+      files.countFile('f', 20);
+    }).toThrow(UploadTooLargeError);
+    expect(() => {
+      new MultipartForm({ bodyLimitBytes: 20, uploadLimitBytes: 50 }).addField('a', '', '', true);
+    }).toThrow(BodyTooLargeError);
+  });
+});
+
+describe('[1.24] gRPC bodies', () => {
+  it('[1.24.1] gRPC and gRPC-Web bodies stay bytes, JSON-framed ones too', async () => {
+    const framed = new Uint8Array([0, 0, 0, 0, 2, 123, 125]);
+    for (const type of [
+      'application/grpc-web+json',
+      'application/grpc+json',
+      'application/grpc-web-text',
+      'Application/GRPC-Web+JSON',
+    ]) {
+      const read = await readBody(
+        framed,
+        { 'content-type': type },
+        {
+          bodyLimitBytes: 200,
+          uploadLimitBytes: 1000,
+        },
+      );
+      expect(read.body, type).toBeInstanceOf(Uint8Array);
+    }
+    const json = await readBody(
+      Buffer.from('{"a":1}'),
+      { 'content-type': 'Application/JSON' },
+      {
+        bodyLimitBytes: 200,
+        uploadLimitBytes: 1000,
+      },
+    );
+    expect(json.body).toEqual({ a: 1 });
+  });
+});
+
+describe('[1.25] streams written to a writable', () => {
+  it('[1.25.1] a target gone before the first chunk stops the stream and closes its chunks', async () => {
+    const target = new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    });
+    target.destroy();
+    const stop = vi.fn();
+    const closed = { isClosed: false };
+    const chunks: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.resolve({ done: false, value: 'x' }),
+        return: () => {
+          closed.isClosed = true;
+          return Promise.resolve({ done: true, value: undefined });
+        },
+      }),
+    };
+    pipeStream({ format: 'ndjson', contentType: 'application/x-ndjson', chunks, stop }, target);
+    expect(stop).toHaveBeenCalledOnce();
+    const isClosed = (): boolean => closed.isClosed;
+    await vi.waitFor(() => {
+      expect(isClosed()).toBe(true);
+    });
   });
 });

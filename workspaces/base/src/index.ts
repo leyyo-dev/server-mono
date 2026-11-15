@@ -6,6 +6,7 @@ import './guard.ts';
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
   MULTIPART_PARTS_LIMIT,
+  MultipartForm,
   parseForm,
   readBody,
   type BodyLimits,
@@ -42,28 +43,25 @@ export {
   type HttpBodyWriters,
   type HttpWrittenBody,
 } from './server/body-writer.ts';
-export {
-  BodyTooLargeError,
-  errorReply,
-  type ErrorReplyOptions,
-  localizeErrorReply,
-  InvalidBodyError,
-  InvalidPathError,
-  RouteNotFoundError,
-  TooManyPartsError,
-  UploadTooLargeError,
-  UploadTypeError,
-} from './server/errors.ts';
+export { errorReply, type ErrorReplyOptions, localizeErrorReply } from './server/errors.ts';
+export { BodyTooLargeError } from './server/errors/body-too-large.error.ts';
+export { InvalidBodyError } from './server/errors/invalid-body.error.ts';
+export { InvalidPathError } from './server/errors/invalid-path.error.ts';
+export { RouteNotFoundError } from './server/errors/route-not-found.error.ts';
+export { TooManyPartsError } from './server/errors/too-many-parts.error.ts';
+export { UploadTooLargeError } from './server/errors/upload-too-large.error.ts';
+export { UploadTypeError } from './server/errors/upload-type.error.ts';
 export {
   httpMaintenance,
-  MaintenanceConfig,
-  RouteMaintenanceError,
   type HttpMaintenance,
   type HttpMaintenanceCommand,
   type MaintenanceRoute,
 } from './server/maintenance.ts';
-export { accessLog, AccessLogConfig, type AccessLog } from './server/access-log.ts';
-export { BaggageConfig } from './server/baggage.ts';
+export { RouteMaintenanceError } from './server/errors/route-maintenance.error.ts';
+export { MaintenanceConfig } from './config/maintenance.config.ts';
+export { accessLog, type AccessLog } from './server/access-log.ts';
+export { AccessLogConfig } from './config/access-log.config.ts';
+export { BaggageConfig } from './config/baggage.config.ts';
 export { httpServerMetrics, type HttpServerMetrics, type MetricFactory } from './server/metrics.ts';
 export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './server/memory.ts';
 export {
@@ -80,8 +78,10 @@ export {
   type HttpQueryMode,
   type HttpServerOptions,
   type HttpServerSetupOptions,
+  type HttpServerTimeouts,
   type HttpUpgrade,
 } from './server/provider.ts';
+export { requestTarget, type RequestTarget } from './server/request-target.ts';
 export {
   Controller,
   HTTP_REQUEST,
@@ -109,12 +109,12 @@ export {
   type RedirectStatus,
 } from './server/redirect.ts';
 export {
-  FileRangeError,
   httpStatic,
   type HttpStatic,
   type StaticOptions,
   type StaticRequest,
 } from './server/static.ts';
+export { FileRangeError } from './server/errors/file-range.error.ts';
 export {
   replyFinisher,
   type CompressionEncoding,

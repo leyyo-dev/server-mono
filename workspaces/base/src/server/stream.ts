@@ -1,4 +1,5 @@
 import { Readable, pipeline, type Writable } from 'node:stream';
+import { logger } from '@leyyo/core';
 import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
 import type { HttpReply } from './provider.ts';
@@ -186,10 +187,43 @@ async function nextOrTick<T>(
 
 /**
  * Writes a stream to a Node.js writable (a `ServerResponse`) as its items come; a failing NDJSON
- * stream aborts it, and a client that goes away stops the handler's stream (`return()`).
+ * stream aborts it, and a client that goes away stops the handler's stream (`return()`). A target
+ * gone before the first chunk (the client left while the handler ran) is never written: the stream
+ * is stopped (`stop`) and its chunks closed, so the handler's items and a file being read are
+ * released. A failure of the transport is logged (`debug` for a client gone, `warn` otherwise).
  */
 export function pipeStream(stream: HttpReplyStream, target: Writable): void {
-  pipeline(Readable.from(stream.chunks, { objectMode: false }), target, () => undefined);
+  const source = Readable.from(stream.chunks, { objectMode: false });
+  const abandon = (): void => {
+    stream.stop?.();
+    source.destroy();
+  };
+  if (target.destroyed || target.writableEnded) {
+    abandon();
+    return;
+  }
+  try {
+    pipeline(source, target, (e) => {
+      if (e !== null) {
+        logFailure(e);
+      }
+    });
+  } catch (e) {
+    // Node refuses to pipe into a writable that was destroyed meanwhile.
+    logFailure(e);
+    abandon();
+  }
+}
+
+/** A stream that could not be written to its end: a client gone is expected, anything else not. */
+function logFailure(error: unknown): void {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  const log = logger.named('leyyo.http.pipeStream');
+  if (code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ERR_STREAM_UNABLE_TO_PIPE') {
+    log.debug('a stream was not written to its end, its client went away', { code });
+  } else {
+    log.warn('a stream was not written to its end', error);
+  }
 }
 
 /**

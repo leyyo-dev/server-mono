@@ -45,6 +45,6 @@ ExpressProvider.create()
   .attach();
 ```
 
-Bodies are read by Leyyo (`readBody` of `@leyyo/server`): JSON up to `bodyLimitBytes`, multipart forms up to `uploadLimitBytes`; no Express body parser is needed. The query parser is Leyyo's (`simple`).
+Bodies are read by Leyyo (`readBody` of `@leyyo/server`): JSON up to `bodyLimitBytes`, multipart forms up to `uploadLimitBytes` (`bodyLimitBytes` on a route without uploads); no Express body parser is needed. The query parser is Leyyo's (`simple`). An error Express raises itself (a path parameter that is not valid percent-encoding) gets Leyyo's error answer with its headers, never Express's page with the stack. `server` is the `node:http` server while it listens; its timeouts are those of `.http(...)` (`requestTimeoutMs` 300 s, `headersTimeoutMs` 60 s, `keepAliveTimeoutMs` 72 s by default).
 
 Express is installed by this package only; import it from here when the application needs it: `import { express } from '@leyyo/server-express'`. `native` is the Express application.

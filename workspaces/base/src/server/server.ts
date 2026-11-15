@@ -39,7 +39,10 @@ import {
 } from '@leyyo/common-http';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
 import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
-import { errorReply, RouteNotFoundError, UploadTooLargeError, UploadTypeError } from './errors.ts';
+import { errorReply } from './errors.ts';
+import { RouteNotFoundError } from './errors/route-not-found.error.ts';
+import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
+import { UploadTypeError } from './errors/upload-type.error.ts';
 import { faasCall } from './faas-call.ctx.ts';
 import { httpCall } from './http-call.ctx.ts';
 import type { FunctionRequest } from './function.ts';
@@ -50,7 +53,8 @@ import {
   type HttpRequest,
 } from './provider.ts';
 import { accessLog } from './access-log.ts';
-import { httpMaintenance, RouteMaintenanceError } from './maintenance.ts';
+import { httpMaintenance } from './maintenance.ts';
+import { RouteMaintenanceError } from './errors/route-maintenance.error.ts';
 import { httpServerMetrics } from './metrics.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
@@ -315,6 +319,10 @@ export class HttpServer {
           method: route.method,
           path: fullPath,
           owner: cls,
+          // Read per request: the later versions of the route join the group after it is built.
+          get acceptsUploads(): boolean {
+            return versions.some((v) => v.sources.some((f) => f.source === 'upload'));
+          },
           handle: (request) => this._handle(versions, request),
         };
         this._router.add(providerRoute);
@@ -557,12 +565,16 @@ export class HttpServer {
       cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
       const reply = inCall(result.error);
-      return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
+      return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
     }
-    // A success answer says the locale of the call, unless the handler said another one.
-    const locale = 'Content-Language' in headers ? undefined : localeOf();
+    // A success answer says the locale of the call, unless the handler said another one; a cache
+    // keeps an answer per language then (`Vary: Accept-Language`).
+    const isLanguageSet = Object.keys(headers).some((n) => n.toLowerCase() === 'content-language');
+    const locale = isLanguageSet ? undefined : localeOf();
     const answerHeaders =
-      locale === undefined ? replyHeaders : { ...replyHeaders, 'Content-Language': locale };
+      locale === undefined
+        ? replyHeaders
+        : varyHeader.add({ ...replyHeaders, 'Content-Language': locale }, 'Accept-Language');
     // A redirect (`@Redirect`, `httpRedirect.to`) never carries a body: no page, no JSON.
     if (status !== undefined && status >= 300 && status < 400 && 'Location' in headers) {
       return { status, headers: replyHeaders, body: undefined };
@@ -629,7 +641,7 @@ export class HttpServer {
         written = write(result.body);
       } catch (e) {
         const reply = inCall(e);
-        return { ...reply, headers: { ...replyHeaders, ...reply.headers } };
+        return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
       }
       return {
         status: status ?? mounted.route.status ?? (mounted.route.method === 'POST' ? 201 : 200),
@@ -662,6 +674,21 @@ export class HttpServer {
       ? { status: success, headers: answerHeaders, body, version: mounted.route.version }
       : { status: success, headers: answerHeaders, body, contentType };
   }
+}
+
+/**
+ * The handler's headers with those of its error answer over them; `Vary` keeps the names of both.
+ */
+function withHeaders(
+  own: Readonly<Record<string, string | readonly string[]>>,
+  answer: Readonly<Record<string, string | readonly string[]>>,
+): Record<string, string | readonly string[]> {
+  const isVary = (name: string): boolean => name.toLowerCase() === 'vary';
+  const entries = Object.entries(answer);
+  const rest = Object.fromEntries(entries.filter(([name]) => !isVary(name)));
+  const names = entries.filter(([name]) => isVary(name)).flatMap(([, value]) => [value].flat());
+  // `add` without names only joins the handler's own `Vary` under one name.
+  return varyHeader.add({ ...varyHeader.add(own), ...rest }, ...names);
 }
 
 /**

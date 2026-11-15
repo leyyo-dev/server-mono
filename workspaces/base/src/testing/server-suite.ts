@@ -1,8 +1,9 @@
 import fs from 'node:fs';
+import type { Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   ConflictError,
   correlation,
@@ -11,7 +12,9 @@ import {
   Input,
   Output,
   packageAssets,
+  pipeline,
   provider,
+  type DurationReport,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
@@ -155,7 +158,22 @@ class SuiteApi {
   feed(input: FeedQuery): AsyncIterable<OrderDto> {
     return contract(input);
   }
+}
 
+/** The late stream, apart from `SuiteApi`, which has enough endpoints. */
+@HttpApi('/orders')
+class SuiteLateApi {
+  @Get('/:orderId/late')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  late(input: OrderIdDto): Promise<AsyncIterable<OrderDto>> {
+    return contract(input);
+  }
+}
+
+/** The raw body, the redirect and the refused header, apart from `SuiteApi` as well. */
+@HttpApi('/orders')
+class SuiteMoreApi {
   // Without @Input the handler gets the request: a body of an unknown type as its bytes.
   @Post('/scan')
   @Status(200)
@@ -179,6 +197,9 @@ class SuiteApi {
 
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
 const endless = { isStopped: false };
+
+/** How many calls of the late stream started. */
+const late = { calls: 0 };
 
 @Controller()
 class SuiteController extends SuiteApi {
@@ -247,11 +268,6 @@ class SuiteController extends SuiteApi {
     return this._items(input);
   }
 
-  override scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
-    const isBytes = input.body instanceof Uint8Array;
-    return Promise.resolve({ size: isBytes ? input.body.length : -1, isBytes });
-  }
-
   /**
    * Two events, a pause between them for the keep-alive; after the last id the client saw.
    * @yields {OrderDto} The orders after `Last-Event-ID`.
@@ -263,22 +279,6 @@ class SuiteController extends SuiteApi {
       }
       yield Object.assign(new OrderDto(), { id, title: `feed ${String(id)}` });
     }
-  }
-
-  /** Sends the browser to the order after paying; the order it answers is never sent. */
-  override pay(input: OrderIdDto, ctx?: HandlerContext): Promise<OrderDto> {
-    if (ctx !== undefined) {
-      httpRedirect.to(ctx, `/suite/orders/${String(input.orderId)}`);
-    }
-    return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'paid' }));
-  }
-
-  /** A header Node refuses to write: a line break (1) or a character above U+00FF (2). */
-  override tag(input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
-    ctx
-      ?.find(HTTP_RESPONSE)
-      ?.setHeader('Order-Tag', input.orderId === 1 ? 'a\r\nInjected: 1' : 'ğ');
-    return Promise.resolve('tag');
   }
 
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
@@ -302,6 +302,49 @@ class SuiteController extends SuiteApi {
   }
 }
 
+@Controller()
+class SuiteLateController extends SuiteLateApi {
+  /** A stream answered only after a pause, when its client may have gone already. */
+  override async late(input: OrderIdDto): Promise<AsyncIterable<OrderDto>> {
+    late.calls++;
+    await testTool.settle(80);
+    return this._items(input);
+  }
+
+  /**
+   * One order.
+   * @yields {OrderDto} The order of the input.
+   */
+  private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
+    await Promise.resolve();
+    yield Object.assign(new OrderDto(), { id: input.orderId, title: 'late' });
+  }
+}
+
+@Controller()
+class SuiteMoreController extends SuiteMoreApi {
+  override scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
+    const isBytes = input.body instanceof Uint8Array;
+    return Promise.resolve({ size: isBytes ? input.body.length : -1, isBytes });
+  }
+
+  /** Sends the browser to the order after paying; the order it answers is never sent. */
+  override pay(input: OrderIdDto, ctx?: HandlerContext): Promise<OrderDto> {
+    if (ctx !== undefined) {
+      httpRedirect.to(ctx, `/suite/orders/${String(input.orderId)}`);
+    }
+    return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'paid' }));
+  }
+
+  /** A header Node refuses to write: a line break (1) or a character above U+00FF (2). */
+  override tag(input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
+    ctx
+      ?.find(HTTP_RESPONSE)
+      ?.setHeader('Order-Tag', input.orderId === 1 ? 'a\r\nInjected: 1' : 'ğ');
+    return Promise.resolve('tag');
+  }
+}
+
 const APP = 'https://app.test';
 
 /**
@@ -317,6 +360,13 @@ export interface SuiteOptions {
    * Run functions); the status is still checked, the body is not.
    */
   readonly isJsonRefusedByPlatform?: boolean;
+  /**
+   * The platform decodes the path itself and answers one that is not valid percent-encoding with
+   * its own 400 (Cloud Run functions); the status is still checked, the rest is not.
+   */
+  readonly isPathRefusedByPlatform?: boolean;
+  /** The `node:http` server of a provider on a port, once it listens; for its timeouts. */
+  readonly nodeServer?: (server: HttpServerProvider) => Server | undefined;
 }
 
 /**
@@ -364,11 +414,13 @@ export function serverSuite(
       host: '127.0.0.1',
       contextPath: 'suite',
       bodyLimitBytes: 200,
+      uploadLimitBytes: 4096,
+      requestTimeoutMs: 120_000,
       cors: { origins: [APP], credentials: true, maxAgeSeconds: 600 },
       securityHeaders: true,
       drainTimeoutMs: 300,
     });
-    httpServer.mount({ controllers: [SuiteController] });
+    httpServer.mount({ controllers: [SuiteController, SuiteLateController, SuiteMoreController] });
     const address = await server.listen();
     origin = `http://127.0.0.1:${String(address.port)}`;
   });
@@ -628,7 +680,7 @@ export function serverSuite(
           );
         },
       };
-      if (!server.supportsUpgrade) {
+      if (!server.canUpgrade) {
         expect(() => {
           server.addUpgrade(upgrade);
         }).toThrow(expect.objectContaining({ code: 'leyyo.http.upgrade-unsupported' }));
@@ -838,8 +890,163 @@ export function serverSuite(
       expect((await call('/static/app.css')).status).toBe(200);
     });
 
+    it(`${id(1, 28)} a client that resets a refused upgrade never stops the server`, async () => {
+      if (send !== undefined || !server.canUpgrade) {
+        return;
+      }
+      const url = new URL(origin);
+      for (const target of ['/suite/other', 'http://[x/suite/echo']) {
+        await resetUpgrade(
+          origin,
+          `GET ${target} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+        );
+      }
+      await testTool.settle(30);
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 29)} the files of a multipart form together count against uploadLimitBytes`, async () => {
+      const form = new FormData();
+      form.append('caption', 'front');
+      form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
+      for (let index = 0; index < 6; index++) {
+        form.append(`extra${String(index)}`, new Blob(['x'.repeat(1000)]), 'x.bin');
+      }
+      const large = await call('/orders/1/avatar', { method: 'POST', body: form });
+      expect(large.status).toBe(413);
+      expect(await large.json()).toMatchObject({ name: 'leyyo.http.UploadTooLargeError' });
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 30)} a multipart form with more parts than the limit answers 413`, async () => {
+      const form = new FormData();
+      for (let index = 0; index < 1001; index++) {
+        form.append('f', new Blob([]), 'e.bin');
+      }
+      const many = await call('/orders/1/avatar', { method: 'POST', body: form });
+      expect(many.status).toBe(413);
+      expect(await many.json()).toMatchObject({ name: 'leyyo.http.TooManyPartsError' });
+    });
+
+    it(`${id(1, 31)} a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
+      if (send !== undefined) {
+        // A function platform hands the whole body over before the route is known.
+        return;
+      }
+      const form = new FormData();
+      form.append('text', 'hi');
+      form.append('file', new Blob(['x'.repeat(1000)]), 'x.bin');
+      const large = await call('/orders/4/notes', { method: 'POST', body: form });
+      expect(large.status).toBe(413);
+      const small = new FormData();
+      small.append('text', 'hi');
+      expect((await call('/orders/4/notes', { method: 'POST', body: small })).status).toBe(200);
+    });
+
+    it(`${id(1, 32)} an unreadable path answers the standard error with the security headers, never a stack`, async () => {
+      const bad = await call('/orders/%E0%A4%A', { headers: { origin: APP } });
+      expect(bad.status).toBe(400);
+      if (options.isPathRefusedByPlatform === true) {
+        return;
+      }
+      expect(bad.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(bad.headers.get('access-control-allow-origin')).toBe(APP);
+      const text = await bad.text();
+      expect(text).not.toContain('URIError');
+      expect(text).not.toContain('node_modules');
+      expect(JSON.parse(text)).toMatchObject({ name: 'leyyo.http.InvalidPathError' });
+    });
+
+    it(`${id(1, 33)} a target with empty, dot or backslash segments answers 400, upgrades too`, async () => {
+      if (send !== undefined) {
+        // A URL of the Fetch API resolves these before the platform sees them.
+        return;
+      }
+      const url = new URL(origin);
+      for (const target of [
+        '/suite//orders/7',
+        '//evil/suite/orders/7',
+        '/suite/x/../orders/7',
+        '/suite/x/%2e%2e/orders/7',
+        '/suite/x/.%2E/orders/7',
+        '/suite/./orders/7',
+        '/suite/x\\..\\orders/7',
+        'http://localhost/suite/x/../orders/7',
+      ]) {
+        const head = await rawRequest(
+          origin,
+          `GET ${target} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
+        );
+        expect(head, target).toMatch(/^HTTP\/1\.1 400 /);
+      }
+      if (server.canUpgrade) {
+        expect(await upgradeTo(origin, '/suite/x/../echo')).toMatch(/^HTTP\/1\.1 400 /);
+        expect(await upgradeTo(origin, '/suite/echo')).toMatch(/^HTTP\/1\.1 101 /);
+      }
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 34)} a stream whose client left before it was written is stopped`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      // The call of a stream ends with the stream (its duration, its call-scoped release); a
+      // stream never written must end too.
+      const ended: string[] = [];
+      pipeline.configure({
+        onDuration: (report: DurationReport) => {
+          ended.push(report.target);
+        },
+      });
+      onTestFinished(() => {
+        pipeline.$testReset();
+      });
+      const calls = late.calls;
+      const abort = new AbortController();
+      const pending = fetch(`${origin}/suite/orders/1/late`, { signal: abort.signal }).catch(
+        () => undefined,
+      );
+      // The client leaves while the handler runs.
+      const startedCalls = (): number => late.calls;
+      await vi.waitFor(
+        () => {
+          expect(startedCalls()).toBe(calls + 1);
+        },
+        { timeout: 1000, interval: 5 },
+      );
+      abort.abort();
+      await pending;
+      await vi.waitFor(
+        () => {
+          expect(ended.some((target) => target.includes('late'))).toBe(true);
+        },
+        { timeout: 1000, interval: 10 },
+      );
+      expect((await call('/orders/7')).status).toBe(200);
+    });
+
+    it(`${id(1, 35)} the server times out slow requests, headers and idle connections`, () => {
+      const native = send === undefined ? options.nodeServer?.(server) : undefined;
+      if (native === undefined) {
+        return;
+      }
+      expect(native.requestTimeout).toBe(120_000);
+      expect(native.headersTimeout).toBe(60_000);
+      expect(native.keepAliveTimeout).toBe(72_000);
+    });
+
+    it(`${id(1, 36)} gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
+      const scanned = await call('/orders/scan', {
+        method: 'POST',
+        headers: { 'content-type': 'application/grpc-web+json' },
+        body: new Uint8Array([0, 0, 0, 0, 2, 123, 125]),
+      });
+      expect(scanned.status).toBe(200);
+      expect(await scanned.json()).toEqual({ size: 7, isBytes: true });
+    });
+
     // The last test: it closes the server.
-    it(`${id(1, 27)} close stops an endless stream after drainTimeoutMs instead of waiting forever`, async () => {
+    it(`${id(1, 27)} close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -847,9 +1054,14 @@ export function serverSuite(
       const res = await fetch(`${origin}/suite/orders/99/events`);
       const reader = res.body?.getReader();
       expect((await reader?.read())?.done).toBe(false);
+      // An upgraded socket whose owner (a WebSocket server) has not closed it yet.
+      const held = server.canUpgrade ? await holdUpgrade(server, origin) : undefined;
       const startedAt = Date.now();
       await httpServer.close();
       expect(Date.now() - startedAt).toBeLessThan(3000);
+      if (held !== undefined) {
+        await held.closed;
+      }
       // Read through a function: the flag changes in the handler, out of the test's sight.
       const isStopped = (): boolean => endless.isStopped;
       await vi.waitFor(
@@ -870,6 +1082,61 @@ function upgradeTo(origin: string, path: string): Promise<string> {
     origin,
     `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
   );
+}
+
+/**
+ * Sends `request` as it is with a raw socket and resets the connection (TCP RST) as soon as the
+ * server answers, as a client that goes away does; resolves once the socket closed.
+ */
+function resetUpgrade(origin: string, request: string): Promise<void> {
+  const url = new URL(origin);
+  return new Promise((resolve) => {
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.write(request);
+    });
+    socket.on('error', () => undefined);
+    socket.once('data', () => {
+      socket.resetAndDestroy();
+    });
+    socket.on('close', () => {
+      resolve();
+    });
+  });
+}
+
+/**
+ * Adds an upgrade that switches protocols and then leaves the socket open, and opens one; resolves
+ * once the switch was answered, with `closed`, which settles when the client's socket closed.
+ */
+async function holdUpgrade(
+  server: HttpServerProvider,
+  origin: string,
+): Promise<{ readonly closed: Promise<void> }> {
+  server.addUpgrade({
+    path: '/suite/hold',
+    handle: (_request, socket) => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n',
+      );
+    },
+  });
+  const url = new URL(origin);
+  return new Promise((resolve) => {
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.write(
+        `GET /suite/hold HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+      );
+    });
+    socket.on('error', () => undefined);
+    const closed = new Promise<void>((done) => {
+      socket.on('close', () => {
+        done();
+      });
+    });
+    socket.once('data', () => {
+      resolve({ closed });
+    });
+  });
 }
 
 /** Sends `request` as it is with a raw socket and gives the first line of the answer. */

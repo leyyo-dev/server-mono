@@ -2,6 +2,7 @@ import {
   STATUS_CODES,
   type IncomingHttpHeaders,
   type IncomingMessage,
+  type Server,
   type ServerResponse,
 } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -17,8 +18,11 @@ import {
   setupError,
 } from '@leyyo/core';
 import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
-import { BaggageConfig } from './baggage.ts';
-import { errorReply, InvalidPathError } from './errors.ts';
+import { BaggageConfig } from '../config/baggage.config.ts';
+import type { BodyLimits } from './body.ts';
+import { errorReply } from './errors.ts';
+import { InvalidPathError } from './errors/invalid-path.error.ts';
+import { requestTarget } from './request-target.ts';
 import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
@@ -139,6 +143,13 @@ export interface HttpProviderRoute {
    * `/leyyo/` (Leyyo's own endpoints). Without one the route is the application's.
    */
   readonly owner?: AnyClass;
+  /**
+   * Whether the route takes the files of a multipart form (an `@Upload` field). `false` reads a
+   * multipart body within `bodyLimitBytes` instead of `uploadLimitBytes`, so a route without
+   * uploads never buffers a large form before its checks run. Unset (a route a package adds,
+   * such as a GraphQL endpoint with uploads) takes files.
+   */
+  readonly acceptsUploads?: boolean;
   handle(request: HttpRequest): Promise<HttpReply>;
 }
 
@@ -211,6 +222,27 @@ export interface HttpServerOptions {
    * events) never keeps a shutdown waiting.
    */
   readonly drainTimeoutMs?: number;
+  /**
+   * How long a request may take to arrive in full, headers and body; 300 seconds by default (a
+   * slow client sending a large upload). Past it the connection is answered with 408 and closed.
+   * `0` turns it off, which lets a client that sends a byte now and then hold a connection forever.
+   */
+  readonly requestTimeoutMs?: number;
+  /** How long the headers of a request may take to arrive; 60 seconds by default. */
+  readonly headersTimeoutMs?: number;
+  /**
+   * How long an idle keep-alive connection stays open; 72 seconds by default, longer than the
+   * idle timeout of the load balancers in front (60 seconds), so they never reuse a connection the
+   * server is closing.
+   */
+  readonly keepAliveTimeoutMs?: number;
+}
+
+/** The timeouts of a server on `node:http`, as every provider on it applies them. */
+export interface HttpServerTimeouts {
+  readonly requestTimeoutMs: number;
+  readonly headersTimeoutMs: number;
+  readonly keepAliveTimeoutMs: number;
 }
 
 /** How the query of a request is read: as flat keys, or nested by `qs`. */
@@ -249,6 +281,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly uploadLimitBytes: number;
   /** How long `close` waits for the running requests before it closes their connections. */
   readonly drainTimeoutMs: number;
+  /** The timeouts of the `node:http` server (`applyTimeouts`); function platforms have their own. */
+  readonly timeouts: HttpServerTimeouts;
   /** How the query is read (`HttpServerOptions.query`). */
   readonly queryMode: HttpQueryMode;
   /** What the server does to an answer after the handler: compression, ETag, Server-Timing. */
@@ -257,18 +291,24 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * Whether the server hands protocol upgrades on (`addUpgrade`): the servers on `node:http` do,
    * function platforms do not.
    */
-  readonly supportsUpgrade: boolean = false;
+  readonly canUpgrade: boolean = false;
   private readonly _upgrades = new Map<string, HttpUpgrade>();
   private readonly _isBaggageTrusted: boolean | undefined;
   private readonly _cors: CorsPolicy | undefined;
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
   private readonly _streams = new Set<HttpReplyStream>();
+  /**
+   * The sockets of upgrades still open, cut when `close` runs out of time: Node's
+   * `closeAllConnections` does not reach them, and the server's close waits for them.
+   */
+  private readonly _upgraded = new Set<Duplex>();
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
    * @throws {DeveloperError} `leyyo.http.invalid-context-path`,
-   * `leyyo.http.cors-credentials-any-origin`, `leyyo.http.security-headers`.
+   * `leyyo.http.cors-credentials-any-origin`, `leyyo.http.security-headers`,
+   * `leyyo.http.headers-timeout`.
    */
   protected constructor(tech: string, name: string | undefined, options: HttpServerOptions = {}) {
     super(tech, name);
@@ -290,6 +330,24 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
     this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
+    this.timeouts = {
+      requestTimeoutMs: options.requestTimeoutMs ?? 300_000,
+      headersTimeoutMs: options.headersTimeoutMs ?? 60_000,
+      keepAliveTimeoutMs: options.keepAliveTimeoutMs ?? 72_000,
+    };
+    const { requestTimeoutMs, headersTimeoutMs } = this.timeouts;
+    if (requestTimeoutMs > 0 && headersTimeoutMs > requestTimeoutMs) {
+      throw new DeveloperError(
+        'leyyo.http.headers-timeout',
+        `headersTimeoutMs (${String(headersTimeoutMs)}) is longer than requestTimeoutMs (${String(requestTimeoutMs)})`,
+        {
+          headersTimeoutMs,
+          requestTimeoutMs,
+          hint: 'The headers are a part of the request; Node.js refuses a headers timeout longer than the request timeout.',
+          fix: 'Give headersTimeoutMs a value up to requestTimeoutMs in .http({ ... }), or leave it out (60 seconds).',
+        },
+      );
+    }
     this.queryMode = options.query ?? 'flat';
     this._isBaggageTrusted = options.isBaggageTrusted;
     this.finishSettings = {
@@ -329,6 +387,28 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
       ),
     );
+  }
+
+  /**
+   * The limits of the body of a request to `route`: a route that takes no files
+   * (`acceptsUploads: false`) reads a multipart form within `bodyLimitBytes` too.
+   */
+  protected bodyLimitsOf(route?: HttpProviderRoute): BodyLimits {
+    return {
+      bodyLimitBytes: this.bodyLimitBytes,
+      uploadLimitBytes:
+        route?.acceptsUploads === false ? this.bodyLimitBytes : this.uploadLimitBytes,
+    };
+  }
+
+  /**
+   * Sets the timeouts (`timeouts`) on the `node:http` server of a provider, so a slow client
+   * (slowloris) cannot hold a connection; the providers on `node:http` call it once.
+   */
+  protected applyTimeouts(server: Server): void {
+    server.requestTimeout = this.timeouts.requestTimeoutMs;
+    server.headersTimeout = this.timeouts.headersTimeoutMs;
+    server.keepAliveTimeout = this.timeouts.keepAliveTimeoutMs;
   }
 
   /**
@@ -397,7 +477,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       `${this.label}.addUpgrade`,
       upgrade.owner,
     );
-    if (!this.supportsUpgrade) {
+    if (!this.canUpgrade) {
       throw setupError(
         'leyyo.http.upgrade-unsupported',
         `The HTTP server ${this.label} cannot take protocol upgrades (WebSocket); run on a server of node:http (node, express, fastify)`,
@@ -425,12 +505,23 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * Passes an upgrade to the handler of its path; another path is answered with 404 and closed,
-   * a target that is not a URL with 400. Providers on `node:http` call it from the server's
+   * a target that is not a URL, or one `requestTarget` refuses, with 400. Providers on `node:http` call it from the server's
    * `upgrade` event.
    */
   protected upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    // Node adds no 'error' listener to the socket of an upgrade: a client that resets the
+    // connection (ECONNRESET) would end the process. It stays when the socket is handed on; the
+    // WebSocket libraries add their own.
+    socket.on('error', () => {
+      socket.destroy();
+    });
+    this._upgraded.add(socket);
+    socket.once('close', () => {
+      this._upgraded.delete(socket);
+    });
     let path: string;
     try {
+      requestTarget.check(request.url ?? '/');
       path = new URL(request.url ?? '/', 'http://localhost').pathname;
     } catch {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -460,12 +551,17 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     try {
       await serve();
     } catch (e) {
-      this._answerFailure(request, response, e);
+      this.answerFailure(request, response, e);
     }
   }
 
-  /** The answer of a request whose serving failed; see `serveGuarded`. */
-  private _answerFailure(
+  /**
+   * The answer of a request whose serving failed, as `serveGuarded` writes it: the error reply
+   * with the security and CORS headers, 400 for a path that cannot be read; a 5xx is logged once.
+   * A provider whose framework hands it an error of its own (Express's error middleware) answers
+   * it here.
+   */
+  protected answerFailure(
     request: IncomingMessage,
     response: ServerResponse,
     thrown: unknown,
@@ -537,9 +633,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   abstract close(): Promise<void>;
 
   /**
-   * Waits for `closing` (the server's close, which waits for the running requests); after
-   * `drainTimeoutMs` stops the open streams, calls `closeAll` (to close every connection) and waits
-   * for `closing` again. A provider's `close` runs through it.
+   * Waits for `closing` (the server's close, which waits for the running requests and the
+   * upgraded sockets); after `drainTimeoutMs` stops the open streams, calls `closeAll` (to close
+   * every connection), cuts the upgraded sockets still open (a WebSocket server that has not
+   * closed them yet) and waits for `closing` again. A provider's `close` runs through it.
    */
   protected async drain(closing: Promise<void>, closeAll: () => void): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -560,21 +657,67 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     }
     this._streams.clear();
     closeAll();
+    for (const socket of this._upgraded) {
+      socket.destroy();
+    }
+    this._upgraded.clear();
     await closing;
   }
 
-  /** A stream that stays in `_streams` while it is written, for `drain`. */
+  /**
+   * A stream that stays in `_streams` while it is written, for `drain`. It leaves them when it
+   * ends, fails or is stopped, also when it is stopped before its first chunk (a client gone before
+   * the answer was written): its `return()` then stops the handler's items (`stop`) and closes its
+   * chunks (a file being read), which an async generator never started would not.
+   */
   private _tracked(stream: HttpReplyStream): HttpReplyStream {
     const streams = this._streams;
     streams.add(stream);
-    async function* chunks(): AsyncGenerator<string | Uint8Array> {
-      try {
-        yield* stream.chunks;
-      } finally {
-        streams.delete(stream);
+    let inner: AsyncIterator<string | Uint8Array> | undefined;
+    let isReleased = false;
+    const release = (): void => {
+      isReleased = true;
+      streams.delete(stream);
+    };
+    const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
+    const stop = (): Promise<IteratorReturnResult<undefined>> => {
+      if (isReleased) {
+        return Promise.resolve(done);
       }
-    }
-    return { ...stream, chunks: chunks() };
+      release();
+      stream.stop?.();
+      const chunks = inner ?? stream.chunks[Symbol.asyncIterator]();
+      // Never awaited: an iterator waiting for an item finishes its return() only after it.
+      void Promise.resolve(chunks.return?.()).catch(() => undefined);
+      return Promise.resolve(done);
+    };
+    const iterator: AsyncIterableIterator<string | Uint8Array> = {
+      next: async () => {
+        if (isReleased) {
+          return done;
+        }
+        inner ??= stream.chunks[Symbol.asyncIterator]();
+        try {
+          const step = await inner.next();
+          if (step.done === true) {
+            release();
+          }
+          return step;
+        } catch (e) {
+          release();
+          throw e;
+        }
+      },
+      return: stop,
+      [Symbol.asyncIterator]: () => iterator,
+    };
+    return {
+      ...stream,
+      chunks: iterator,
+      stop: () => {
+        void stop();
+      },
+    };
   }
 }
 

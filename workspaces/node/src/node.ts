@@ -8,6 +8,7 @@ import {
   HttpServerSetup,
   parseQuery,
   readBody,
+  requestTarget,
   RouteNotFoundError,
   pipeStream,
   replyHeaders,
@@ -20,9 +21,15 @@ import {
 
 /** Options of `.node(...)`. */
 export interface NodeHttpOptions {
-  /** Milliseconds an idle keep-alive connection stays open; Node's default otherwise. */
+  /**
+   * Milliseconds an idle keep-alive connection stays open; wins over `keepAliveTimeoutMs` of
+   * `.http(...)` (72 seconds by default).
+   */
   readonly keepAliveTimeoutMs?: number;
-  /** Milliseconds a request may take to arrive in full; Node's default otherwise. */
+  /**
+   * Milliseconds a request may take to arrive in full; wins over `requestTimeoutMs` of
+   * `.http(...)` (300 seconds by default).
+   */
   readonly requestTimeoutMs?: number;
 }
 
@@ -69,7 +76,7 @@ function write(res: ServerResponse, reply: HttpReply): void {
  */
 export class NodeHttpProvider extends HttpServerProvider<Server> {
   readonly native: Server;
-  override readonly supportsUpgrade = true;
+  override readonly canUpgrade = true;
   private readonly _router = new HttpRouter();
 
   /** The setup of a `node:http` server: `.node(...)`, `.http(...)`, `.attach()`. */
@@ -87,6 +94,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     this.native.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });
+    this.applyTimeouts(this.native);
     const { keepAliveTimeoutMs, requestTimeoutMs } = options.node ?? {};
     if (keepAliveTimeoutMs !== undefined) {
       this.native.keepAliveTimeout = keepAliveTimeoutMs;
@@ -133,6 +141,8 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
   }
 
   private async _serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Before `new URL`, which resolves `..` and backslashes and reads `//host` as a host.
+    requestTarget.check(req.url ?? '/');
     const url = new URL(req.url ?? '/', 'http://localhost');
     const method = req.method ?? 'GET';
     const preflight = this.preflight(method, req.headers);
@@ -161,7 +171,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     const headers = this.headersOf(req.headers);
     let answer: HttpReply;
     try {
-      const read = await readBody(req, headers, this);
+      const read = await readBody(req, headers, this.bodyLimitsOf(found.route));
       answer = await found.route.handle({
         method: found.route.method,
         path: url.pathname,

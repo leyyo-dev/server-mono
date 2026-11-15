@@ -93,4 +93,22 @@ describe('[4.1] maintenance', () => {
     httpMaintenance.$testApply('on', { path: 7 } as unknown as HttpMaintenanceCommand);
     assert.equal(httpMaintenance.commands.length, 0);
   });
+
+  test('[4.1.5] commands are bounded: passed ones are dropped, the oldest go past the cap, a big page is refused', () => {
+    const past = new Date(Date.now() - 1_000).toISOString();
+    off({ path: '/orders-api/orders', until: past });
+    off({ path: '/orders-api/orders/:orderId' });
+    // A command whose end passed is dropped when the next one comes.
+    assert.equal(httpMaintenance.commands.length, 1);
+    for (let index = 0; index < 1_005; index++) {
+      off({ path: `/orders-api/x${String(index)}` });
+    }
+    assert.equal(httpMaintenance.commands.length, 1_000);
+    assert.equal(httpMaintenance.commands[0]?.path, '/orders-api/x5');
+    off({ path: '/orders-api/big', page: 'x'.repeat(64 * 1024 + 1) });
+    assert.equal(
+      httpMaintenance.commands.some((c) => c.path === '/orders-api/big'),
+      false,
+    );
+  });
 });

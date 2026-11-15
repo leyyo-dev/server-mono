@@ -9,6 +9,14 @@ export interface VaryHeader {
    * `merge('Origin', 'Accept')` is `Origin, Accept`; `*` alone wins. `undefined` without names.
    */
   merge(...values: readonly (string | readonly string[] | undefined)[]): string | undefined;
+  /**
+   * The headers with `names` added to their `Vary`, whatever the case of its name (`vary`):
+   * `add(reply.headers, 'Accept-Language')`.
+   */
+  add(
+    headers: Readonly<Record<string, string | readonly string[]>>,
+    ...names: readonly string[]
+  ): Record<string, string | readonly string[]>;
 }
 
 class VaryHeaderImpl implements VaryHeader {
@@ -26,6 +34,26 @@ class VaryHeaderImpl implements VaryHeader {
       return '*';
     }
     return names.size === 0 ? undefined : [...names.values()].join(', ');
+  }
+
+  add(
+    headers: Readonly<Record<string, string | readonly string[]>>,
+    ...names: readonly string[]
+  ): Record<string, string | readonly string[]> {
+    const out: Record<string, string | readonly string[]> = {};
+    const known: (string | readonly string[])[] = [];
+    for (const [name, value] of Object.entries(headers)) {
+      if (name.toLowerCase() === 'vary') {
+        known.push(value);
+      } else {
+        out[name] = value;
+      }
+    }
+    const vary = this.merge(...known, ...names);
+    if (vary !== undefined) {
+      out['Vary'] = vary;
+    }
+    return out;
   }
 }
 

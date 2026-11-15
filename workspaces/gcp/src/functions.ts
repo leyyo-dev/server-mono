@@ -6,6 +6,7 @@ import {
   HttpServerSetup,
   parseQuery,
   readBody,
+  requestTarget,
   replyHeaders,
   replyPayload,
   startFunction,
@@ -113,6 +114,8 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     let reply: HttpReply;
     try {
       const read = await readBody(new Uint8Array(req.rawBody ?? []), headers, this);
+      // Before `new URL`, which resolves dot segments and backslashes.
+      requestTarget.check(req.originalUrl);
       const url = new URL(req.originalUrl, 'http://localhost');
       reply = await this.dispatch({
         method: req.method.toUpperCase(),

@@ -1,12 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { BaseError, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
   HttpServerProvider,
   HttpServerSetup,
   readBody,
+  requestTarget,
   RouteNotFoundError,
   pipeStream,
   replyPayload,
@@ -69,7 +70,7 @@ function write(res: Response, reply: HttpReply): void {
  */
 export class ExpressProvider extends HttpServerProvider<Express> {
   readonly native: Express;
-  override readonly supportsUpgrade = true;
+  override readonly canUpgrade = true;
   private _server: Server | undefined;
 
   /** The setup of an Express server: `.express(...)`, `.http(...)`, `.attach()`. */
@@ -88,6 +89,16 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     }
     // Query values are strings or lists of strings; the input pipeline casts them.
     this.native.set('query parser', 'simple');
+    this.native.use((req, _res, next) => {
+      // Express reads `//`, dot segments and backslashes otherwise than node:http; refused alike.
+      try {
+        requestTarget.check(req.url);
+      } catch (e) {
+        next(e);
+        return;
+      }
+      next();
+    });
     this.native.use((req, res, next) => {
       const preflight = this.preflight(req.method, req.headers);
       if (preflight === undefined) {
@@ -105,12 +116,26 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     });
   }
 
+  /** The `node:http` server while it listens; `undefined` before `listen` and after `close`. */
+  get server(): Server | undefined {
+    return this._server;
+  }
+
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
     this.native.use((req, res) => {
       void this.serveGuarded(req, res, () => this._notFound(req, res));
     });
+    // The last one: errors Express raises itself (a path parameter that is not valid
+    // percent-encoding, a refused target) get the error reply of every other failure, never
+    // Express's own page with the stack.
+    // Express knows an error middleware by its four parameters; `next` is never called.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the arity marks it for Express
+    this.native.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+      this.answerFailure(req, res, error);
+    });
     const server = createServer(this.native);
+    this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });
@@ -160,7 +185,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     const headers = this.headersOf(req.headers);
     let read: ReadBody;
     try {
-      read = await readBody(req, headers, this);
+      read = await readBody(req, headers, this.bodyLimitsOf(route));
     } catch (e) {
       write(res, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
       return;

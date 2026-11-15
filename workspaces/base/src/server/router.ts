@@ -1,4 +1,4 @@
-import { InvalidPathError } from './errors.ts';
+import { InvalidPathError } from './errors/invalid-path.error.ts';
 import type { HttpProviderRoute } from './provider.ts';
 
 /** A route found for a request, with its path parameters. */
