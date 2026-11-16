@@ -1,72 +1,64 @@
-import { testResets } from '@leyyo/core';
-
-/** A counter of `@leyyo/app-infra`, as far as the server uses it. */
-interface MetricCounter {
-  inc(labels: Readonly<Record<string, string>>, value?: number): void;
-}
-
-/** A histogram of `@leyyo/app-infra`, as far as the server uses it. */
-interface MetricHistogram {
-  observe(labels: Readonly<Record<string, string>>, value: number): void;
-}
-
-/** The part of `metrics` of `@leyyo/app-infra` the server needs. */
-export interface MetricFactory {
-  createCounter(config: {
-    name: string;
-    help: string;
-    labelNames: readonly string[];
-  }): MetricCounter;
-  createHistogram(config: {
-    name: string;
-    help: string;
-    labelNames: readonly string[];
-  }): MetricHistogram;
-}
+import { metricFactory, testResets, type MetricCounter, type MetricHistogram } from '@leyyo/core';
 
 /**
  * The Prometheus metrics of the HTTP requests a service answers, measured by the server itself,
  * whatever stands in front of it: `http_server_requests_total{method, route, status}` and
  * `http_server_request_duration_seconds{method, route}`. The route is its template, never the
- * concrete path. Nothing is measured until `@leyyo/app-infra` attaches them.
+ * concrete path. The metrics are created through `metricFactory` of `@leyyo/core` at their first
+ * use; nothing is measured until the application plugs a metrics package into the core.
  */
 export interface HttpServerMetrics {
-  /** Creates the metrics once; later calls do nothing. */
-  attach(factory: MetricFactory): void;
+  /**
+   * Does nothing: the metrics are created through `metricFactory` of `@leyyo/core`, which the
+   * metrics package plugs itself into. Kept for one release, for the infra packages that still call
+   * it.
+   * @deprecated Remove the call; nothing needs to be attached.
+   */
+  attach(factory: unknown): void;
   /** Counts an answered request by its status and records how long it took. */
   measured(method: string, route: string, status: number, seconds: number): void;
-  /** Only for tests: forgets the metrics, so another factory can be attached. */
+  /** Only for tests: forgets the metrics; they are created again at their first use. */
   $testReset(): void;
 }
 
-class HttpServerMetricsImpl implements HttpServerMetrics {
-  private _requests: MetricCounter | undefined;
-  private _duration: MetricHistogram | undefined;
+/** The metrics, once created. */
+interface HttpServerMetricSet {
+  readonly requests: MetricCounter;
+  readonly duration: MetricHistogram;
+}
 
-  attach(factory: MetricFactory): void {
-    if (this._requests !== undefined) {
-      return;
-    }
-    this._requests = factory.createCounter({
-      name: 'http_server_requests_total',
-      help: 'HTTP requests the service answered, by route template and status',
-      labelNames: ['method', 'route', 'status'],
-    });
-    this._duration = factory.createHistogram({
-      name: 'http_server_request_duration_seconds',
-      help: 'How long the service took to answer an HTTP request',
-      labelNames: ['method', 'route'],
-    });
+class HttpServerMetricsImpl implements HttpServerMetrics {
+  private _metrics: HttpServerMetricSet | undefined;
+
+  attach(): void {
+    // Nothing to attach: the metrics reach the metrics package through metricFactory.
   }
 
   measured(method: string, route: string, status: number, seconds: number): void {
-    this._requests?.inc({ method, route, status: String(status) });
-    this._duration?.observe({ method, route }, seconds);
+    const metrics = this._create();
+    metrics.requests.inc({ method, route, status: String(status) });
+    metrics.duration.observe({ method, route }, seconds);
   }
 
   $testReset(): void {
-    this._requests = undefined;
-    this._duration = undefined;
+    this._metrics = undefined;
+  }
+
+  /** Creates the metrics in `metricFactory` once. */
+  private _create(): HttpServerMetricSet {
+    this._metrics ??= {
+      requests: metricFactory.createCounter({
+        name: 'http_server_requests_total',
+        help: 'HTTP requests the service answered, by route template and status',
+        labelNames: ['method', 'route', 'status'],
+      }),
+      duration: metricFactory.createHistogram({
+        name: 'http_server_request_duration_seconds',
+        help: 'How long the service took to answer an HTTP request',
+        labelNames: ['method', 'route'],
+      }),
+    };
+    return this._metrics;
   }
 }
 

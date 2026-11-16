@@ -6,19 +6,14 @@ import {
   LogWriterProvider,
   LogWriterSetup,
   provider,
+  testResets,
   type LogFormat,
   type LogLine,
   type LogWriterOptions,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
-import {
-  Controller,
-  httpServer,
-  httpServerMetrics,
-  type MemoryHttpProvider,
-  type MetricFactory,
-} from '@leyyo/server';
+import { Controller, httpServer, httpServerMetrics, type MemoryHttpProvider } from '@leyyo/server';
 import { memoryServer } from './fixtures.ts';
 
 @Controller({ path: '/orders' })
@@ -27,20 +22,6 @@ class OrderController {
   one(): number {
     return 1;
   }
-}
-
-/** A metric factory of the test: what was counted and observed. */
-function factory(): { counted: unknown[]; observed: unknown[]; factory: MetricFactory } {
-  const counted: unknown[] = [];
-  const observed: unknown[] = [];
-  return {
-    counted,
-    observed,
-    factory: {
-      createCounter: () => ({ inc: (labels) => counted.push(labels) }),
-      createHistogram: () => ({ observe: (labels, value) => observed.push({ labels, value }) }),
-    },
-  };
 }
 
 /** A log writer of the test: keeps every line as JSON. */
@@ -62,30 +43,34 @@ class ArrayWriterProvider extends LogWriterProvider<string[]> {
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
   logger.$testReset();
   httpServerMetrics.$testReset();
   config.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');
+  // Unplugs the recorder of the core contracts (healthChecks, metricFactory, drainNeeds).
+  await testResets.$testRun();
 });
 
 const server = (): MemoryHttpProvider => memoryServer([OrderController]);
 
 describe('[6.1] request metrics', () => {
   test('[6.1.1] a request is counted by its route template and status, and timed', async () => {
-    const metrics = factory();
-    httpServerMetrics.attach(metrics.factory);
+    const infra = testTool.infra();
     await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
-    assert.deepEqual(metrics.counted, [
-      { method: 'GET', route: '/orders-api/orders/:orderId', status: '200' },
-    ]);
-    assert.equal(metrics.observed.length, 1);
+    assert.deepEqual(
+      infra.metrics.get('http_server_requests_total')?.calls.map((c) => c.labels),
+      [{ method: 'GET', route: '/orders-api/orders/:orderId', status: '200' }],
+    );
+    assert.equal(infra.metrics.get('http_server_request_duration_seconds')?.calls.length, 1);
   });
 
-  test('[6.1.2] nothing is measured before the metrics are attached', async () => {
+  test('[6.1.2] nothing is measured before a metrics package is plugged in', async () => {
     const reply = await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.equal(reply.status, 200);
+    const infra = testTool.infra();
+    assert.deepEqual(infra.metrics.get('http_server_requests_total')?.calls, []);
   });
 });
 
