@@ -104,8 +104,12 @@ text (an NDJSON failure answers its error instead).
 
 Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
 field is a list); multipart forms within `uploadLimitBytes` (files and fields together; the fields
-together within `bodyLimitBytes`, at most 1000 parts), and reading stops at once when a limit is
-passed (413). A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
+together within `bodyLimitBytes`, at most 1000 parts), and nothing more is kept once a limit is
+passed (413). The rest of a refused body (too large or malformed) is read and dropped before the
+answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
+socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
+instead of the 413 or 400. Past that much the socket is destroyed after all, so a client cannot
+keep the server reading. Function platforms get the body whole and are not concerned. A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
 only, so no large form is buffered before its checks run; a route a package adds
 (`httpServer.addRoute`) takes uploads unless it says `acceptsUploads: false`. Form fields are always
 own properties of the body: a field named `__proto__` or `toString` never reaches its prototype.
@@ -173,6 +177,24 @@ requests, then stops the streams still open (`return()` of the handler's iterato
 connection, upgraded sockets (WebSocket) included that their server has not closed yet, so an
 endless stream (server-sent events) or a WebSocket server that drains later never keeps the
 process from stopping.
+
+A streamed answer (server-sent events, NDJSON, a multipart answer such as GraphQL's `@defer`, a
+static file, gRPC-Web) is written as the client takes it: the producer is asked for the next
+item only when the socket has room, so nothing is buffered without end. A client that stops
+reading keeps the socket's buffer full; after `streamWriteStallMs` of that (60 seconds by default,
+`SERVER_STREAM_WRITE_STALL_MS`, `.http({ streamWriteStallMs })` wins, `0` turns it off, at most 2147483647) the stream is stopped (`return()` of the handler's iterator), the socket is destroyed
+and one warning is logged. The time a stream waits for its own next item (an event that has not
+happened yet) never counts. Every provider on `node:http` applies it (node and express through
+`pipeStream`, Fastify through `guardStall`); function platforms read streams whole and are not
+concerned.
+
+A listening server keeps an `'error'` listener for its whole life: a failure of the listening
+socket (an `accept` that runs out of file descriptors, `EMFILE`) is logged by
+`leyyo.http.HttpServerProvider` and the server goes on, never an uncaught error that ends the
+process; a port that cannot be taken still fails the start. `httpServer.listen()` starts the
+provider once: a second call while it starts, or after it listens, gets the same start, a failed
+start is tried again by the next call, and `close()` waits for a start still under way, so the
+server it opens is closed too.
 
 Three options act on an answer after the handler (all off by default):
 
@@ -255,6 +277,20 @@ Without error texts the message is the error's own; 5xx messages stay hidden eit
 before a route runs (no route, an unreadable body) use the default language
 (`callLanguage.setDefault`).
 
+`Content-Language` follows one rule in every Leyyo transport (HTTP, GraphQL, gRPC, WebSocket): it
+names the locale of the texts an answer carries, `callLanguage.locale`, and is written only when
+the answer carries such texts:
+
+- an error whose message the error texts wrote: the process has error texts (`errorTexts.use`)
+  and the error is public, not a hidden 5xx (`InternalError`); a call without a language of its
+  own has its message, and the header, in the default locale;
+- a success answer of a call that has a language of its own (`callLanguage.given`: the caller
+  middleware found one in `Accept-Language`, or the handler set it). A caller who asks for nothing
+  the service speaks gets no language (`languagePolicy.negotiate` answers `undefined`), so its
+  success answers carry no `Content-Language`.
+
+Here it is the `Content-Language` header, with `Vary: Accept-Language`.
+
 Every call writes a few small values into the context when it starts, named after the
 OpenTelemetry conventions: `httpCall.method`, `httpCall.route` (the template,
 `/orders-api/orders/:orderId`) and `httpCall.path` (the raw path); on a function platform also
@@ -311,9 +347,9 @@ service behind the gateway, whose callers are other services, turns it on with
 trace context (`traceparent`) is read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable; a writable gone already stops the stream instead) or read with `bufferReply(reply, { timeoutMs })`. A function platform reads a stream answer to its end, within the server's `requestTimeoutMs` (300 seconds by default): an endless `@EventStream` route is stopped there and answers 504 `leyyo.http.StreamBufferTimeoutError` instead of hanging, and every `@EventStream` route is warned of at mount (`leyyo.http.buffered-event-stream`); serve event streams from a listening server. `httpServer.dispatch` (the bulk of the service) reads streams within the same limit. A provider on `node:http` calls `this.applyTimeouts(server)` once, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable; a writable gone already stops the stream instead; the write stall limit `streamWriteStallMs` that `finish` sets on the stream applies), or its chunks are taken through `guardStall(reply.stream, res)` by a framework that pipes them itself, or the stream is read with `bufferReply(reply, { timeoutMs })`. A function platform reads a stream answer to its end, within the server's `requestTimeoutMs` (300 seconds by default): an endless `@EventStream` route is stopped there and answers 504 `leyyo.http.StreamBufferTimeoutError` instead of hanging, and every `@EventStream` route is warned of at mount (`leyyo.http.buffered-event-stream`); serve event streams from a listening server. `httpServer.dispatch` (the bulk of the service) reads streams within the same limit. A provider on `node:http` calls `this.applyTimeouts(server)` once, listens through `this.listenOn(server)` (or calls `this.watchErrors(server)` after its framework listened), so the listening server keeps its `'error'` listener, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

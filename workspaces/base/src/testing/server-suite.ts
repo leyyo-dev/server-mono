@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import {
   Field,
   Input,
   Output,
+  Logger,
   packageAssets,
   pipeline,
   provider,
@@ -199,6 +200,12 @@ class SuiteMoreApi {
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
 const endless = { isStopped: false };
 
+/** The flood of the suite (order 98): the items it made, and whether it was stopped. */
+const flood = { produced: 0, isStopped: false };
+
+/** The text of one item of the flood, 64 KiB. */
+const FLOOD_TEXT = 'f'.repeat(64 * 1024);
+
 /** How many calls of the late stream started. */
 const late = { calls: 0 };
 
@@ -260,7 +267,8 @@ class SuiteController extends SuiteApi {
 
   /**
    * 13 fails after its first item, 14 asks for SSE itself (before it returns its items: the body
-   * of an `async *` method runs only when the stream is read), 99 never ends.
+   * of an `async *` method runs only when the stream is read), 99 never ends, 98 never ends and
+   * gives large items as fast as it is read (a flood).
    */
   override events(input: OrderIdDto, ctx?: HandlerContext): AsyncIterable<OrderDto> {
     if (input.orderId === 14) {
@@ -283,6 +291,17 @@ class SuiteController extends SuiteApi {
   }
 
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
+    if (input.orderId === 98) {
+      try {
+        for (let index = 1; ; index++) {
+          flood.produced += 1;
+          yield Object.assign(new OrderDto(), { id: index, title: FLOOD_TEXT });
+          await Promise.resolve();
+        }
+      } finally {
+        flood.isStopped = true;
+      }
+    }
     if (input.orderId === 99) {
       try {
         for (let index = 1; ; index++) {
@@ -366,6 +385,12 @@ export interface SuiteOptions {
    * its own 400 (Cloud Run functions); the status is still checked, the rest is not.
    */
   readonly isPathRefusedByPlatform?: boolean;
+  /**
+   * The provider writes the answer's headers to a Node.js response itself although it runs
+   * through `send` (Cloud Run functions on the Functions Framework), so a header Node refuses
+   * fails there too.
+   */
+  readonly isHeaderWrittenByProvider?: boolean;
   /** The `node:http` server of a provider on a port, once it listens; for its timeouts. */
   readonly nodeServer?: (server: HttpServerProvider) => Server | undefined;
 }
@@ -438,6 +463,7 @@ export function serverSuite(
       cors: { origins: [APP], credentials: true, maxAgeSeconds: 600 },
       securityHeaders: true,
       drainTimeoutMs: 300,
+      streamWriteStallMs: 1_000,
     });
     httpServer.mount({ controllers: [SuiteController, SuiteLateController, SuiteMoreController] });
     const address = await server.listen();
@@ -1077,6 +1103,124 @@ export function serverSuite(
       testMatch.same(await scanned.json(), { size: 7, isBytes: true });
     });
 
+    test(`${id(1, 37)} a body far over the limit is answered 413, not with a reset, and the connection stays usable`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const json = await streamPost(`${origin}/suite/orders`, 'application/json', 2 * 1024 * 1024);
+      assert.equal(json.status, 413);
+      testMatch.like(JSON.parse(json.body), { name: 'leyyo.http.BodyTooLargeError' });
+      const boundary = 'suite-boundary';
+      const head = `--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`;
+      const form = await streamPost(
+        `${origin}/suite/orders/1/avatar`,
+        `multipart/form-data; boundary=${boundary}`,
+        2 * 1024 * 1024,
+        head,
+        `\r\n--${boundary}--\r\n`,
+      );
+      assert.equal(form.status, 413);
+      testMatch.like(JSON.parse(form.body), { name: 'leyyo.http.UploadTooLargeError' });
+      const after = await call('/orders/2');
+      assert.equal(after.status, 200);
+    });
+
+    test(`${id(1, 38)} a header Node refuses on a platform that writes it answers the standard 500, never the platform's crash text`, async () => {
+      if (send === undefined || options.isHeaderWrittenByProvider !== true) {
+        // The listening servers have [1.23]; the other platforms write no headers.
+        return;
+      }
+      for (const orderId of [1, 2]) {
+        const tag = await call(`/orders/${String(orderId)}/tag`);
+        assert.equal(tag.status, 500);
+        assert.equal(tag.headers.get('order-tag'), null);
+        testMatch.like(await tag.json(), { name: 'InternalError' });
+      }
+      assert.equal((await call('/orders/7')).status, 200);
+    });
+
+    test(`${id(1, 39)} a failure of the listening server is logged, never an uncaught error, and the server goes on`, async () => {
+      const native = send === undefined ? options.nodeServer?.(server) : undefined;
+      if (native === undefined) {
+        return;
+      }
+      const lines: unknown[][] = [];
+      // `error` is a getter that gives the method; typed as a plain property to spy on its getter.
+      const proto = Logger.prototype as unknown as { readonly error: unknown };
+      const logged = vi.spyOn(proto, 'error', 'get').mockReturnValue((...args: unknown[]) => {
+        lines.push(args);
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      // What an `accept` that runs out of file descriptors emits on a listening server.
+      native.emit('error', Object.assign(Object.create(null) as object, { code: 'EMFILE' }));
+      native.emit('error', Object.assign(Object.create(null) as object, { code: 'EMFILE' }));
+      assert.equal(lines.filter((l) => l[0] === 'the http server failed').length, 2);
+      assert.equal((await call('/orders/7')).status, 200);
+    });
+
+    test(
+      `${id(1, 40)} a client that stops reading a stream is cut after streamWriteStallMs; its producer stops and never runs ahead`,
+      { timeout: 15_000 },
+      async () => {
+        if (send !== undefined) {
+          // Buffering platforms read every item; nothing is written to a socket as it comes.
+          return;
+        }
+        assert.equal(server.streamWriteStallMs, 1_000);
+        flood.produced = 0;
+        flood.isStopped = false;
+        const lines: unknown[][] = [];
+        // `warn` is a getter that gives the method; typed as a plain property to spy on its getter.
+        const proto = Logger.prototype as unknown as { readonly warn: unknown };
+        const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+          lines.push(args);
+        });
+        onTestFinished(() => {
+          logged.mockRestore();
+        });
+        const url = new URL(origin);
+        const socket = connect(Number(url.port), url.hostname);
+        onTestFinished(() => {
+          socket.destroy();
+        });
+        socket.on('error', () => undefined);
+        const closed = new Promise<void>((resolve) => {
+          socket.once('close', () => {
+            resolve();
+          });
+        });
+        const startedAt = Date.now();
+        socket.write(`GET /suite/orders/98/events HTTP/1.1\r\nHost: ${url.host}\r\n\r\n`);
+        // The first bytes, then nothing more is read: the socket's buffers fill and stay full.
+        await new Promise<void>((resolve) => {
+          socket.once('data', () => {
+            socket.pause();
+            resolve();
+          });
+        });
+        await vi.waitFor(
+          () => {
+            assert.equal(flood.isStopped, true);
+          },
+          { timeout: 8_000, interval: 20 },
+        );
+        const tookMs = Date.now() - startedAt;
+        assert.ok(tookMs >= 1_000, String(tookMs));
+        // The server ended the connection: what was sent before is read, then it closes.
+        socket.resume();
+        await closed;
+        // Backpressure held the producer: far fewer items than the time would allow.
+        assert.ok(flood.produced * 64 * 1024 < 64 * 1024 * 1024, String(flood.produced));
+        assert.equal(
+          lines.filter((l) => l[0] === 'a stream was stopped, its client read nothing').length,
+          1,
+        );
+        assert.equal((await call('/orders/7')).status, 200);
+      },
+    );
+
     // The last test: it closes the server.
     test(`${id(1, 27)} close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
       if (send !== undefined) {
@@ -1187,5 +1331,64 @@ function rawRequest(origin: string, request: string): Promise<string> {
     socket.on('close', () => {
       resolve(text.split('\r\n')[0] ?? '');
     });
+  });
+}
+
+/**
+ * Posts a body of `size` bytes as a slow client does, in chunks, each written after the last one
+ * left: the server answers while the client is still sending. Rejects with the socket's error
+ * (`ECONNRESET`, `EPIPE`) when the server resets the connection, also after its answer: a client
+ * that is still writing its body then fails although the answer came.
+ */
+function streamPost(
+  url: string,
+  type: string,
+  size: number,
+  head = '',
+  tail = '',
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, {
+      method: 'POST',
+      headers: {
+        'content-type': type,
+        'content-length': String(head.length + size + tail.length),
+      },
+    });
+    let failure: Error | undefined;
+    let answer: { status: number; body: string } | undefined;
+    req.on('error', (e) => {
+      failure = e;
+    });
+    req.on('response', (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => {
+        answer = { status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') };
+      });
+    });
+    req.on('close', () => {
+      if (failure === undefined) {
+        // No answer and no error: a status of 0 fails the test's check.
+        resolve(answer ?? { status: 0, body: '' });
+      } else {
+        reject(failure);
+      }
+    });
+    const chunk = Buffer.alloc(64 * 1024, 'x');
+    let left = size;
+    const next = (): void => {
+      if (req.destroyed) {
+        return;
+      }
+      if (left <= 0) {
+        req.end(tail);
+        return;
+      }
+      const part = left >= chunk.length ? chunk : chunk.subarray(0, left);
+      left -= part.length;
+      req.write(part, () => setTimeout(next, 1));
+    };
+    req.write(head, next);
   });
 }

@@ -9,6 +9,7 @@ import Fastify, {
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
 import {
+  guardStall,
   BodyTooLargeError,
   errorReply,
   HttpServerProvider,
@@ -53,8 +54,11 @@ function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
     reply.raw.statusMessage = answer.statusText;
   }
   if (answer.stream !== undefined) {
-    // Fastify pipes the stream and destroys it when the client goes away (`return()`).
-    return reply.type(answer.stream.contentType).send(Readable.from(answer.stream.chunks));
+    // Fastify pipes the stream and destroys it when the client goes away (`return()`); a client
+    // that reads nothing for `streamWriteStallMs` is cut, as on the other providers.
+    return reply
+      .type(answer.stream.contentType)
+      .send(Readable.from(guardStall(answer.stream, reply.raw)));
   }
   const payload = replyPayload(answer);
   return payload === undefined
@@ -227,6 +231,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
     await this.native.listen({ port: this.port, host: this.host });
+    this.watchErrors(this.native.server);
     const address = this.native.server.address() as AddressInfo;
     return { host: address.address, port: address.port };
   }

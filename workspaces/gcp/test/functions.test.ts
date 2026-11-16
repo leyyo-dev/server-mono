@@ -45,4 +45,5 @@ afterAll(() => {
 serverSuite(1, (http) => GoogleFunctionsProvider.create().http(http).attach(), send, {
   isJsonRefusedByPlatform: true,
   isPathRefusedByPlatform: true,
+  isHeaderWrittenByProvider: true,
 });

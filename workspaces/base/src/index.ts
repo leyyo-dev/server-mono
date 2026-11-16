@@ -5,6 +5,7 @@ import './guard.ts';
 
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
+  BODY_DRAIN_LIMIT_BYTES,
   MULTIPART_PARTS_LIMIT,
   MultipartForm,
   parseForm,
@@ -22,6 +23,7 @@ export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export {
   bufferReply,
   encodeStream,
+  guardStall,
   pipeStream,
   streamFormatOf,
   type BufferLimits,

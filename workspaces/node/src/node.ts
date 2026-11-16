@@ -111,12 +111,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
 
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
-    await new Promise<void>((resolve, reject) => {
-      this.native.once('error', reject);
-      this.native.listen(this.port, this.host, () => {
-        resolve();
-      });
-    });
+    await this.listenOn(this.native);
     const address = this.native.address() as AddressInfo;
     return { host: address.address, port: address.port };
   }

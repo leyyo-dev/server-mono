@@ -87,3 +87,9 @@ at startup, also written to `.TODO.md` on a developer machine.
     core silences them on a controller or a handler, with a reason:
     `@Suppress('leyyo.server.route.naming', 'paths of the old .NET API')` (leyyo/common-mono [63]).
     Leyyo forbids nothing here; it warns, and every warning has a way out.
+
+# From the audit (user, 2026-11-16)
+
+- [27][mid] Give **the request an abort signal** that fires when the client disconnects, so a
+  handler (and a GraphQL query over HTTP, `GRAPHQL_SIGNAL` of leyyo/graphql-mono) can stop work
+  nobody waits for; today only a finished answer or a multipart stream's `return()` ends it.

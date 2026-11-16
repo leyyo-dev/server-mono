@@ -170,6 +170,8 @@ interface MountedRoute {
  */
 export class HttpServer {
   private _provider: HttpServerProvider | undefined;
+  /** The start of the provider, while it runs or once it listens; see `listen`. */
+  private _listening: Promise<void> | undefined;
   private _mounted: MountedRoute[] = [];
   private _router = new HttpRouter();
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
@@ -334,18 +336,35 @@ export class HttpServer {
     return server;
   }
 
-  /** Starts the HTTP server provider (after `mount`). */
-  async listen(): Promise<void> {
+  /**
+   * Starts the HTTP server provider (after `mount`) once: a second call while it starts, or after
+   * it listens, gets the same start; a failed start is forgotten, so the next call tries again.
+   */
+  listen(): Promise<void> {
     const server = this._provider;
     if (server === undefined) {
-      return;
+      return Promise.resolve();
     }
-    const address = await server.listen();
-    logger.named('leyyo.http.HttpServer').info('http server listening', {
-      provider: server.label,
-      port: address.port,
-      routes: this._mounted.length,
-    });
+    if (this._listening !== undefined) {
+      return this._listening;
+    }
+    const listening = server.listen().then(
+      (address) => {
+        logger.named('leyyo.http.HttpServer').info('http server listening', {
+          provider: server.label,
+          port: address.port,
+          routes: this._mounted.length,
+        });
+      },
+      (e: unknown) => {
+        if (this._listening === listening) {
+          this._listening = undefined;
+        }
+        throw e;
+      },
+    );
+    this._listening = listening;
+    return listening;
   }
 
   /**
@@ -373,14 +392,21 @@ export class HttpServer {
       );
   }
 
-  /** Stops taking requests and waits for the running ones. */
+  /**
+   * Stops taking requests and waits for the running ones; a start still under way is waited for
+   * first, so the server it opens is closed too.
+   */
   async close(): Promise<void> {
+    const listening = this._listening;
+    this._listening = undefined;
+    await listening?.catch(() => undefined);
     await this._provider?.close();
   }
 
   /** Forgets the mounted routes. Only for tests. */
   $testReset(): void {
     this._provider = undefined;
+    this._listening = undefined;
     this._mounted = [];
     this._router = new HttpRouter();
     this._added = new Map();

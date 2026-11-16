@@ -1,7 +1,19 @@
 import { Alias, Config, Field } from '@leyyo/core';
 
+/** The longest timer Node.js runs as given (2^31 - 1 ms); a longer one fires after 1 ms. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
 /** The HTTP server (`SERVER_*`); the maintenance switch is `MaintenanceConfig` (`SERVER_MAINTENANCE_*`). */
-@Config('leyyo.http.ServerConfig', { prefix: 'SERVER' })
+@Config('leyyo.http.ServerConfig', {
+  prefix: 'SERVER',
+  validate: (values) => {
+    const ms = values['streamWriteStallMs'];
+    return (
+      ms === undefined ||
+      (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_TIMER_MS)
+    );
+  },
+})
 export class ServerConfig {
   /**
    * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server takes the context fields of an incoming W3C
@@ -17,6 +29,16 @@ export class ServerConfig {
    * the new one is not set.
    */
   @Field('boolean') @Alias('HTTP_SHOULD_LOG_ACCESS') shouldLogAccess = false;
+  /**
+   * `SERVER_STREAM_WRITE_STALL_MS`: the longest time a streamed answer (server-sent events,
+   * NDJSON, a multipart answer, a file, gRPC-Web) may wait for its client to take more bytes, its
+   * socket's buffer full (backpressure, no `drain`); past it the stream is stopped and the socket
+   * destroyed, so a client that stops reading cannot hold the stream, its producer and its memory.
+   * The time the stream waits for its own next item never counts. 60 seconds by default; `0`
+   * turns the limit off; at most 2147483647. `.http({ streamWriteStallMs })` of the setup wins
+   * over it.
+   */
+  @Field('integer') streamWriteStallMs = 60_000;
 }
 
 /**

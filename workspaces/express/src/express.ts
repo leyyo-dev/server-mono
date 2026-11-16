@@ -140,12 +140,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       this.upgrade(req, socket, head);
     });
     this._server = server;
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(this.port, this.host, () => {
-        resolve();
-      });
-    });
+    await this.listenOn(server);
     const address = server.address() as AddressInfo;
     return { host: address.address, port: address.port };
   }

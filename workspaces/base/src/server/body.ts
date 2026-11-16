@@ -30,7 +30,18 @@ function streamOf(source: BodySource): Readable {
   return source instanceof Uint8Array ? Readable.from([source]) : Readable.from(source);
 }
 
-/** The whole body as bytes, refusing more than `limitBytes`. */
+/**
+ * The most bytes of a refused body (past its limit, or malformed) that are read and dropped
+ * before the answer, 8 MiB. A request whose body is not read to its end has its socket destroyed
+ * by Node: a client still sending gets a reset (`ECONNRESET`, `EPIPE`) and never sees the 413 or
+ * 400. Past this the socket is destroyed after all, so a client cannot keep the server reading.
+ */
+export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The whole body as bytes, refusing more than `limitBytes`. A body past the limit is read to its
+ * end and dropped (at most `BODY_DRAIN_LIMIT_BYTES` more), so the client gets the 413.
+ */
 async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer> {
   if (source instanceof Uint8Array) {
     if (source.length > limitBytes) {
@@ -40,14 +51,50 @@ async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
+  let isOver = false;
   for await (const chunk of source) {
     size += chunk.length;
-    if (size > limitBytes) {
-      throw new BodyTooLargeError({ limitBytes });
+    if (isOver) {
+      // Leaving the loop destroys the request, and the client gets a reset instead of the 413.
+      if (size > limitBytes + BODY_DRAIN_LIMIT_BYTES) {
+        break;
+      }
+    } else if (size > limitBytes) {
+      isOver = true;
+      chunks.length = 0;
+    } else {
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+  }
+  if (isOver) {
+    throw new BodyTooLargeError({ limitBytes });
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * Reads the rest of a refused body and drops it, then calls `done`: at most
+ * `BODY_DRAIN_LIMIT_BYTES`, past which the source is destroyed (`done` is called then too).
+ */
+function drain(input: Readable, done: () => void): void {
+  let isCalled = false;
+  let drained = 0;
+  const finish = (): void => {
+    if (!isCalled) {
+      isCalled = true;
+      done();
+    }
+  };
+  input.on('data', (chunk: Uint8Array) => {
+    drained += chunk.length;
+    if (drained > BODY_DRAIN_LIMIT_BYTES) {
+      input.destroy();
+      finish();
+    }
+  });
+  input.once('end', finish);
+  input.once('close', finish);
+  input.resume();
 }
 
 /**
@@ -163,8 +210,10 @@ export class MultipartForm {
  * A multipart form: fields into the body (repeated ones as lists), files buffered into `File`s.
  * The fields together stay within `bodyLimitBytes`, fields and files together within
  * `uploadLimitBytes`, and the form has at most `MULTIPART_PARTS_LIMIT` parts. Once a limit is
- * passed, or the source fails (a client gone mid-upload), reading stops: the source is destroyed
- * and the read rejected at once, so an endless form is never drained.
+ * passed or the form is malformed, parsing stops and the rest of the body is read and dropped (at
+ * most `BODY_DRAIN_LIMIT_BYTES`, then the source is destroyed) before the read is rejected, so
+ * the client gets the 413 or 400 instead of a reset. A source that fails (a client gone
+ * mid-upload) is destroyed and the read rejected at once.
  */
 function readMultipart(
   source: BodySource,
@@ -191,14 +240,20 @@ function readMultipart(
       return;
     }
     const input = streamOf(source);
-    const fail = (error: BaseError): void => {
+    const fail = (error: BaseError, isSourceFailed = false): void => {
       if (isDone) {
         return;
       }
       isDone = true;
       input.unpipe(parser);
-      input.destroy();
-      reject(error);
+      if (isSourceFailed || source instanceof Uint8Array) {
+        input.destroy();
+        reject(error);
+        return;
+      }
+      drain(input, () => {
+        reject(error);
+      });
     };
     const tooMany = (): void => {
       fail(new TooManyPartsError({ limit: MULTIPART_PARTS_LIMIT }));
@@ -240,7 +295,7 @@ function readMultipart(
       fail(InvalidBodyError.from(e));
     });
     input.on('error', (e: unknown) => {
-      fail(InvalidBodyError.from(e));
+      fail(InvalidBodyError.from(e), true);
     });
     parser.on('close', () => {
       if (!isDone) {

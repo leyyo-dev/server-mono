@@ -79,6 +79,7 @@ import {
   Redirect,
   parseForm,
   parseQuery,
+  guardStall,
   pipeStream,
   readBody,
   requestTarget,
@@ -2011,5 +2012,129 @@ describe('[1.25] streams written to a writable', () => {
     await vi.waitFor(() => {
       assert.equal(isClosed(), true);
     });
+  });
+});
+
+describe('[1.26] starting the server', () => {
+  test('[1.26.1] a second listen while one runs waits for it; the provider listens once, a close during it closes what it opened', async () => {
+    const memory = memoryServer([]);
+    let open: () => void = () => undefined;
+    const gate = new Promise<{ host: string; port: number }>((resolve) => {
+      open = () => {
+        resolve({ host: 'memory', port: 0 });
+      };
+    });
+    const listened = vi.spyOn(memory, 'listen').mockImplementation(() => gate);
+    const closed = vi.spyOn(memory, 'close');
+    const first = httpServer.listen();
+    const second = httpServer.listen();
+    assert.equal(first, second);
+    const closing = httpServer.close();
+    await testTool.settle(10);
+    assert.equal(closed.mock.calls.length, 0);
+    open();
+    await Promise.all([first, closing]);
+    assert.equal(listened.mock.calls.length, 1);
+    assert.equal(closed.mock.calls.length, 1);
+  });
+
+  test('[1.26.2] a failed listen is forgotten: the next one tries again', async () => {
+    const memory = memoryServer([]);
+    const listened = vi
+      .spyOn(memory, 'listen')
+      .mockImplementationOnce(() => Promise.reject(new ConflictError()))
+      .mockImplementationOnce(() => Promise.resolve({ host: 'memory', port: 0 }));
+    await assert.rejects(httpServer.listen());
+    await httpServer.listen();
+    assert.equal(listened.mock.calls.length, 2);
+  });
+});
+
+describe('[1.27] the write stall limit of streams', () => {
+  test('[1.27.1] 60 seconds by default; the setup sets it, 0 turns it off, an invalid value is a developer error', () => {
+    assert.equal(memoryServer([]).streamWriteStallMs, 60_000);
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    assert.equal(
+      MemoryHttpProvider.create().http({ streamWriteStallMs: 0 }).attach().streamWriteStallMs,
+      0,
+    );
+    provider.$testClear('http-server');
+    for (const streamWriteStallMs of [-1, 1.5, 2 ** 31, Number.NaN]) {
+      assert.equal(
+        thrown(() => MemoryHttpProvider.create().http({ streamWriteStallMs }).attach()).code,
+        'leyyo.http.stream-write-stall',
+      );
+    }
+  });
+
+  test('[1.27.2] the time a stream waits for its own items never counts; a target that takes nothing is cut once', async () => {
+    const chunks = async function* (waitMs: number): AsyncIterable<string> {
+      for (let index = 0; index < 3; index++) {
+        await testTool.settle(waitMs);
+        yield 'x';
+      }
+    };
+    const written: string[] = [];
+    const reading = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        written.push(chunk.toString());
+        done();
+      },
+    });
+    const slow = guardStall(
+      {
+        format: 'ndjson',
+        contentType: 'application/x-ndjson',
+        chunks: chunks(80),
+        writeStallMs: 30,
+      },
+      reading,
+    );
+    for await (const chunk of slow) {
+      reading.write(chunk);
+    }
+    testMatch.same(written, ['x', 'x', 'x']);
+    assert.equal(reading.destroyed, false);
+    // A target that never takes a chunk: the writer never asks for the next one.
+    const stop = vi.fn();
+    const stuck = new Writable({
+      write() {
+        // Never done: the client reads nothing.
+      },
+    });
+    const iterator = guardStall(
+      {
+        format: 'ndjson',
+        contentType: 'application/x-ndjson',
+        chunks: chunks(0),
+        stop,
+        writeStallMs: 30,
+      },
+      stuck,
+    )[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).done, false);
+    await vi.waitFor(() => {
+      assert.equal(stuck.destroyed, true);
+    });
+    assert.equal(stop.mock.calls.length, 1);
+  });
+
+  test('[1.27.3] SERVER_STREAM_WRITE_STALL_MS sets it; the setup wins; an invalid value fails the load', () => {
+    config.load({ sources: [testTool.source({ SERVER_STREAM_WRITE_STALL_MS: '5000' }, 'env')] });
+    assert.equal(memoryServer([]).streamWriteStallMs, 5_000);
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    assert.equal(
+      MemoryHttpProvider.create().http({ streamWriteStallMs: 0 }).attach().streamWriteStallMs,
+      0,
+    );
+    config.$testReset();
+    for (const value of ['-1', '2147483648']) {
+      assert.throws(() => {
+        config.load({ sources: [testTool.source({ SERVER_STREAM_WRITE_STALL_MS: value }, 'env')] });
+      });
+      config.$testReset();
+    }
   });
 });

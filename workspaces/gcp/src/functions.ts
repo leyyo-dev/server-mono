@@ -130,6 +130,18 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
+    try {
+      this._write(res, reply);
+    } catch (e) {
+      // A header Node refuses to write (a handler's value with a line break): the standard error
+      // answer, with none of the headers set so far; never the framework's crash answer, which
+      // carries Node's message.
+      this.answerFailure(req, res, e);
+    }
+  }
+
+  /** Writes an answer to the Functions Framework's response. */
+  private _write(res: Response, reply: HttpReply): void {
     res.status(reply.status);
     for (const [name, value] of Object.entries(replyHeaders(reply))) {
       res.setHeader(name, value);

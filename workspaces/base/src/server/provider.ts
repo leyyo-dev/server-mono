@@ -18,7 +18,7 @@ import {
   setupError,
 } from '@leyyo/core';
 import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
-import { ServerConfig } from '../config/server.config.ts';
+import { MAX_TIMER_MS, ServerConfig } from '../config/server.config.ts';
 import type { BodyLimits } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
@@ -229,6 +229,12 @@ export interface HttpServerOptions {
    */
   readonly drainTimeoutMs?: number;
   /**
+   * The longest time a streamed answer waits for its client to take more bytes (its socket's
+   * buffer full) before the stream is stopped and the socket destroyed; `SERVER_STREAM_WRITE_STALL_MS`
+   * otherwise, 60 seconds by default; `0` turns it off.
+   */
+  readonly streamWriteStallMs?: number;
+  /**
    * How long a request may take to arrive in full, headers and body; 300 seconds by default (a
    * slow client sending a large upload). Past it the connection is answered with 408 and closed.
    * `0` turns it off, which lets a client that sends a byte now and then hold a connection forever.
@@ -300,6 +306,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly canUpgrade: boolean = false;
   private readonly _upgrades = new Map<string, HttpUpgrade>();
   private readonly _isBaggageTrusted: boolean | undefined;
+  private readonly _streamWriteStallMs: number | undefined;
   private readonly _cors: CorsPolicy | undefined;
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
@@ -309,6 +316,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * `closeAllConnections` does not reach them, and the server's close waits for them.
    */
   private readonly _upgraded = new Set<Duplex>();
+  /** The servers with the permanent `'error'` listener of `watchErrors`. */
+  private readonly _watched = new WeakSet<Server>();
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
@@ -356,6 +365,22 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     }
     this.queryMode = options.query ?? 'flat';
     this._isBaggageTrusted = options.isBaggageTrusted;
+    const stallMs = options.streamWriteStallMs;
+    if (
+      stallMs !== undefined &&
+      (!Number.isSafeInteger(stallMs) || stallMs < 0 || stallMs > MAX_TIMER_MS)
+    ) {
+      throw new DeveloperError(
+        'leyyo.http.stream-write-stall',
+        `streamWriteStallMs must be a whole number from 0 to ${String(MAX_TIMER_MS)}, not ${String(stallMs)}`,
+        {
+          streamWriteStallMs: stallMs,
+          hint: 'streamWriteStallMs is how long a streamed answer waits for a client that reads nothing; 0 turns the limit off, and Node.js runs no longer timer.',
+          fix: 'Give it in milliseconds in .http({ streamWriteStallMs: 60_000 }), or leave it out (SERVER_STREAM_WRITE_STALL_MS, 60 seconds).',
+        },
+      );
+    }
+    this._streamWriteStallMs = stallMs;
     this.finishSettings = {
       compression:
         options.compression === undefined || options.compression === false
@@ -379,6 +404,18 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   get isBaggageTrusted(): boolean {
     return this._isBaggageTrusted ?? (config.isLoaded && config.get(ServerConfig).isBaggageTrusted);
+  }
+
+  /**
+   * How long a streamed answer waits for its client to take more bytes before it is stopped and
+   * its socket destroyed: the setup's `streamWriteStallMs`, else `SERVER_STREAM_WRITE_STALL_MS`,
+   * else 60 seconds; `0` is off.
+   */
+  get streamWriteStallMs(): number {
+    return (
+      this._streamWriteStallMs ??
+      (config.isLoaded ? config.get(ServerConfig).streamWriteStallMs : 60_000)
+    );
   }
 
   /**
@@ -416,6 +453,40 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * Starts a `node:http` server on the provider's port and host and keeps a permanent `'error'`
+   * listener on it once it listens: a failure of the listening server (an `accept` that runs out
+   * of file descriptors, `EMFILE`) is logged, never an uncaught error that ends the process. A
+   * failure to listen (a port in use) rejects instead. The providers on `node:http` listen
+   * through it.
+   */
+  protected async listenOn(server: Server): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.port, this.host, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    this.watchErrors(server);
+  }
+
+  /**
+   * Adds the permanent `'error'` listener of a listening `node:http` server (see `listenOn`), once
+   * per server; a provider whose framework listens itself (Fastify) calls it after the listen.
+   */
+  protected watchErrors(server: Server): void {
+    if (this._watched.has(server)) {
+      return;
+    }
+    this._watched.add(server);
+    server.on('error', (e: unknown) => {
+      logger.named('leyyo.http.HttpServerProvider').error('the http server failed', e, {
+        provider: this.label,
+      });
+    });
+  }
+
+  /**
    * The answer to a CORS preflight, before any route is looked up; `undefined` when CORS is off
    * or the request is not a preflight. Every provider asks it first.
    */
@@ -433,7 +504,12 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   protected finish(answer: HttpReply, origin?: string): HttpReply {
     const reply =
-      answer.stream === undefined ? answer : { ...answer, stream: this._tracked(answer.stream) };
+      answer.stream === undefined
+        ? answer
+        : {
+            ...answer,
+            stream: { ...this._tracked(answer.stream), writeStallMs: this.streamWriteStallMs },
+          };
     if (this._cors === undefined && this._security === undefined) {
       return reply;
     }

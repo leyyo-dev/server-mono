@@ -28,6 +28,11 @@ export interface HttpReplyStream {
    * wait for the stream to end; the server's own streams have it, a package's may not.
    */
   readonly stop?: () => void;
+  /**
+   * The longest time the stream waits for its client to take more bytes (`streamWriteStallMs` of
+   * the provider, which sets it); `undefined` or `0` is no limit. See `guardStall`.
+   */
+  readonly writeStallMs?: number;
 }
 
 const CONTENT_TYPES: Readonly<Record<'sse' | 'ndjson', string>> = {
@@ -194,7 +199,7 @@ async function nextOrTick<T>(
  * released. A failure of the transport is logged (`debug` for a client gone, `warn` otherwise).
  */
 export function pipeStream(stream: HttpReplyStream, target: Writable): void {
-  const source = Readable.from(stream.chunks, { objectMode: false });
+  const source = Readable.from(guardStall(stream, target), { objectMode: false });
   const abandon = (): void => {
     stream.stop?.();
     source.destroy();
@@ -214,6 +219,67 @@ export function pipeStream(stream: HttpReplyStream, target: Writable): void {
     logFailure(e);
     abandon();
   }
+}
+
+/**
+ * The chunks of a stream, stopped when its client takes no more bytes for `stream.writeStallMs`:
+ * the writer (a pipe into `target`) asks for the next chunk only when the socket has room, so the
+ * time between handing out a chunk and the next ask is the time the client keeps the socket's
+ * buffer full. Past the limit the stream is stopped (`stop`, the producer's `return()`), `target`
+ * is destroyed with its socket, and one warning is logged. The time the stream waits for its own
+ * next item never counts, and nothing is read ahead meanwhile: backpressure holds the producer.
+ * Without a limit (`undefined` or `0`) the chunks are given as they are. Every provider writes its
+ * streams through it (`pipeStream` on `node:http`; Fastify pipes it itself).
+ * @param stream - The stream of an answer, its limit set by the provider (`finish`).
+ * @param target - The writable the chunks go to: the `ServerResponse` of the request.
+ */
+export function guardStall(
+  stream: HttpReplyStream,
+  target: Writable,
+): AsyncIterable<string | Uint8Array> {
+  const stallMs = stream.writeStallMs ?? 0;
+  if (stallMs <= 0) {
+    return stream.chunks;
+  }
+  const source = stream.chunks[Symbol.asyncIterator]();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const disarm = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const stall = (): void => {
+    timer = undefined;
+    if (target.destroyed) {
+      return;
+    }
+    logger.named('leyyo.http.pipeStream').warn('a stream was stopped, its client read nothing', {
+      streamWriteStallMs: stallMs,
+      bufferedBytes: target.writableLength,
+    });
+    stream.stop?.();
+    // Never awaited: the producer may wait for an item.
+    void Promise.resolve(source.return?.()).catch(() => undefined);
+    target.destroy();
+  };
+  const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
+  const iterator: AsyncIterableIterator<string | Uint8Array> = {
+    next: async () => {
+      disarm();
+      const step = await source.next();
+      if (step.done !== true && !target.destroyed) {
+        timer = setTimeout(stall, stallMs);
+        timer.unref();
+      }
+      return step;
+    },
+    return: async () => {
+      disarm();
+      await Promise.resolve(source.return?.()).catch(() => undefined);
+      return done;
+    },
+    [Symbol.asyncIterator]: () => iterator,
+  };
+  return iterator;
 }
 
 /** A stream that could not be written to its end: a client gone is expected, anything else not. */
