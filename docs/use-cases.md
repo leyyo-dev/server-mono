@@ -1,0 +1,571 @@
+# Use cases
+
+The reasons behind the features of the HTTP server (`@leyyo/server` and its providers), written
+down so the examples, the tutorials and the getting-started guide (Phase 6 of leyyo/common-mono's
+`docs/todo.md`) can tell the story behind each API. One section per feature: the situation, what
+NestJS does, what Leyyo offers and why it is shaped this way. Items of `docs/todo.md` are marked
+as planned.
+
+## The same application on Express, Fastify, `node:http` and functions
+
+**Situation.** A team starts a service on Express, moves the hot one to Fastify a year later, and
+runs a third as a Lambda function. Each move turns up small differences: how a body is limited,
+how a route is matched, which headers an error carries, what a malformed request gets.
+
+**In NestJS.** Nest runs on `@nestjs/platform-express` or `@nestjs/platform-fastify`, and the
+adapter shows through: Express middleware does not run on Fastify, body parsing and its limits are
+the framework's, `@Res()` hands out the framework's own object. A function needs a wrapper around
+the Express app (`@codegenie/serverless-express`, formerly `@vendia/serverless-express`), and
+`@nestjs/azure-func-http` is no longer kept up.
+
+**What Leyyo offers.** The routes, the input pipeline, the errors and the answers belong to
+`@leyyo/server`; a provider only takes requests and writes answers. Choosing a platform is one
+line of the entry module:
+
+```ts
+// A container
+FastifyProvider.create().http({ port: 8040, contextPath: 'orders-api' }).attach();
+// or ExpressProvider.create() / NodeHttpProvider.create(), with the same .http(...)
+
+// AWS Lambda
+AwsLambdaProvider.create().http({ contextPath: 'orders-api' }).attach();
+export const handler = AwsLambdaProvider.handler();
+```
+
+**What it brings.**
+
+- Every provider runs the shared tests of `@leyyo/server/testing` (`serverSuite`), so "the same"
+  is checked, not hoped for: bodies, limits, errors, CORS, streams, static files.
+- Body parsing is Leyyo's (`readBody`), so no Express body parser and no Fastify plugin decide the
+  limits; Fastify's `bodyLimit` is overridden by `bodyLimitBytes`.
+- An error the framework raises itself (Express on a bad percent-encoding) gets Leyyo's error
+  answer, never the framework's HTML page with a stack.
+- The framework is installed by its provider only and re-exported from it
+  (`import { express } from '@leyyo/server-express'`), so its version is never a second decision.
+
+**Why it is shaped this way.** A framework is a way to take requests, not a programming model.
+Keeping the model in one package is what makes moving between Express, Fastify and the clouds a
+change of one line.
+
+## A server without a framework: `@leyyo/server-node`
+
+**Situation.** A small service in a container (Cloud Run, Azure Container Apps, App Runner,
+Fargate) should start fast and carry as few dependencies as possible.
+
+**In NestJS.** Nest always runs on Express or Fastify; there is no adapter for `node:http` alone.
+
+**What Leyyo offers.** `NodeHttpProvider` serves the routes on Node's own HTTP server, with
+Leyyo's router (`HttpRouter`) and body reader.
+
+```ts
+NodeHttpProvider.create()
+  .node({ keepAliveTimeoutMs: 65_000 })
+  .http({ port: 8040, contextPath: 'orders-api' })
+  .attach();
+```
+
+**What it brings.**
+
+- No framework to install, patch or audit; the smallest footprint and the fastest start.
+- The same answers as on Express and Fastify, since the shared suite runs on it too.
+
+## Lambda, Azure Functions and Cloud Run functions without an adapter
+
+**Situation.** A team runs some endpoints as functions: an API Gateway in front of Lambda, a
+function URL, an Application Load Balancer, an Azure HTTP function, a Cloud Run function. Each
+platform hands over the request in its own event shape and wants the answer in that shape.
+
+**In NestJS.** The usual way is to boot Nest on Express and wrap it with serverless-express, which
+turns the event into a fake Node request and back. The app is booted inside the handler by hand,
+cold starts included, and the event's request id does not reach the logs on its own.
+
+**What Leyyo offers.** One provider per cloud answers the platform's event directly through the
+same pipeline: `AwsLambdaProvider` (REST APIs with payload 1.0, HTTP APIs and function URLs with
+payload 2.0, ALB events), `AzureFunctionsProvider` (the v4 model, one function for every path) and
+`GoogleFunctionsProvider` (Cloud Run functions through the Functions Framework).
+
+```ts
+AzureFunctionsProvider.create().http({ contextPath: 'orders-api' }).attach();
+AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name', { authLevel })
+```
+
+**What it brings.**
+
+- The first call starts the application (config, bootstrap, routes); later calls reuse it.
+- A request without a correlation header takes the platform's id: the Lambda request id, the
+  Azure invocation id, the Cloud Trace id or the execution id on GCP (each can be turned off,
+  e.g. `.lambda({ correlateRequestId: false })`).
+- `faasCall.invocationId` and `faasCall.isColdStart` are in the context of every call.
+- Cookies, base64 bodies, multipart forms and binary answers follow each platform's rules (one
+  `Set-Cookie` per cookie where the platform allows it), so the handler never knows.
+
+**Why it is shaped this way.** A function cannot send an answer in parts, so a streamed answer is
+read to its end within `requestTimeoutMs`; an endless `@EventStream` route answers 504
+`StreamBufferTimeoutError` there instead of hanging, and is warned of at mount
+(`leyyo.http.buffered-event-stream`). Lambda ends an environment without a signal, so shutdown
+hooks are not guaranteed there. Leyyo needs Node.js 26, which managed runtimes reach late; which
+runtime each provider can use today is still to be written down (todo [31]).
+
+## Tests that answer requests without a network
+
+**Situation.** A team wants hundreds of route tests that run in milliseconds: no port, no socket,
+no flaky "address in use".
+
+**In NestJS.** Tests usually call supertest on `app.getHttpServer()`, which still listens on an
+ephemeral port. Fastify's `inject` (light-my-request) avoids the socket, but only on the Fastify
+adapter.
+
+**What Leyyo offers.** `MemoryHttpProvider` answers requests through the same routes, input
+pipeline and answers as a real server; `httpServer.dispatch(request)` does the same inside a
+running service (for the entries of a bulk request).
+
+```ts
+const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+httpServer.mount({ controllers: [OrderController] });
+const reply = await memory.inject({ method: 'GET', path: '/orders-api/orders/7' });
+assert.equal(reply.status, 200);
+```
+
+**What it brings.**
+
+- Fast tests independent of the provider the service runs on in production.
+- A provider author gets a ready test suite, `serverSuite`, instead of writing one.
+
+## Paths that cannot slip past a gateway rule
+
+**Situation.** A gateway in front denies `/orders-api/leyyo/metrics` to the outside. A client asks
+for `/orders-api/x/%2e%2e/leyyo/metrics`.
+
+**In NestJS.** What happens depends on the adapter: `node:http` resolves the dot segments, Express
+and Fastify do not, so a rule of the gateway may match a path the service then reads otherwise.
+
+**What Leyyo offers.** Every provider checks the target of a request the same way before its route
+is looked up (`requestTarget`): an empty segment (`//`), a backslash or a dot segment (`.`, `..`,
+also as `%2e`) is answered with 400 `InvalidPathError`, protocol upgrades included.
+
+**What it brings.**
+
+- One reading of a path everywhere, so the gateway and the service agree on what was asked.
+- The reserved `/leyyo/` area (probes, metrics, hooks) cannot be reached by a detour; an
+  application route there is refused at startup (`leyyo.http.reserved-path`, decided 2026-11-08).
+
+## Bodies and uploads within limits, refused cleanly
+
+**Situation.** A client posts a 200 MB JSON body or a multipart form with ten thousand parts.
+
+**In NestJS.** Limits are set per adapter: body-parser's `limit` on Express, `bodyLimit` on
+Fastify, multer's limits for files. They are counted differently, and a refused body left unread
+can make the client see a connection reset instead of the 413.
+
+**What Leyyo offers.** One reader with the same limits on every provider: `bodyLimitBytes` for
+JSON and url-encoded forms, `uploadLimitBytes` for multipart forms (files and fields together, at
+most 1000 parts). A route without an `@Upload` field reads a form within `bodyLimitBytes` only.
+
+**What it brings.**
+
+- 413 `BodyTooLargeError` or `UploadTooLargeError` and 400 `InvalidBodyError` on every provider.
+- The rest of a refused body is read and dropped (at most `BODY_DRAIN_LIMIT_BYTES`, 8 MiB), so a
+  client still sending gets the 413, not `ECONNRESET`; past that the socket is closed, so nobody
+  keeps the server reading.
+- Form fields are always own properties: a field named `__proto__` never reaches a prototype.
+
+## Timeouts against slow clients, and a shutdown that drains
+
+**Situation.** A client sends one byte every few seconds (slowloris). A load balancer reuses idle
+connections that the server has just closed. A rollout stops a pod while server-sent event streams
+and WebSockets are open.
+
+**In NestJS.** Node's defaults apply unless the team sets them on `app.getHttpServer()`; Node's
+5-second keep-alive is shorter than a load balancer's 60-second idle timeout, which ends in random
+502s. `enableShutdownHooks` closes the server, but an endless stream keeps the process alive.
+
+**What Leyyo offers.** The providers on `node:http` share `requestTimeoutMs` (300 s),
+`headersTimeoutMs` (60 s) and `keepAliveTimeoutMs` (72 s, longer than a load balancer's idle
+timeout). `drainTimeoutMs` (10 s) bounds a shutdown: `close` waits that long for running requests,
+then stops open streams (`return()` of the handler's iterator) and closes every connection,
+upgraded sockets included.
+
+**What it brings.**
+
+- Safe defaults without a line of setup, overridable per provider.
+- A rollout that ends on time, whatever streams were open.
+- A failure of the listening socket (`EMFILE`) is logged and the server goes on, never an
+  uncaught error that ends the process.
+
+## Streams with back pressure: NDJSON and server-sent events
+
+**Situation.** An export endpoint sends a million rows; a dashboard follows events live and must
+resume after a reconnect.
+
+**In NestJS.** `@Sse()` takes an Observable of message events. There is no NDJSON, no back
+pressure (the Observable pushes whatever the socket can take), no keep-alive comment and no help
+with `Last-Event-ID`.
+
+**What Leyyo offers.** A handler that returns an async iterable streams its items, each through
+the output pipeline: NDJSON by default, server-sent events when the client asks for them. A route
+marked `@EventStream` of `@leyyo/common-http` always answers events, with ids a client sends back
+in `Last-Event-ID`, an event name, `retry:` and a keep-alive comment after `keepAliveMs` (15 s).
+
+```ts
+@Get('/events')
+@Output(OrderEventDto)
+@EventStream({ id: 'seq' })
+async *events(input: SinceDto): AsyncIterable<OrderEventDto> { ... }
+```
+
+**What it brings.**
+
+- The producer is asked for the next item only when the socket has room, so nothing is buffered
+  without end; a client that stops reading is cut after `streamWriteStallMs` (60 s).
+- A client that goes away stops the handler's stream.
+- A failure ends an SSE stream with an `event: error` holding the public error.
+
+## One error body, filters, and RFC 9457 when asked
+
+**Situation.** Every service must answer errors the same way, a front end looks errors up by
+name, and one partner insists on `application/problem+json`.
+
+**In NestJS.** Built-in exceptions answer `{ statusCode, message, error }`; anything else is an
+exception filter written by hand. Problem details come from a community package
+(nestjs-problem-details), and translated messages from nestjs-i18n plus a filter.
+
+**What Leyyo offers.** Every error answers `ErrorResponse` of `@leyyo/core` (`name`, `message` in
+the caller's language, `params`, `items`, `time`, `correlation`, `services`), with the error's name
+as the status text. Error filters change the answer for a route, a controller or the application;
+`problemJsonFilter` is one of them.
+
+```ts
+httpErrorFilters.add(problemJsonFilter);
+
+const lockedAs423: HttpErrorFilter = ({ error, standard }) =>
+  error instanceof OrderLockedError ? { ...standard, status: 423 } : undefined;
+
+@Controller()
+@ErrorFilter(lockedAs423)
+class OrderController extends OrderApi { ... }
+```
+
+**What it brings.**
+
+- A 5xx answers `InternalError` with no details; nothing internal leaks.
+- Messages in the call's language with `Content-Language` and `Vary: Accept-Language`, once the
+  application sets its error texts (`errorTexts.use(...)`).
+- Filters are synchronous and run in the call's context; one that throws is logged and skipped,
+  so an error answer never fails twice.
+
+**Why it is shaped this way.** Error filters are HTTP only (decided 2026-11-11): a broker reply,
+gRPC and GraphQL keep their own answers, and the error event of a stream is never filtered, since
+its status is gone already.
+
+## Redirects that never lead away, and downloads
+
+**Situation.** After a form is posted the browser should go to the new order; a login page takes
+`?next=` from the query. An attacker sets `next=//evil.example`.
+
+**In NestJS.** `@Redirect()` and `res.redirect()` send whatever address they are given; guarding
+against an open redirect is the team's job.
+
+**What Leyyo offers.** `@Redirect(...)` (or `httpRedirect.to(ctx, ...)`) sends the call elsewhere
+after the handler, with an address fixed or made from the result. Only a path of this site goes;
+another site needs `{ isExternal: true }`.
+
+```ts
+@Post('/orders')
+@Output(OrderDto)
+@Redirect((r: OrderDto) => `/orders/${r.id}`) // 303 after POST, 302 after GET
+create(input: NewOrderDto): Promise<OrderDto> { ... }
+```
+
+**What it brings.**
+
+- `//host`, and addresses with control characters or whitespace that browsers drop (`/\t/host`),
+  are refused as developer errors (`leyyo.http.redirect.invalid-location`).
+- `@Download(...)` names a file fixed or from the result, with non-ASCII names as `filename*`.
+
+## Static files served by Leyyo, on functions too
+
+**Situation.** A service with a few pages serves its styles, scripts and images, and the same
+service also runs as a function.
+
+**In NestJS.** `@nestjs/serve-static` uses `express.static` or `@fastify/static`, so caching,
+ranges and hidden files follow the adapter; on a function they go through the serverless wrapper.
+
+**What Leyyo offers.** `httpStatic.serve(path, options)` answers files of the assets, found in
+layers (the application's `dist/assets/public` over the packages'), the same on every provider
+(decided 2026-11-13).
+
+```ts
+httpStatic.serve('/static'); // GET /static/app.css answers dist/assets/public/app.css
+httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', hashedNames: false });
+```
+
+**What it brings.**
+
+- A strong `ETag`, `Last-Modified` and 304; hashed names (`app.3f2a9c.js`) get
+  `immutable` for a year.
+- `Range` answers 206, or 416 `FileRangeError`; files are streamed, never read whole.
+- No folder listing, no hidden files (`.env`), no path or link that leaves the folder; a wrong or
+  overlapping path stops the start.
+
+## Pages from templates, with error pages by name (`@leyyo/server-render`)
+
+**Situation.** An admin area renders a few HTML pages next to the JSON API, with a page for "not
+found" and another for everything else.
+
+**In NestJS.** `@Render()` with an Express view engine works well. Error pages are an exception
+filter written by hand, and a form that shows itself again with its errors is up to the team.
+
+**What Leyyo offers.** `@Render(template, options)` answers the DTO the API would send as JSON
+through a template of `@leyyo/template`; error pages are picked by the error's name, the classes it
+extends, then the status.
+
+```ts
+httpRender.configure({ error: 'error' });
+
+@Get('/:orderId')
+@Output(OrderDto)
+@Render('order-detail', { errors: { RecordNotFoundError: 'not-found', 500: 'oops' } })
+detail(input: OrderIdDto): Promise<OrderDto> { ... }
+```
+
+**What it brings.**
+
+- A missing or ambiguous template engine stops the start (`leyyo.http.render.no-engine`).
+- Without an error page, a plain escaped page answers: no style, no script, no stack.
+- With `@Redirect` returning `undefined`, a posted form renders itself again with its errors;
+  the CSRF token of `@leyyo/caller-csrf` goes into its `_csrf` field (decided 2026-11-13).
+
+## Routes turned off for maintenance from the hub
+
+**Situation.** A partner's system is down for an hour, and the routes that depend on it should
+answer "under maintenance, back at 14:00" instead of failing one by one.
+
+**In NestJS.** Nothing is built in; teams write a guard that reads a flag from a database or a
+feature-flag service.
+
+**What Leyyo offers.** With `SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB=true`, the central application
+turns routes off through the hub, by controller FQN, method, path, service and pod. A route that is
+off answers 503 `RouteMaintenanceError` with `reason`, `until` and `Retry-After`;
+`httpMaintenance.find(route)` tells whether a route is off.
+
+**What it brings.**
+
+- No deployment to switch routes off, and no code in the handlers.
+- Leyyo's own routes (probes, metrics) are never turned off.
+- Commands come from outside, so they are bounded: at most 1,000 kept, expired ones dropped, a
+  page over 64 KiB refused.
+
+## Every route measured and reported, without code
+
+**Situation.** Operations want request counts and durations per route, an access log when there is
+no Ingress writing one, and a list of the endpoints each service really serves.
+
+**In NestJS.** Metrics come from a community package (`@willsoto/nestjs-prometheus`) plus an
+interceptor, the access log from nestjs-pino; nothing reports endpoints.
+
+**What Leyyo offers.** `http_server_requests_total{method, route, status}` and
+`http_server_request_duration_seconds{method, route}`, with the route template as the label, once
+`@leyyo/app-infra` plugs in its Prometheus registry. `SERVER_SHOULD_LOG_ACCESS=true` writes one
+line per request. Every route is reported on the hub as a call endpoint when mounted and at its
+first call.
+
+**What it brings.**
+
+- The same metric names in every service, from every provider.
+- A map of which endpoints exist and which are really called.
+
+## Baggage only from trusted callers
+
+**Situation.** Context fields travel between services in the W3C `baggage` header. A client
+outside could set them too: a tenant, a role, a flag.
+
+**In NestJS.** The OpenTelemetry SDK reads `baggage` from every request; trusting it is the
+team's decision, usually not taken.
+
+**What Leyyo offers.** Propagated context fields are read only when the server trusts its callers:
+off by default, on for an internal service behind the gateway with `.http({ isBaggageTrusted:
+true })` or `SERVER_IS_BAGGAGE_TRUSTED=true`. `traceparent` is read either way, so traces link.
+
+**What it brings.**
+
+- A public service cannot be told who the caller is by a header.
+- Internal services keep their context across calls with one setting.
+
+## Routes matched by specificity on every provider (planned, todo [21])
+
+**Situation.** `GET /categories/all` and `GET /categories/:category` are written in two files; on
+one provider `all` is a category, on another it is the list.
+
+**In NestJS.** On Express the first route added wins, so the import order decides; Fastify's
+router lets the fixed part win. Nest's documents warn about the order.
+
+**What Leyyo plans.** Routes matched part by part from the left, a fixed part winning over a
+`:param`, the same on every provider: the own router keeps its routes sorted, and the Express
+provider adds them in that order. What no order can resolve (`/categories/:id` and
+`/categories/:slug`) becomes a startup warning naming both handlers. Not available yet; today the
+own router and Express take the first match.
+
+**What it will bring.**
+
+- One answer per path whatever the provider and the file order, as in Spring MVC and ASP.NET Core.
+
+## Route checks at startup (planned, todo [22], [23])
+
+**Situation.** A route has `:categoryId` in its path and a field `id` in its input; a `GET` takes
+body fields that `fetch` never sends; a 204 route declares an answer type; a route has neither
+security nor `@Public`.
+
+**In NestJS.** These run and fail at the first call, or never fail and quietly lose a value.
+
+**What Leyyo offers today.** Two handlers of one method, path and version
+(`leyyo.http.duplicate-route`) and a `@Path` field without its `:param`
+(`leyyo.http.unknown-path-param`) stop the start with a developer error.
+
+**What Leyyo plans.** Every check runs once while the route table is built and never stops the
+application: a route that cannot work is closed (it answers a developer error explaining the
+problem, the others run), and the problem is a startup warning, also written to `.TODO.md` on a
+developer machine. A route without security or `@Public` is a warning on a developer machine and
+closed on a server unless a setting makes it a warning. Not available yet.
+
+**What it will bring.**
+
+- Mistakes found at startup, with the route and the fix named, not by a user.
+- One broken route never takes the service down.
+
+## Route style warnings and legacy APIs (planned, todo [24]-[26])
+
+**Situation.** A team rewrites an old .NET API and must keep its paths (`/api/Users`), while new
+routes should follow the house style.
+
+**In NestJS.** Express matches case-insensitively by default, Fastify does not; nothing warns
+about style.
+
+**What Leyyo plans.** Warnings for a handler answering an entity instead of a DTO, a `GET`
+answering a plain array, paths against the naming rules and a prefix written twice ([24]); 405
+with `Allow`, automatic `HEAD` and `OPTIONS` ([25]); case-sensitive matching everywhere, with
+`caseInsensitive` per controller to imitate a legacy API, and every warning silenced on purpose
+with `@Suppress(key, reason)` of the core ([26]). Not available yet.
+
+**What it will bring.**
+
+- Leyyo forbids nothing here: it warns, and every warning has a documented way out.
+
+## Signed URLs (planned, todo [20])
+
+**Situation.** An email verification, a password reset or an unsubscribe link must work without a
+token, for a limited time, and must not be forged.
+
+**In NestJS.** A community package (nestjs-url-generator) or code by hand.
+
+**What Leyyo plans.** Signed links of the application's own routes, like Laravel's
+`temporarySignedRoute`: a builder makes the link from a route and its params, a check (`@Signed`)
+refuses a missing, wrong or expired signature with its own error classes, and the keys come from
+the data protection key ring (leyyo/common-mono todo [49]) so they rotate. Not available yet.
+
+## An abort signal when the client goes away (planned, todo [27])
+
+**Situation.** A report query runs for 20 seconds; the user closed the tab after two.
+
+**In NestJS.** Nothing is built in; a handler listens to the raw request's `close` event itself.
+
+**What Leyyo plans.** The request gets an abort signal that fires when the client disconnects, so
+a handler, and a GraphQL query over HTTP, stops work nobody waits for. Not available yet; today
+only a finished answer or a stream's `return()` ends the work.
+
+## More providers (planned, todo [1]-[14])
+
+**What Leyyo plans.** Koa, Hono and Elysia providers ([1]-[3], low), and providers for Yandex,
+Alibaba, OCI, Cloudflare Workers, Vercel, Netlify, Tencent, Huawei, DigitalOcean, Scaleway and IBM
+([4]-[14]); the cloud ones wait for an account to test on. None is built yet. Each will run the
+same `serverSuite`, so an application moves to it with one line.
+
+## Every platform by its name: the platform catalog (proposed, 2026-11-17)
+
+**Situation.** A developer searches "leyyo fly.io", "leyyo railway" or "leyyo render". Most of
+these platforms run a container that listens on `PORT`; Leyyo runs there today with
+`@leyyo/server-node`, but nothing says so, and a platform without a package looks unsupported.
+
+**In NestJS.** The docs have no list of platforms; answers live in blog posts and forum threads.
+Hono, Astro and Nitro do better: a page per runtime or provider, and Nitro detects a provider from
+its environment.
+
+**What Leyyo would offer.**
+
+- One list of platforms as data (name, kind, support, package, the variable that shows it), read
+  by the READMEs, the site (a page per platform), the package catalog of portal and the CLI.
+  Unsupported platforms stay in the list with the reason, so a search still finds an answer.
+- `@leyyo/platform`: one small package, a subpath per platform (`@leyyo/platform/fly`), each only
+  `config.preset` calls for the platform's proxy headers and settings, with every platform name in
+  its `keywords`. It replaces a package per container platform ([4], [12]-[14]).
+- At start, a platform recognized by its own variable (`FLY_APP_NAME`) without its preset gives a
+  developer warning; `leyyo doctor` checks the same, and `leyyo new --platform fly` writes the
+  preset and the platform's files.
+
+**What it brings.**
+
+- A developer finds the platform by its name, in the docs, on npm and in the CLI.
+- One list, so the docs, the site and the CLI never disagree about what runs where.
+- Container platforms cost a preset each, not a package to maintain.
+
+**Why it is shaped this way.** A proxy header is trusted only when the request really came through
+that proxy. The platform's variable says where the image runs, not who sent the request, so it only
+warns; trusting the header stays an explicit choice, made by installing the preset.
+
+## A fetch provider under the function platforms (proposed, 2026-11-17)
+
+**Situation.** Hono, Elysia, Cloudflare Workers, Vercel and Netlify ([2], [3], [7]-[9]) all take a
+standard `Request` and answer a `Response`. Written one by one, they would each repeat the same
+translation.
+
+**In NestJS.** Nest sits on Express or Fastify; fetch-based platforms need community adapters, one
+per platform.
+
+**What Leyyo would offer.** `@leyyo/server-fetch`: a provider that turns a `Request` into a Leyyo
+call and its answer into a `Response`, passing the same `serverSuite`; the platforms above become
+thin wrappers over it. Node.js 26 has `Request` and `Response` as globals, so it is useful on Node
+before any other runtime.
+
+**What it brings.**
+
+- One translation instead of five, tested once.
+- The edge platforms get closer, but only the HTTP part: see the next section.
+
+## Runtimes other than Node.js (decided: not supported, 2026-11-17)
+
+**Situation.** Developers ask for Bun, Deno, Cloudflare Workers, Fastly or Akamai.
+
+**Where Leyyo stands.** Leyyo runs on Node.js only. The core reads the packages' assets, texts and
+`types.json` from the file system, takes config from `process.env` and keeps the context of a call
+in `AsyncLocalStorage`; edge runtimes have no file system, and some have tight memory and time
+limits. A provider is not enough: assets embedded in the bundle (a step past leyyo/common-mono
+[64]) would come first. The platform catalog lists these runtimes with this reason.
+
+## CloudEvents from event triggers (proposed, 2026-11-17)
+
+**Situation.** Function platforms deliver events (Eventarc, Azure Event Grid, Knative) as CNCF
+CloudEvents: `ce-*` headers or a JSON envelope with `id`, `source`, `type` and `dataschema`.
+
+**In NestJS.** Nothing built in; the handler reads the envelope by hand.
+
+**What Leyyo would offer.** A binding between CloudEvents and Leyyo's messages: `id` and the
+correlation id, `dataschema` and the data version, `source` and `type` and the topic, so an event
+trigger runs through the same handler pipeline as a broker message.
+
+**What it brings.**
+
+- Event triggers of every cloud handled like the broker's messages.
+- Correlation and data versions kept across a platform's own event system.
+
+## At parity with NestJS
+
+Some features work about as well in Nest, natively or with a well-known package:
+
+- CORS (`cors` of `.http(...)`, preflights answered before any route) and Nest's `enableCors`;
+  security headers (`securityHeaders`, helmet's options) and helmet.
+- Compression (Brotli, zstd, gzip on the thread pool), `ETag` with 304 and the compression
+  middleware and Express's etag; Leyyo adds `Server-Timing`.
+- Cookies (`@Cookie`, `setCookie`), `@Download` and `StreamableFile`, nested queries
+  (`query: 'nested'` with `qs`) and Express's extended query parser.
+- API versions: Leyyo picks them from the media type only (`@Version`), while Nest also offers URI,
+  header and custom strategies.
+- Express and Fastify themselves; in Nest, their plugins can be used directly.

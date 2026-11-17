@@ -112,3 +112,14 @@ at startup, also written to `.TODO.md` on a developer machine.
   months late. Find which runtime each provider (`workspaces/aws`, `azure`, `gcp`) can run on
   today, and write in its README what it needs (a container image, a custom runtime) until the
   managed one exists.
+
+## Docs out of date (user, 2026-11-17)
+
+Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
+
+- [32][mid] The example of `workspaces/base/README.md` writes `@Field('integer')`; use
+  `leyyo.core.Integer`.
+- [33][mid] Reword [21] and [22]: two handlers of one method, path and version
+  (`leyyo.http.duplicate-route`) and a `@Path` field without its `:param`
+  (`leyyo.http.unknown-path-param`) already stop the start today; the plan changes them to closing
+  only that route.
