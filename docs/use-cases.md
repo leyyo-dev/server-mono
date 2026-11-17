@@ -479,7 +479,7 @@ Alibaba, OCI, Cloudflare Workers, Vercel, Netlify, Tencent, Huawei, DigitalOcean
 ([4]-[14]); the cloud ones wait for an account to test on. None is built yet. Each will run the
 same `serverSuite`, so an application moves to it with one line.
 
-## Every platform by its name: the platform catalog (proposed, 2026-11-17)
+## Every platform by its name: the platform catalog (planned, todo [34])
 
 **Situation.** A developer searches "leyyo fly.io", "leyyo railway" or "leyyo render". Most of
 these platforms run a container that listens on `PORT`; Leyyo runs there today with
@@ -511,7 +511,7 @@ its environment.
 that proxy. The platform's variable says where the image runs, not who sent the request, so it only
 warns; trusting the header stays an explicit choice, made by installing the preset.
 
-## A fetch provider under the function platforms (proposed, 2026-11-17)
+## A fetch provider under the function platforms (planned, todo [35])
 
 **Situation.** Hono, Elysia, Cloudflare Workers, Vercel and Netlify ([2], [3], [7]-[9]) all take a
 standard `Request` and answer a `Response`. Written one by one, they would each repeat the same
@@ -540,7 +540,7 @@ in `AsyncLocalStorage`; edge runtimes have no file system, and some have tight m
 limits. A provider is not enough: assets embedded in the bundle (a step past leyyo/common-mono
 [64]) would come first. The platform catalog lists these runtimes with this reason.
 
-## CloudEvents from event triggers (proposed, 2026-11-17)
+## CloudEvents from event triggers (planned, todo [36])
 
 **Situation.** Function platforms deliver events (Eventarc, Azure Event Grid, Knative) as CNCF
 CloudEvents: `ce-*` headers or a JSON envelope with `id`, `source`, `type` and `dataschema`.

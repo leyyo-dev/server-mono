@@ -123,3 +123,21 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
   (`leyyo.http.duplicate-route`) and a `@Path` field without its `:param`
   (`leyyo.http.unknown-path-param`) already stop the start today; the plan changes them to closing
   only that route.
+
+## Platforms and edge (user, 2026-11-18)
+
+From the proposals in `docs/use-cases.md`.
+
+- [34][low] Add the **platform catalog**: one list of platforms as data (name, kind, support, the
+  package, the variable that shows it, the reason when unsupported), read by the READMEs, the site,
+  portal's package catalog and the CLI. `@leyyo/platform` with a subpath per container platform
+  (`@leyyo/platform/fly`), each only `config.preset` calls for the platform's proxy headers and
+  settings, every platform name in `keywords`; it replaces [4], [12]-[14]. At start a platform seen
+  by its own variable (`FLY_APP_NAME`) without its preset gives a developer warning; `leyyo doctor`
+  checks the same and `leyyo new --platform fly` writes the preset (leyyo/cli-mono).
+- [35][low] Add `@leyyo/server-fetch`: a provider from a standard `Request` to a Leyyo call and its
+  answer to a `Response`, passing `serverSuite`; [2], [3] and [7]-[9] become thin wrappers over it.
+- [36][low] Add a **CloudEvents binding**: `ce-*` headers and the JSON envelope mapped to Leyyo's
+  messages (`id` and the correlation id, `dataschema` and the data version, `source` and `type` and
+  the topic), so event triggers (Eventarc, Event Grid, Knative) run through the handler pipeline of
+  a broker message.
