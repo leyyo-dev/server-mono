@@ -4,12 +4,12 @@ import { Controller, HTTP_RESPONSE } from '@leyyo/server';
 
 /** The query of the echo route: `?word=...`. */
 export class EchoQuery {
-  @Query() @Field('text') word!: string;
+  @Query() @Field('leyyo.core.PlainText') word!: string;
 }
 
 /** What the echo route answers: the word it got. */
 export class EchoDto {
-  @Field('text') word!: string;
+  @Field('leyyo.core.PlainText') word!: string;
 }
 
 /**

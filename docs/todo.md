@@ -104,3 +104,11 @@ at startup, also written to `.TODO.md` on a developer machine.
   in `base/src/server/provider.ts` near 615 has no try/catch. And a redirect to a URL with
   characters above U+00FF answers 500 (`redirect.ts` near 43: `CONTROL_OR_SPACE` lets them through,
   nothing encodes them, Node refuses the `Location` header) (audit 3, 1.7, 2.6).
+
+## From the NestJS comparison (user, 2026-11-17)
+
+- [31][hot] **Check Node.js 26 on the function platforms**: Leyyo needs `>=26`, while managed
+  runtimes (AWS Lambda, Azure Functions, Google Cloud Run functions) follow new Node.js versions
+  months late. Find which runtime each provider (`workspaces/aws`, `azure`, `gcp`) can run on
+  today, and write in its README what it needs (a container image, a custom runtime) until the
+  managed one exists.

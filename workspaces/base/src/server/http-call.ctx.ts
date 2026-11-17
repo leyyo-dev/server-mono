@@ -18,7 +18,7 @@ export interface HttpCallFields {
  * `httpCall.path`. Small values only; the request itself stays out of the context (`HTTP_REQUEST`).
  */
 export const httpCall = defineAslRules<HttpCallFields>('leyyo.server.HttpCall', {
-  method: { type: 'text', kinds: ['http'], attribute: 'http.request.method' },
-  route: { type: 'text', kinds: ['http'], attribute: 'http.route' },
-  path: { type: 'text', kinds: ['http'], attribute: 'url.path' },
+  method: { type: 'leyyo.core.PlainText', kinds: ['http'], attribute: 'http.request.method' },
+  route: { type: 'leyyo.core.PlainText', kinds: ['http'], attribute: 'http.route' },
+  path: { type: 'leyyo.core.PlainText', kinds: ['http'], attribute: 'url.path' },
 });

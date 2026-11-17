@@ -27,7 +27,7 @@ import { httpRender, Render } from '@leyyo/server-render';
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('text') title!: string;
+  @Field('leyyo.core.PlainText') title!: string;
 }
 
 @Controller({ path: '/orders' })
@@ -262,12 +262,12 @@ describe('[1.3] maintenance', () => {
 class OrderMissingError extends NotFoundError {}
 
 class DraftDto {
-  @Field('text') title!: string;
+  @Field('leyyo.core.PlainText') title!: string;
   @Field('boolean') isDraft!: boolean;
 }
 
 class SaveDto {
-  @Field('text | undefined') title?: string;
+  @Field('leyyo.core.PlainText | undefined') title?: string;
 }
 
 @Controller({ path: '/more' })

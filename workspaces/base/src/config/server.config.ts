@@ -38,7 +38,7 @@ export class ServerConfig {
    * turns the limit off; at most 2147483647. `.http({ streamWriteStallMs })` of the setup wins
    * over it.
    */
-  @Field('integer') streamWriteStallMs = 60_000;
+  @Field('leyyo.core.Integer') streamWriteStallMs = 60_000;
 }
 
 /**

@@ -5,7 +5,7 @@ import { httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 /** The path value `:orderId` of an order route. */
 export class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
 }
 
 type Controllers = NonNullable<NonNullable<Parameters<typeof httpServer.mount>[0]>['controllers']>;

@@ -96,22 +96,22 @@ import { OrderIdDto, memoryServer } from './fixtures.ts';
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') title!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') title!: string;
 }
 
 class NewOrderDto {
-  @Field('text') title!: string;
-  @Header('Accept-Language') @Field('text | undefined') language?: string;
+  @Field('leyyo.core.PlainText') title!: string;
+  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
 }
 
 class OrderQuery extends PageQuery {
-  @Field('text | undefined') title?: string;
+  @Field('leyyo.core.PlainText | undefined') title?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('integer') orderId!: number;
-  @Body() @Field('text') caption!: string;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Body() @Field('leyyo.core.PlainText') caption!: string;
   @Upload({ maxSizeBytes: 10, types: ['image/png'] })
   @Field('leyyo.http.HttpFile')
   image!: HttpFile;
@@ -234,7 +234,7 @@ describe('[1.1] contract', () => {
   test('[1.1.2] a field has one source, paths are checked, a contract method never runs', () => {
     const twoSources = () => {
       class Both {
-        @Query() @Body() @Field('text') x!: string;
+        @Query() @Body() @Field('leyyo.core.PlainText') x!: string;
       }
       return routesOf(Both);
     };
@@ -367,7 +367,7 @@ describe('[1.2] server', () => {
     );
     httpServer.$testReset();
     class BadPathDto {
-      @Path() @Field('integer') id!: number;
+      @Path() @Field('leyyo.core.Integer') id!: number;
     }
     @Controller({ path: '/bad' })
     class Bad {
@@ -585,7 +585,7 @@ describe('[1.6] middleware options', () => {
 });
 
 class LangDto {
-  @Path() @Field('text') lang!: string;
+  @Path() @Field('leyyo.core.PlainText') lang!: string;
   @Query() @Field('boolean | undefined') multi?: boolean;
 }
 
@@ -716,7 +716,7 @@ class CallController {
 
 /** A propagated field, as a service declares one. */
 const callTenant = defineAslRules<{ tenantId: string }>('test.server.Tenant', {
-  tenantId: { type: 'text', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 
 describe('[1.9] call fields', () => {
@@ -950,13 +950,13 @@ describe('[1.11] reserved path', () => {
 });
 
 class SearchFilter {
-  @Field('text') status!: string;
-  @Field('text | undefined') city?: string;
+  @Field('leyyo.core.PlainText') status!: string;
+  @Field('leyyo.core.PlainText | undefined') city?: string;
 }
 
 class SearchInput {
   @Field(SearchFilter) filter!: SearchFilter;
-  @Field('List<text>') tags!: string[];
+  @Field('List<leyyo.core.PlainText>') tags!: string[];
 }
 
 @Controller({ path: '/search' })
@@ -1165,7 +1165,7 @@ describe('[1.15] a base path read at mount', () => {
 });
 
 class PageDto {
-  @Field('text') title!: string;
+  @Field('leyyo.core.PlainText') title!: string;
 }
 
 @Controller({ path: '/pages' })
@@ -1333,16 +1333,16 @@ describe('[1.17] event streams', () => {
 });
 
 class OrderV2Dto {
-  @Field('integer') id!: number;
-  @Field('text') name!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 class OrderKeyDto {
-  @Path() @Field('integer') key!: number;
+  @Path() @Field('leyyo.core.Integer') key!: number;
 }
 
 class RenameDto {
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 @Controller({ path: '/versioned' })

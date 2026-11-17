@@ -57,36 +57,36 @@ import type { HandlerContext } from '@leyyo/core';
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('integer') id!: number;
-  @Field('text') title!: string;
+  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.PlainText') title!: string;
 }
 
 class OrderIdDto {
-  @Path() @Field('integer') orderId!: number;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
 }
 
 class FeedQuery {
-  @Path() @Field('integer') orderId!: number;
-  @Header('Last-Event-ID') @Field('text | undefined') lastEventId?: string;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Header('Last-Event-ID') @Field('leyyo.core.PlainText | undefined') lastEventId?: string;
 }
 
 class NewOrderDto {
-  @Field('text') title!: string;
-  @Header('Accept-Language') @Field('text | undefined') language?: string;
+  @Field('leyyo.core.PlainText') title!: string;
+  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('integer') orderId!: number;
-  @Body() @Field('text') caption!: string;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Body() @Field('leyyo.core.PlainText') caption!: string;
   @Upload({ maxSizeBytes: 10, types: ['image/png'] })
   @Field('leyyo.http.HttpFile')
   image!: HttpFile;
 }
 
 class NoteDto {
-  @Path() @Field('integer') orderId!: number;
-  @Field('text') text!: string;
-  @Cookie('Theme') @Field('text | undefined') theme?: string;
+  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Field('leyyo.core.PlainText') text!: string;
+  @Cookie('Theme') @Field('leyyo.core.PlainText | undefined') theme?: string;
 }
 
 @HttpApi('/orders')

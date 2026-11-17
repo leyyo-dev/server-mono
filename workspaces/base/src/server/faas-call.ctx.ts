@@ -13,6 +13,6 @@ export interface FaasCallFields {
  * functions), written next to `httpCall`: `faasCall.invocationId`, `faasCall.isColdStart`.
  */
 export const faasCall = defineAslRules<FaasCallFields>('leyyo.server.Faas', {
-  invocationId: { type: 'text', kinds: ['http'], attribute: 'faas.invocation_id' },
+  invocationId: { type: 'leyyo.core.PlainText', kinds: ['http'], attribute: 'faas.invocation_id' },
   isColdStart: { type: 'boolean', kinds: ['http'], attribute: 'faas.coldstart' },
 });
