@@ -141,3 +141,11 @@ From the proposals in `docs/use-cases.md`.
   messages (`id` and the correlation id, `dataschema` and the data version, `source` and `type` and
   the topic), so event triggers (Eventarc, Event Grid, Knative) run through the handler pipeline of
   a broker message.
+
+## From the SDK list (user, 2026-11-18)
+
+- [37][mid] Check the **signatures of incoming webhooks** before the handler: a route decorator and
+  a check over the raw body for the Standard Webhooks spec (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature`; Svix, Resend, ...) and the own schemes of Stripe, GitHub, Slack and
+  Shopify; the secret from config, a time window against replays, the id kept for idempotency; a
+  bad signature never reaches the handler. leyyo/payment-mono needs it.
