@@ -8,13 +8,6 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
  * use; nothing is measured until the application plugs a metrics package into the core.
  */
 export interface HttpServerMetrics {
-  /**
-   * Does nothing: the metrics are created through `metricFactory` of `@leyyo/core`, which the
-   * metrics package plugs itself into. Kept for one release, for the infra packages that still call
-   * it.
-   * @deprecated Remove the call; nothing needs to be attached.
-   */
-  attach(factory: unknown): void;
   /** Counts an answered request by its status and records how long it took. */
   measured(method: string, route: string, status: number, seconds: number): void;
   /** Only for tests: forgets the metrics; they are created again at their first use. */
@@ -29,10 +22,6 @@ interface HttpServerMetricSet {
 
 class HttpServerMetricsImpl implements HttpServerMetrics {
   private _metrics: HttpServerMetricSet | undefined;
-
-  attach(): void {
-    // Nothing to attach: the metrics reach the metrics package through metricFactory.
-  }
 
   measured(method: string, route: string, status: number, seconds: number): void {
     const metrics = this._create();
