@@ -479,6 +479,32 @@ Alibaba, OCI, Cloudflare Workers, Vercel, Netlify, Tencent, Huawei, DigitalOcean
 ([4]-[14]); the cloud ones wait for an account to test on. None is built yet. Each will run the
 same `serverSuite`, so an application moves to it with one line.
 
+## A controller that serves its whole contract, checked while it is typed
+
+**Situation.** The orders service of the bike shop adds `cancel` to `OrdersApi`. The remote
+client of the checkout service calls it the same day, but `OrdersController` was not touched:
+the controller extends the contract, so it compiles, and the first call answers 500 with
+`leyyo.http.not-implemented`. Another developer copies `@Post('/:orderId/cancel')` onto the
+override with a typo in the path, and the route the clients call is gone.
+
+**In NestJS.** A controller and its client share no contract class; the routes are written on the
+controller, so nothing can be missing from it, and a client (`HttpService`, a generated SDK)
+finds out at run time or in an end-to-end test. With an interface for the contract
+(`implements OrdersApi`) TypeScript reports a missing method, but not a route that differs.
+
+**What Leyyo offers.** `@leyyo/server` brings an editor entry (`"leyyo": { "editor" }`) that
+`@leyyo/cli-ts` loads into VS Code and IntelliJ. It warns at the controller's name for every route
+method of the contract it does not override (`leyyo.http.contract-method`), with a quick fix that
+adds the method with the contract's signature and imports, a `// TODO` and a `DeveloperError`
+body; and it warns at an override's own route decorators when they give another route than the
+contract's (`leyyo.http.contract-route`), with a quick fix that removes them.
+
+**What it brings.**
+
+- A contract change shows up in the controller at once, not at the first call.
+- The route stays where the clients and the API document read it: in the contract.
+- No setup in the service: the check comes with the server package the service already has.
+
 ## Every platform by its name: the platform catalog (planned, todo [34])
 
 **Situation.** A developer searches "leyyo fly.io", "leyyo railway" or "leyyo render". Most of

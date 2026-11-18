@@ -65,6 +65,21 @@ class OrderController extends OrderApi {
 }
 ```
 
+In the editor (VS Code, IntelliJ), the TypeScript plugin `@leyyo/cli-ts` loads this package's
+editor entry (`"leyyo": { "editor": { "entry": "./dist/editor.js" } }`, the subpath
+`@leyyo/server/editor`) from the project's `node_modules` and checks every `@Controller` against
+the contract it extends; nothing to set up beyond `leyyo editor`. The findings are warnings:
+
+| Rule                         | When                                                                                                                                                                        | Quick fix                                                                                                                                                       |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.http.contract-method` | a route method of the contract (`@Get`, `@Post`, ... on the `@HttpApi` class or a contract above it) is not overridden, so a call answers with `leyyo.http.not-implemented` | adds the method (or all missing ones) with the contract's signature and its imports; the body is a `// TODO` and `DeveloperError('leyyo.http.not-implemented')` |
+| `leyyo.http.contract-route`  | an override has route decorators of its own that differ from the contract's: the server serves that route, while the clients and the API document call the contract's       | removes the override's route decorators                                                                                                                         |
+
+A class between the controller and the contract counts as the controller's. A contract read from a
+declaration file (a published types package) has no decorators there, so all its public methods
+count, without routes. A base given by a call (`EntityApi(Product)`) and a controller without a
+contract (`@Controller({ path })`) are not checked.
+
 A field without a source decorator comes from the query (`GET`, `DELETE`) or the body (`POST`,
 `PUT`, `PATCH`), or from the path when the route has a parameter of its name. A list route
 declares `@Output(HttpList.type(OrderDto))` and returns `HttpList.of(items, { limit, offset, total })`:

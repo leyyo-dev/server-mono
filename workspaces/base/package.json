@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "description": "The Leyyo server for Node.js: the HTTP contract (routes, sources, statuses), the http-server area and its providers' base, the router and function platforms",
   "keywords": [
     "leyyo",
@@ -36,11 +36,21 @@
       "@leyyo/server-mono": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./editor": {
+      "@leyyo/server-mono": "./src/editor.ts",
+      "types": "./dist/editor.d.ts",
+      "default": "./dist/editor.js"
     }
   },
   "files": [
     "dist"
   ],
+  "leyyo": {
+    "editor": {
+      "entry": "./dist/editor.js"
+    }
+  },
   "engines": {
     "node": ">=26"
   },
@@ -61,6 +71,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
+    "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-http": "^2.0.0",
     "@leyyo/core": "^2.0.4",
     "vitest": "^5.0.0"
@@ -68,6 +79,7 @@
   "devDependencies": {
     "@leyyo/caller": "^2.0.0",
     "@leyyo/caller-language": "^2.0.0",
+    "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-http": "^2.0.0",
     "@leyyo/common-i18n": "^2.0.0",
     "@leyyo/core": "^2.0.4",
@@ -83,6 +95,9 @@
     "qs": "^6.17.1"
   },
   "peerDependenciesMeta": {
+    "@leyyo/cli-ts": {
+      "optional": true
+    },
     "vitest": {
       "optional": true
     }
