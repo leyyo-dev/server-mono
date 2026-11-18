@@ -27,7 +27,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
 
   /**
    * Registers a route with the framework, after `addRoute` checked it. An `@EventStream` route is
-   * warned of (`leyyo.http.buffered-event-stream`): the platform cannot send its events as they
+   * warned of (`leyyo.http.event.stream.buffered`): the platform cannot send its events as they
    * come, so its answer is read to its end, and an endless one is stopped after
    * `requestTimeoutMs` with `StreamBufferTimeoutError` (504).
    */
@@ -35,7 +35,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     this._router.add(route);
     if (route.isEventStream === true && this.shouldWarnOfBufferedStreams) {
       developerWarnings.warn(
-        'leyyo.http.buffered-event-stream',
+        'leyyo.http.event.stream.buffered',
         `${this.tech} cannot send the events of ${route.method} ${route.path} as they come`,
         {
           provider: this.tech,

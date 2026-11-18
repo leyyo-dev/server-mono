@@ -102,7 +102,7 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name
 **Why it is shaped this way.** A function cannot send an answer in parts, so a streamed answer is
 read to its end within `requestTimeoutMs`; an endless `@EventStream` route answers 504
 `StreamBufferTimeoutError` there instead of hanging, and is warned of at mount
-(`leyyo.http.buffered-event-stream`). Lambda ends an environment without a signal, so shutdown
+(`leyyo.http.event.stream.buffered`). Lambda ends an environment without a signal, so shutdown
 hooks are not guaranteed there. Leyyo needs Node.js 26, which managed runtimes reach late; which
 runtime each provider can use today is still to be written down (todo [31]).
 

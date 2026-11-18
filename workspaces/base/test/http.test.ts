@@ -1329,7 +1329,7 @@ describe('[1.17] event streams', () => {
     FakeFunctionProvider.create().attach();
     httpServer.mount({ controllers: [FeedController] });
     const keys = warned.mock.calls.map((c) => c[0]);
-    assert.equal(keys.filter((k) => k === 'leyyo.http.buffered-event-stream').length, 2);
+    assert.equal(keys.filter((k) => k === 'leyyo.http.event.stream.buffered').length, 2);
   });
 });
 
