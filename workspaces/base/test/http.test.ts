@@ -212,6 +212,16 @@ afterEach(() => {
 /** The developer error `fn` throws. */
 const thrown = (fn: () => unknown): DeveloperError => testTool.errorOf(fn) as DeveloperError;
 
+/** The keys of the developer warnings from now on, until the test ends. */
+const warnedKeys = (): (() => string[]) => {
+  const warned = vi.spyOn(developerWarnings, 'warn');
+  onTestFinished(() => {
+    warned.mockRestore();
+  });
+  return () =>
+    warned.mock.calls.map((c) => c[0]).filter((k) => k !== 'leyyo.server.route.unsecured');
+};
+
 describe('[1.1] contract', () => {
   test('[1.1.1] routes carry the base path, method, parameters, status, errors and types', () => {
     const routes = routesOf(OrderApi);
@@ -354,19 +364,15 @@ describe('[1.2] server', () => {
     assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
   });
 
-  test('[1.2.7] setup mistakes stop the start: no server, a route twice, an unknown path parameter', () => {
+  test('[1.2.7] no server stops the start; a route twice and an unknown path parameter are warned of and closed', async () => {
     assert.equal(
       thrown(() => httpServer.mount({ controllers: [OrderController] })).code,
       'leyyo.http.no-server',
     );
-    MemoryHttpProvider.create().attach();
+    const warned = warnedKeys();
+    const memory = MemoryHttpProvider.create().attach();
     @Controller()
     class Twice extends OrderApi {}
-    assert.equal(
-      thrown(() => httpServer.mount({ controllers: [OrderController, Twice] })).code,
-      'leyyo.http.duplicate-route',
-    );
-    httpServer.$testReset();
     class BadPathDto {
       @Path() @Field('leyyo.core.Integer') id!: number;
     }
@@ -378,10 +384,19 @@ describe('[1.2] server', () => {
         return 'x';
       }
     }
-    assert.equal(
-      thrown(() => httpServer.mount({ controllers: [Bad] })).code,
-      'leyyo.http.unknown-path-param',
-    );
+    httpServer.mount({ controllers: [OrderController, Twice, Bad] });
+    assert.ok(warned().includes('leyyo.server.route.duplicate'));
+    assert.ok(warned().includes('leyyo.server.route.param.unknown'));
+    // The first of the two answers; the other routes run.
+    testMatch.like(await memory.inject({ method: 'GET', path: '/orders/2' }), {
+      status: 200,
+      body: { id: 2 },
+    });
+    // A developer error is a hidden 5xx; the warning at start and the log explain it.
+    testMatch.like(await memory.inject({ method: 'GET', path: '/bad/1' }), {
+      status: 500,
+      body: { name: 'InternalError' },
+    });
   });
 });
 
@@ -472,7 +487,7 @@ describe('[1.4] dispatch', () => {
     testMatch.same(reply.body, { data: 'ok' });
   });
 
-  test('[1.4.3] refuses an added route twice, or one without a server', () => {
+  test('[1.4.3] refuses an added route without a server; one added twice is warned of and not added', async () => {
     const route = {
       method: 'POST' as const,
       path: '/graphql',
@@ -484,14 +499,17 @@ describe('[1.4] dispatch', () => {
       }).code,
       'leyyo.http.no-server',
     );
-    MemoryHttpProvider.create().attach();
+    const memory = MemoryHttpProvider.create().attach();
+    const warned = warnedKeys();
     httpServer.addRoute(route);
-    assert.equal(
-      thrown(() => {
-        httpServer.addRoute(route);
-      }).code,
-      'leyyo.http.duplicate-route',
-    );
+    httpServer.addRoute({
+      ...route,
+      path: '/graphql/',
+      handle: () => Promise.resolve({ status: 418, headers: {}, body: undefined }),
+    });
+    testMatch.same(warned(), ['leyyo.server.route.duplicate']);
+    assert.equal((await memory.inject({ method: 'POST', path: '/graphql' })).status, 200);
+    assert.equal(httpServer.routes.length, 1);
   });
 
   test('[1.4.4] a path parameter that is not valid percent-encoding answers 400, never throws', async () => {
@@ -1445,7 +1463,7 @@ describe('[1.18] versions', () => {
     assert.equal(json(created), 'application/json; charset=utf-8; version=2');
   });
 
-  test('[1.18.3] a stream names its version; two routes of one version are a duplicate', async () => {
+  test('[1.18.3] a stream names its version; two routes of one version are a duplicate, the second closed', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [VersionedController] });
     const feed = await memory.inject({
@@ -1473,8 +1491,23 @@ describe('[1.18] versions', () => {
         return Promise.resolve(2);
       }
     }
-    const error = thrown(() => httpServer.mount({ controllers: [TwiceController] }));
-    testMatch.same([error.code, error.params['version']], ['leyyo.http.duplicate-route', 2]);
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+    });
+    httpServer.mount({ controllers: [TwiceController] });
+    const duplicate = warned.mock.calls.find((c) => c[0] === 'leyyo.server.route.duplicate');
+    testMatch.like(duplicate?.[2], {
+      version: 2,
+      targets: ['TwiceController.a', 'TwiceController.b'],
+      closed: 'TwiceController.b',
+    });
+    const answer = await memory.inject({
+      method: 'GET',
+      path: '/twice',
+      headers: { Accept: 'application/json; version=2' },
+    });
+    testMatch.same([answer.status, answer.body], [200, 1]);
   });
 });
 

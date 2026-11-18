@@ -36,6 +36,8 @@ export const handler = AwsLambdaProvider.handler();
 
 - Every provider runs the shared tests of `@leyyo/server/testing` (`serverSuite`), so "the same"
   is checked, not hoped for: bodies, limits, errors, CORS, streams, static files.
+- Routes match by specificity on every provider, a fixed part before a `:param`, never by the
+  order they were added (see "Routes matched by specificity on every provider").
 - Body parsing is Leyyo's (`readBody`), so no Express body parser and no Fastify plugin decide the
   limits; Fastify's `bodyLimit` is overridden by `bodyLimitBytes`.
 - An error the framework raises itself (Express on a bad percent-encoding) gets Leyyo's error
@@ -103,8 +105,12 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name
 read to its end within `requestTimeoutMs`; an endless `@EventStream` route answers 504
 `StreamBufferTimeoutError` there instead of hanging, and is warned of at mount
 (`leyyo.http.event.stream.buffered`). Lambda ends an environment without a signal, so shutdown
-hooks are not guaranteed there. Leyyo needs Node.js 26, which managed runtimes reach late; which
-runtime each provider can use today is still to be written down (todo [31]).
+hooks are not guaranteed there. Leyyo needs Node.js 26, which managed runtimes reach late: on
+2026-11-18 Lambda (`nodejs26.x`), Azure Functions (Linux) and Cloud Run functions (`nodejs26`)
+offer it in preview only, so the README of each provider names the way to run it until it is
+generally available (a container image, a custom runtime, a Cloud Run service). A function that
+starts on an older Node.js warns `leyyo.server.platform.node` with the platform and its version
+(`nodeRuntime`), instead of failing later in a way that is hard to trace.
 
 ## Tests that answer requests without a network
 
@@ -391,25 +397,35 @@ true })` or `SERVER_IS_BAGGAGE_TRUSTED=true`. `traceparent` is read either way, 
 - A public service cannot be told who the caller is by a header.
 - Internal services keep their context across calls with one setting.
 
-## Routes matched by specificity on every provider (planned, todo [21])
+## Routes matched by specificity on every provider (2026-11-18)
 
-**Situation.** `GET /categories/all` and `GET /categories/:category` are written in two files; on
-one provider `all` is a category, on another it is the list.
+**Situation.** A Velo shop service has `GET /categories/all` and `GET /categories/:category`,
+written in two files; on one provider `all` is a category, on another it is the list.
 
 **In NestJS.** On Express the first route added wins, so the import order decides; Fastify's
 router lets the fixed part win. Nest's documents warn about the order.
 
-**What Leyyo plans.** Routes matched part by part from the left, a fixed part winning over a
-`:param`, the same on every provider: the own router keeps its routes sorted, and the Express
-provider adds them in that order. What no order can resolve (`/categories/:id` and
-`/categories/:slug`) becomes a startup warning naming both handlers. Not available yet; today the
-own router and Express take the first match.
+**What Leyyo offers.** Routes are matched part by part from the left, a fixed part winning over a
+`:param` at the same place, the same on every provider: the own router (`node:http`, the function
+platforms) keeps its routes sorted (`compareRoutePaths`), the Express provider hands them to
+Express in that order at `listen`, Fastify's router does it on its own, and a trailing `/` is
+ignored everywhere. What no order can resolve is a startup warning naming both handlers, never a
+stop: the same route twice (`leyyo.server.route.duplicate`) and two routes of one method and one
+shape (`/categories/:id` and `/categories/:slug`, `leyyo.server.route.ambiguous`); the second, which
+no request reaches, is not mounted.
 
-**What it will bring.**
+**What it brings.**
 
-- One answer per path whatever the provider and the file order, as in Spring MVC and ASP.NET Core.
+- One answer per path whatever the provider and the file order, as in Spring MVC and ASP.NET Core;
+  the shared provider tests (`serverSuite`) check it with one table on every provider.
+- A fixed part is never a value of the parameter at its place: no category named `all` through
+  that route.
 
-## Route checks at startup (planned, todo [22], [23])
+**Why it is shaped this way.** Specificity is what a reader of the routes expects, and only an
+order Leyyo sets is the same on every framework. Two routes of one shape are a mistake no order
+fixes, so they are named, not guessed.
+
+## Route checks at startup (2026-11-18)
 
 **Situation.** A route has `:categoryId` in its path and a field `id` in its input; a `GET` takes
 body fields that `fetch` never sends; a 204 route declares an answer type; a route has neither
@@ -417,20 +433,29 @@ security nor `@Public`.
 
 **In NestJS.** These run and fail at the first call, or never fail and quietly lose a value.
 
-**What Leyyo offers today.** Two handlers of one method, path and version
-(`leyyo.http.duplicate-route`) and a `@Path` field without its `:param`
-(`leyyo.http.unknown-path-param`) stop the start with a developer error.
+**What Leyyo offers.** Every check runs once while the route table is built and never stops the
+application. A route that cannot work is closed: it answers a developer error (a hidden 500, the
+problem in the log), the others run, and the problem is a `DeveloperWarning` naming the handler,
+also written to `.TODO.md` on a developer machine: `leyyo.server.route.param.unknown` (a `@Path`
+field without its `:param`, a stop before 2026-11-18), `.param.unread`, `.param.repeated`,
+`.body.unsent`, `.output.dropped`. A route without security or `@Public`
+(`leyyo.server.route.unsecured`) is closed in production and staging (`DEPLOY_ENV`, else
+`NODE_ENV`) and a warning in every other environment; `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false`
+keeps it open there too. Leyyo's own controllers (`leyyo.` FQNs) are not checked. Security is a middleware tagged
+`security` in the route's chain (`@leyyo/security`, `@Signed`), so this only checks that a route
+says something. `@Suppress(key, reason)` on the controller or the handler silences a warning and
+keeps the route open.
 
-**What Leyyo plans.** Every check runs once while the route table is built and never stops the
-application: a route that cannot work is closed (it answers a developer error explaining the
-problem, the others run), and the problem is a startup warning, also written to `.TODO.md` on a
-developer machine. A route without security or `@Public` is a warning on a developer machine and
-closed on a server unless a setting makes it a warning. Not available yet.
-
-**What it will bring.**
+**What it brings.**
 
 - Mistakes found at startup, with the route and the fix named, not by a user.
-- One broken route never takes the service down.
+- One broken route never takes the service down; a forgotten `@Public` or `@Authenticate` never
+  ships an open route to production.
+
+**Why it is shaped this way.** A developer problem fails the operation that hits it, never the
+application (the developer-problem rule). Closing the route keeps the mistake visible (a 500 and a
+warning) without hiding the rest of the service, and every warning has a way out for the case the
+check cannot know.
 
 ## Route style warnings and legacy APIs (planned, todo [24]-[26])
 
@@ -444,23 +469,61 @@ about style.
 answering a plain array, paths against the naming rules and a prefix written twice ([24]); 405
 with `Allow`, automatic `HEAD` and `OPTIONS` ([25]); case-sensitive matching everywhere, with
 `caseInsensitive` per controller to imitate a legacy API, and every warning silenced on purpose
-with `@Suppress(key, reason)` of the core ([26]). Not available yet.
+with `@Suppress(key, reason)` of the core ([26]). Not available yet; `@Suppress` already silences
+the route warnings of [21]-[23].
 
 **What it will bring.**
 
 - Leyyo forbids nothing here: it warns, and every warning has a documented way out.
 
-## Signed URLs (planned, todo [20])
+## Signed URLs (2026-11-18)
 
-**Situation.** An email verification, a password reset or an unsubscribe link must work without a
-token, for a limited time, and must not be forged.
+**Situation.** Velo's newsletter mails carry an unsubscribe link; its account mails a link to
+verify an e-mail address and one to reset a password. The links must work without a token (the
+customer is not signed in), the reset link only for a day, and nobody may change the address in
+the link to unsubscribe someone else.
 
-**In NestJS.** A community package (nestjs-url-generator) or code by hand.
+**In NestJS.** A community package (nestjs-url-generator) or an HMAC written by hand with one
+secret from an environment variable, forever; expiry, canonical query order and key rotation are
+left to the team.
 
-**What Leyyo plans.** Signed links of the application's own routes, like Laravel's
-`temporarySignedRoute`: a builder makes the link from a route and its params, a check (`@Signed`)
-refuses a missing, wrong or expired signature with its own error classes, and the keys come from
-the data protection key ring (leyyo/common-mono todo [49]) so they rotate. Not available yet.
+**What Leyyo offers.** `signedRoutes.url(route, params, { ttlMs })` makes the link from a route of
+a controller (the class and the method, or its name) and its params; `@Signed()` on the route
+refuses a missing, wrong or expired signature before the input is read. The signature is an
+HMAC-SHA256 of the path (context path included) and the query in canonical order, made with the
+key ring of `@leyyo/protect` (`Protector.sign`), so its keys rotate and a leaked one is revoked.
+
+```ts
+@Fqn('velo.notification.NewsletterController')
+@Controller({ path: '/newsletters' })
+class NewsletterController {
+  @Get('/:list/unsubscribe')
+  @Signed() // the signature is the route's security: no token, no @Public
+  @Input(UnsubscribeDto)
+  unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
+}
+
+const link = signedRoutes.url(
+  [NewsletterController, 'unsubscribe'],
+  { list: 'weekly', email: 'zofia.wojcik@mail.example' },
+  { ttlMs: 30 * 86_400_000 }, // SERVER_SIGNED_URL_BASE_URL makes it absolute
+);
+```
+
+**What it brings.**
+
+- The path and the query stay readable; only `signature` is added (51 characters, 62 with an
+  end). The end is inside the signature, so it cannot be moved.
+- One class per failure, all 403: `UrlSignatureMissingError`, `UrlSignatureInvalidError` (changed,
+  foreign, or its key unknown or revoked) and `UrlSignatureExpiredError`, which a page can answer
+  with "send me a new link".
+- The host is not signed: the same link holds behind any gateway that keeps the path.
+
+**Why it is shaped this way.** A MAC, not an encrypted token: the link must stay readable, and an
+encrypted payload would repeat the path and query inside it. Expired is 403 like the others, not
+410: the resource still exists, only this link's permission ended, and a 410 is cacheable by
+default (RFC 9110 15.1). `@Signed` carries the `security` tag, so a signed route counts as secured
+for the startup check of todo [23].
 
 ## An abort signal when the client goes away (planned, todo [27])
 

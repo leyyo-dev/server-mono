@@ -127,6 +127,8 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
         void write(reply, this.finish(errorReply(mapped), req.headers.origin));
       },
       ...options.fastify,
+      // `/orders/` finds `/orders`, as on the own router and Express.
+      routerOptions: { ignoreTrailingSlash: true, ...options.fastify?.routerOptions },
       bodyLimit: this.bodyLimitBytes,
     });
     this.native.server.headersTimeout = headersTimeoutMs;

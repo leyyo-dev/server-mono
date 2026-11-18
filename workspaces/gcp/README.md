@@ -54,3 +54,19 @@ GoogleFunctionsProvider.register(); // gcloud functions deploy ... --entry-point
 - The Functions Framework parses the body first; Leyyo reads it again from its raw bytes within `bodyLimitBytes` and `uploadLimitBytes`. A malformed JSON body is refused by the framework itself, with its own 400 answer.
 - A Cloud Run service (a container) needs no provider of its own: `@leyyo/server-node`, Express or Fastify run there as they are, with the container port set to 8040 (`--port 8040`).
 - `functionsFramework` is the `@google-cloud/functions-framework` library this package installs; applications take it from here and never install it themselves.
+
+## Node.js 26
+
+Leyyo needs Node.js 26 (`engines: >=26`). Cloud Run functions, as of 2026-11-18
+([Runtime support](https://cloud.google.com/functions/docs/runtime-support)):
+
+| Runtime    | State                                                |
+| ---------- | ---------------------------------------------------- |
+| `nodejs26` | preview; no deprecation date yet                     |
+| `nodejs24` | GA, deprecated 2028-04-30, decommissioned 2028-10-31 |
+| `nodejs22` | GA, deprecated 2027-04-30, decommissioned 2027-10-31 |
+
+Until `nodejs26` is generally available, deploy with `--runtime nodejs26` (preview) or run the
+application as a Cloud Run service from a `node:26` image with `@leyyo/server-node`, Express or
+Fastify. On an older runtime the first call warns `leyyo.server.platform.node` (`nodeRuntime` of
+`@leyyo/server`), naming the platform and its version; nothing is stopped.

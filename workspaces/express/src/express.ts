@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { BaseError, type ProviderFactory } from '@leyyo/core';
 import {
+  compareRoutePaths,
   errorReply,
   HttpServerProvider,
   HttpServerSetup,
@@ -72,6 +73,10 @@ export class ExpressProvider extends HttpServerProvider<Express> {
   readonly native: Express;
   override readonly canUpgrade = true;
   private _server: Server | undefined;
+  /** The routes added so far; `listen` hands them to Express by specificity. */
+  private readonly _routes: HttpProviderRoute[] = [];
+  /** Whether `listen` handed the routes and the last handlers to Express already. */
+  private _isRouted = false;
 
   /** The setup of an Express server: `.express(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): ExpressSetup {
@@ -109,11 +114,13 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     });
   }
 
-  /** Registers a route with the framework, after `addRoute` checked it. */
+  /**
+   * Keeps a route, after `addRoute` checked it; `listen` hands it to Express. Express takes the
+   * first route that matches, so the routes go to it sorted by specificity
+   * (`compareRoutePaths`), as the own router and Fastify match them.
+   */
   protected mountRoute(route: HttpProviderRoute): void {
-    this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
-      void this.serveGuarded(req, res, () => this._serve(route, req, res));
-    });
+    this._routes.push(route);
   }
 
   /** The `node:http` server while it listens; `undefined` before `listen` and after `close`. */
@@ -121,19 +128,14 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     return this._server;
   }
 
-  /** Starts listening; the routes are registered by then. */
+  /**
+   * Starts listening; the routes are added by then. The first call hands them to Express, the most
+   * specific first, then the answer of a request no route takes and the error answer.
+   */
   async listen(): Promise<HttpAddress> {
-    this.native.use((req, res) => {
-      void this.serveGuarded(req, res, () => this._notFound(req, res));
-    });
-    // The last one: errors Express raises itself (a path parameter that is not valid
-    // percent-encoding, a refused target) get the error reply of every other failure, never
-    // Express's own page with the stack.
-    // Express knows an error middleware by its four parameters; `next` is never called.
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the arity marks it for Express
-    this.native.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
-      this.answerFailure(req, res, error);
-    });
+    if (!this._isRouted) {
+      this._route();
+    }
     const server = createServer(this.native);
     this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
@@ -161,6 +163,28 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       server.closeAllConnections();
     });
     this._server = undefined;
+  }
+
+  /** Hands the routes to Express by specificity, then the last handlers; once. */
+  private _route(): void {
+    this._isRouted = true;
+    const routes = [...this._routes].sort((a, b) => compareRoutePaths(a.path, b.path));
+    for (const route of routes) {
+      this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
+        void this.serveGuarded(req, res, () => this._serve(route, req, res));
+      });
+    }
+    this.native.use((req, res) => {
+      void this.serveGuarded(req, res, () => this._notFound(req, res));
+    });
+    // The last one: errors Express raises itself (a path parameter that is not valid
+    // percent-encoding, a refused target) get the error reply of every other failure, never
+    // Express's own page with the stack.
+    // Express knows an error middleware by its four parameters; `next` is never called.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the arity marks it for Express
+    this.native.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+      this.answerFailure(req, res, error);
+    });
   }
 
   /** A request no route takes: a static file (`httpStatic`), else 404. */

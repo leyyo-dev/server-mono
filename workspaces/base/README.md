@@ -99,8 +99,50 @@ answers; a version the route lacks is 415 `UnsupportedVersionError` for `Content
 language). A JSON or streamed answer names its version from 2 (`application/json;
 charset=utf-8; version=2`, `HttpReply.version`); a path with several versions answers
 `Vary: Accept`. Versions may name their path parameters otherwise (`/:id`, `/:orderId`); they are
-matched by position. Two routes of one method, path and version are `leyyo.http.duplicate-route`.
-`Vary` values of the server (CORS, compression, versions) are joined, never replaced.
+matched by position. A second route of one method, path and version is never reached; see the
+route checks below. `Vary` values of the server (CORS, compression, versions) are joined, never
+replaced.
+
+Routes are matched by specificity, never by the order they were added, and the same on every
+provider: compared part by part from the left, a fixed part wins over a `:param` at the same place,
+so `GET /categories/all` answers `/categories/all` and `GET /categories/gravel` goes to
+`/categories/:category`, whichever was written first (as in Spring MVC and ASP.NET Core). The own
+router (`HttpRouter`, for `node:http` and the function platforms) keeps its routes in that order
+(`compareRoutePaths`), the Express provider adds them to Express in it, and Fastify's router does
+it on its own; a trailing `/` is ignored everywhere. A fixed part is never a value of the parameter
+at its place: through that route no category can be named `all`.
+
+The routes are checked once, as the route table is built; nothing is added to a call, and no
+problem stops the start. Each one is a `DeveloperWarning` naming the handler (also written to
+`.TODO.md` on a developer machine), and the route it is about is closed: it answers every call with
+a developer error (500, a hidden `InternalError` to the client, the problem in the log), while the
+other routes run.
+
+| Key                                 | Problem                                                                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.server.route.duplicate`      | the same route twice (method, path and version; a trailing `/` ignored); the second is not mounted                      |
+| `leyyo.server.route.ambiguous`      | one method and one shape with other parameter names (`/categories/:id`, `/categories/:slug`); the second is not mounted |
+| `leyyo.server.route.param.unknown`  | a `@Path` field whose `:param` the path lacks                                                                           |
+| `leyyo.server.route.param.unread`   | a `:param` no field of the input reads (`:categoryId` and a field `id`)                                                 |
+| `leyyo.server.route.param.repeated` | one parameter name twice (`/users/:id/orders/:id`)                                                                      |
+| `leyyo.server.route.body.unsent`    | body fields in the input of a `GET` or `DELETE` (`fetch` sends no body with `GET`, proxies drop it)                     |
+| `leyyo.server.route.output.dropped` | `@Status(204)` with an `@Output` (a 204 has no body)                                                                    |
+| `leyyo.server.route.unsecured`      | neither security nor `@Public`                                                                                          |
+
+A route has security when a middleware of its chain (the app's, the class's or the method's)
+carries the `security` tag, as those of `@leyyo/security` do; `@Public` (a decorator tagged
+`opens-security`) on the method or the class says it is open on purpose. A route without either is
+closed in production and staging (`deployEnv` of `CommonConfig` from `@leyyo/core`: `DEPLOY_ENV`,
+else `NODE_ENV`), so a forgotten `@Authenticate` never ships an open route; in every other
+environment (development, test, a developer machine, and before the config is loaded) it is the
+warning only. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
+staging too, with the warning, for a service that is open on purpose and has not marked its routes
+yet. Leyyo's own controllers (an FQN under `leyyo.`: health, metrics, hooks) are not checked:
+their packages do not depend on `@leyyo/security`, and each decides how its endpoints are opened. `@Suppress(key, reason)` of
+`@leyyo/core` on the controller or the handler, or `suppress` of `WarningSettings`, silences a
+warning and keeps its route open: `@Suppress('leyyo.server.route.body.unsent', 'the old mobile
+app sends a body with GET')`. A route added with `httpServer.addRoute` (a GraphQL endpoint) is
+checked for the first two only.
 
 A handler that returns an async iterable streams its items, each through the output pipeline
 (`@Output` is the item type): newline-delimited JSON (`application/x-ndjson`) by default,
@@ -362,9 +404,46 @@ service behind the gateway, whose callers are other services, turns it on with
 trace context (`traceparent`) is read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
+
+Signed links to the application's own routes, like Laravel's `signedRoute` and
+`temporarySignedRoute` (an unsubscribe, an e-mail verification, a password reset link), work
+without a token. `@leyyo/protect` is an optional peer: it signs them with its key ring, so the
+keys rotate and can be revoked.
+
+```ts
+@Controller({ path: '/newsletters' })
+class NewsletterController {
+  @Get('/:list/unsubscribe') @Signed() @Input(UnsubscribeDto)
+  unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
+}
+
+signedRoutes.url([NewsletterController, 'unsubscribe'], { list: 'weekly', email }, { ttlMs: 86_400_000 });
+// '/notification-api/newsletters/weekly/unsubscribe?email=zofia.wojcik%40mail.example&signature=...'
+signedRoutes.url('velo.notification.NewsletterController.unsubscribe', { ... }); // by its name
+```
+
+- The route is a controller's class and method, or their name (the controller's FQN or class
+  name, a dot, the method). Params named in the path fill it; the others go into the query.
+- The signature (`signature`, `Protector.sign` of `@leyyo/protect`, purpose
+  `leyyo.http.signed-url`) is an HMAC-SHA256 of the path (context path included) and the query in
+  canonical order: every part decoded and encoded again (RFC 3986), pairs sorted by name then
+  value, `signature` left out, a trailing slash ignored. The end (`ttlMs`, `expiresAt`) is inside
+  it. The host is not signed; `SERVER_SIGNED_URL_BASE_URL` (or `baseUrl` of the call) is written
+  before the path to make the link absolute, with the prefix a gateway strips.
+- `@Signed()` (on a route or a controller) refuses before the input is read, all with 403:
+  `UrlSignatureMissingError`, `UrlSignatureInvalidError` (changed, foreign, its key unknown or
+  revoked) and `UrlSignatureExpiredError` (`expiredAt` in its params). It carries the `security`
+  tag: a signed route needs no other security and no `@Public`.
+- Without `@leyyo/protect` set up, making a link and calling a signed route are the developer
+  error `leyyo.http.signed-url.no-protection`. A path parameter holding `/` (`%2F`) is checked
+  only on providers that keep the path encoded (not on API Gateway REST APIs or Azure).
+
+A function platform that runs an older Node.js than Leyyo's 26 is warned of at its first call
+(`leyyo.server.platform.node`, `nodeRuntime`), with the platform, its version and what it offers
+instead; the READMEs of `@leyyo/server-aws`, `-azure` and `-gcp` list their runtimes.
 
 Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.staticReply(method, path, headers)`), so CORS and the security headers work the same everywhere; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable; a writable gone already stops the stream instead; the write stall limit `streamWriteStallMs` that `finish` sets on the stream applies), or its chunks are taken through `guardStall(reply.stream, res)` by a framework that pipes them itself, or the stream is read with `bufferReply(reply, { timeoutMs })`. A function platform reads a stream answer to its end, within the server's `requestTimeoutMs` (300 seconds by default): an endless `@EventStream` route is stopped there and answers 504 `leyyo.http.StreamBufferTimeoutError` instead of hanging, and every `@EventStream` route is warned of at mount (`leyyo.http.event.stream.buffered`); serve event streams from a listening server. `httpServer.dispatch` (the bulk of the service) reads streams within the same limit. A provider on `node:http` calls `this.applyTimeouts(server)` once, listens through `this.listenOn(server)` (or calls `this.watchErrors(server)` after its framework listened), so the listening server keeps its `'error'` listener, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

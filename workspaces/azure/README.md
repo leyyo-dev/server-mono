@@ -53,3 +53,19 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; register('name', 
 - Cookies set by a handler go out through Azure's `cookies`, one each; Azure has no `Priority` and `Partitioned`, so they are left out.
 - Azure has no client address in the request, so `ip` is not set.
 - `azureFunctions` is the `@azure/functions` library this package installs; applications take it from here and never install it themselves.
+
+## Node.js 26
+
+Leyyo needs Node.js 26 (`engines: >=26`). Azure Functions 4.x, as of 2026-11-18
+([Supported languages](https://learn.microsoft.com/en-us/azure/azure-functions/supported-languages)):
+
+| Version    | State                                                        |
+| ---------- | ------------------------------------------------------------ |
+| Node.js 26 | preview, Linux only (Flex Consumption, Premium, Dedicated)   |
+| Node.js 24 | GA, end of support 2028-04-30                                |
+| Node.js 22 | GA, end of support 2027-04-30; the last on Linux Consumption |
+
+Until Node.js 26 is generally available, run the function app on Linux with the Node.js 26
+preview or as a custom container with Node.js 26; Windows and the Linux Consumption plan cannot run
+Leyyo. On an older version the first call warns `leyyo.server.platform.node` (`nodeRuntime` of
+`@leyyo/server`), naming the platform and its version; nothing is stopped.

@@ -15,53 +15,12 @@
 - [13][acc] Add `@leyyo/server-scaleway`: Serverless Containers
 - [14][acc] Add `@leyyo/server-ibm`: Code Engine
 
-# Signed URLs (user, 2026-11-15)
-
-- [20][hot] Add signed URLs of the application's own routes, like Laravel's `signedRoute` and
-  `temporarySignedRoute`: a link with a signature (and an expiry) that the server accepts without
-  a token, for email verification, password reset and unsubscribe links.
-  - A builder makes the link from a route and its params; a check (`@Signed`, a `defineCheck`)
-    refuses a missing, wrong or expired signature with its own error classes.
-  - The signature covers the path and the query; the keys come from the data protection area
-    (leyyo/common-mono `docs/todo.md` [49]) so they rotate.
-
-# Route matching (user, 2026-11-15)
-
-- [21][hot] Match routes by specificity, never by the order they were added, the same on every
-  provider: compared part by part from the left, a fixed part wins over a `:param` at the same
-  place (`GET /categories/all` before `GET /categories/:category`, whichever was written first).
-  - Today the own router (`workspaces/base/src/server/router.ts`, for `node:http` and the function
-    platforms) and Express take the first route that matches, in the order added, while Fastify
-    (find-my-way) lets the fixed part win: one application answers differently per provider.
-  - The own router keeps its routes sorted by specificity; the Express provider adds them to
-    Express in that order, since Leyyo adds them.
-  - What no order can resolve is a developer warning at startup, naming both handlers, never a
-    stop (the warnings of [22]): two routes of one method and one shape (`GET /categories/:id` and
-    `GET /categories/:slug`), and the same route twice (a trailing `/` ignored); the handler no
-    request reaches is closed like a route of [22].
-  - Documents say that a fixed part is never a value of the parameter at its place (no category
-    named `all` through that route).
-  - As in Spring MVC and ASP.NET Core; NestJS on Express only warns in its documents.
-
 # Route checks at startup (user, 2026-11-15)
 
 Every check runs once, as the route table is built; nothing is added to a call. A problem never
 stops the application (the developer-problem rule of the global rules): it is a developer warning
 at startup, also written to `.TODO.md` on a developer machine.
 
-- [22][hot] Close the routes that cannot work: such a route answers every call with a developer
-  error (500) explaining the problem, the other routes run as usual.
-  - A `:param` of the path with no path field in the input, or a path field with no `:param`
-    (`:categoryId` and a field `id`): the value would come as `undefined`.
-  - One parameter name twice in a path (`/users/:id/orders/:id`).
-  - Body fields in the input of a `GET`, `HEAD` or `DELETE`: `fetch` sends no body with `GET` and
-    proxies drop it.
-  - A status 204 with an answer type: a 204 has no body, the value would be lost.
-  - A route no request reaches ([21]), a route behind a catch-all.
-- [23][hot] Warn about a route with neither security nor an explicit `@Public`: on a developer
-  machine a warning; on a server the route is closed like those of [22] by default, a setting
-  turning it into a warning only. What security means is the IAM design's
-  (`~/.claude/notes/leyyo-iam.md`); this only checks that a route says something.
 - [24][mid] Warn, the route running as usual: a handler answering an entity instead of a DTO
   (internal fields may leak), a `GET` answering a plain array instead of `{ items, pagination }`
   (the `pag` rules), both on the types of the type reflection (leyyo/common-mono [62]); paths
@@ -104,24 +63,12 @@ at startup, also written to `.TODO.md` on a developer machine.
   43: `CONTROL_OR_SPACE` lets them through, nothing encodes them, Node refuses the `Location`
   header); encode them (audit 3, 2.6). The throwing upgrade handler was fixed 2026-11-18.
 
-## From the NestJS comparison (user, 2026-11-17)
-
-- [31][hot] **Check Node.js 26 on the function platforms**: Leyyo needs `>=26`, while managed
-  runtimes (AWS Lambda, Azure Functions, Google Cloud Run functions) follow new Node.js versions
-  months late. Find which runtime each provider (`workspaces/aws`, `azure`, `gcp`) can run on
-  today, and write in its README what it needs (a container image, a custom runtime) until the
-  managed one exists.
-
 ## Docs out of date (user, 2026-11-17)
 
 Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
 
 - [32][mid] The example of `workspaces/base/README.md` writes `@Field('integer')`; use
   `leyyo.core.Integer`.
-- [33][mid] Reword [21] and [22]: two handlers of one method, path and version
-  (`leyyo.http.duplicate-route`) and a `@Path` field without its `:param`
-  (`leyyo.http.unknown-path-param`) already stop the start today; the plan changes them to closing
-  only that route.
 
 ## Platforms and edge (user, 2026-11-18)
 

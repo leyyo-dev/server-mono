@@ -24,6 +24,7 @@ import {
   token,
   testResets,
   tracing,
+  type WarningTarget,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
@@ -59,6 +60,7 @@ import { httpServerMetrics } from './metrics.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
+import { routeChecks, type ConflictingRoute } from './route-checks.ts';
 import { varyHeader } from './vary.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
@@ -161,6 +163,11 @@ interface MountedRoute {
   readonly owner: AnyClass;
   /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
   readonly observe: () => void;
+  /**
+   * Set when the route cannot work (`routeChecks`): every call is answered with this developer
+   * error (500), the handler never runs.
+   */
+  readonly closed: DeveloperError | undefined;
 }
 
 /**
@@ -176,6 +183,11 @@ export class HttpServer {
   private _router = new HttpRouter();
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
   private _added = new Map<string, HttpProviderRoute>();
+  /**
+   * The routes mounted so far by their shape: `GET /orders/:` for an added route (every version),
+   * `GET /orders/: v2` for a controller's; for the warning of a second route of the same shape.
+   */
+  private _taken = new Map<string, ConflictingRoute & { readonly target?: WarningTarget }>();
 
   /**
    * The routes mounted so far, with their full paths: the controllers' (one per version), then
@@ -189,13 +201,33 @@ export class HttpServer {
   }
 
   /**
+   * The mounted routes of the controllers with their class and method (one per version), for
+   * links to a route by its handler (`signedRoutes`).
+   */
+  get controllerRoutes(): readonly {
+    readonly owner: AnyClass;
+    readonly member: string;
+    readonly method: HttpMethod;
+    readonly path: string;
+  }[] {
+    return this._mounted.map((m) => ({
+      owner: m.owner,
+      member: m.route.member,
+      method: m.route.method,
+      path: m.fullPath,
+    }));
+  }
+
+  /**
    * Adds a route that is not a controller's (a GraphQL endpoint, a document) to the attached
    * HTTP server and to the router, so `dispatch` (bulk) answers it like a controller's route.
    * Called before the server starts; its path is full, context path included.
-   * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints).
+   * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints). A route
+   * whose method and shape are taken already (the same path, a trailing `/` ignored, or other
+   * parameter names) is never reached: it is a developer warning (`leyyo.server.route.duplicate`,
+   * `leyyo.server.route.ambiguous`) and is not added.
    * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
-   * `leyyo.http.reserved-path` for a path under `/leyyo/`,
-   * `leyyo.http.duplicate-route` for a route added already.
+   * `leyyo.http.reserved-path` for a path under `/leyyo/`.
    */
   addRoute(route: HttpProviderRoute): void {
     const server = provider.find(HttpServerProvider);
@@ -213,18 +245,20 @@ export class HttpServer {
     const path = joinPath(route.path);
     const below = reservedPath.belowOf(server.contextPath, path);
     reservedPath.check(below, route, 'httpServer.addRoute', route.owner);
-    const shape = shapeOf(route.method, route.path);
-    if (this._added.has(shape)) {
-      throw setupError(
-        'leyyo.http.duplicate-route',
-        `${route.method} ${route.path} is added twice`,
-        {
-          route: `${route.method} ${route.path}`,
-          hint: 'A method and a path find one handler; a second route of the same shape would never be reached.',
-          fix: 'Add each route once, or give the second one another path or method.',
-        },
+    const shape = shapeOf(route.method, path);
+    const taken = this._takenOf(shape, undefined);
+    if (taken !== undefined) {
+      routeChecks.report(
+        routeChecks.conflictOf(taken, {
+          method: route.method,
+          path,
+          where: 'httpServer.addRoute',
+        }),
+        route.owner === undefined ? undefined : { cls: route.owner },
       );
+      return;
     }
+    this._taken.set(shape, { method: route.method, path, where: 'httpServer.addRoute' });
     // Reported on the hub like a controller's route: declared now, observed at its first call.
     const endpoint: CallEndpointInput = {
       area: 'http',
@@ -252,9 +286,13 @@ export class HttpServer {
    * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
    * whose path below the context path is under `/leyyo/` is refused unless its controller is
    * Leyyo's (its FQN starts with `leyyo.`).
-   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`,
-   * `leyyo.http.duplicate-route`,
-   * `leyyo.http.unknown-path-param`, and the errors of `compileHandler`.
+   *
+   * Routes are matched by specificity on every provider (`compareRoutePaths`). The checks of
+   * `routeChecks` run once per route and never stop the start: a second route of a method, shape
+   * and version taken already is a warning and is not mounted; a route that cannot work, or one
+   * without security in production or staging, is a warning and is closed (it answers a developer error).
+   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
+   * of `compileHandler`.
    */
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
@@ -275,9 +313,6 @@ export class HttpServer {
       }
       return undefined;
     }
-    const known = new Map<string, string>(
-      [...this._added.keys()].map((shape) => [shape, 'httpServer.addRoute']),
-    );
     // The versions of one method and path answer through one route of the provider.
     const groups = new Map<string, MountedRoute[]>();
     for (const cls of controllers) {
@@ -291,23 +326,19 @@ export class HttpServer {
         const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
         reservedPath.check(route.path, { method: route.method, path: fullPath }, where, cls);
-        // An added route has no version: it takes the method and the path in every version.
-        const other = known.get(shape) ?? known.get(`${shape} v${String(route.version)}`);
+        const self: ConflictingRoute = {
+          method: route.method,
+          path: fullPath,
+          version: route.version,
+          where,
+        };
+        const other = this._takenOf(shape, route.version);
         if (other !== undefined) {
-          const named = route.version === 1 ? '' : ` (version ${String(route.version)})`;
-          throw setupError(
-            'leyyo.http.duplicate-route',
-            `${route.method} ${fullPath}${named} is served by both ${other} and ${where}`,
-            {
-              route: `${route.method} ${fullPath}`,
-              version: route.version,
-              targets: [other, where],
-              hint: 'A method, a path and a version find one handler; two handlers of the same route would leave it unclear which one answers.',
-              fix: `Give one of ${other} and ${where} another path, method or version (@Version), or remove one of them.`,
-            },
-          );
+          // No request reaches the second one: it is not mounted.
+          routeChecks.report(routeChecks.conflictOf(other, self), { cls, member: route.member });
+          continue;
         }
-        known.set(`${shape} v${String(route.version)}`, where);
+        this._taken.set(`${shape} v${String(route.version)}`, self);
         const mounted = this._mountRoute(route, fullPath, cls, options, where, server.tech);
         this._mounted.push(mounted);
         const group = groups.get(shape);
@@ -410,6 +441,23 @@ export class HttpServer {
     this._mounted = [];
     this._router = new HttpRouter();
     this._added = new Map();
+    this._taken = new Map();
+  }
+
+  /**
+   * The route that took a method and shape already: for a controller's route of `version` an added
+   * route or one of the same version; for an added route (`version` undefined) any.
+   */
+  private _takenOf(shape: string, version: number | undefined): ConflictingRoute | undefined {
+    if (version !== undefined) {
+      return this._taken.get(shape) ?? this._taken.get(`${shape} v${String(version)}`);
+    }
+    for (const [key, taken] of this._taken) {
+      if (key === shape || key.startsWith(`${shape} v`)) {
+        return taken;
+      }
+    }
+    return undefined;
   }
 
   private _mountRoute(
@@ -429,9 +477,20 @@ export class HttpServer {
     };
     callEndpointTool.declare(endpoint);
     const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
-    const sources =
-      route.inputClass === undefined ? [] : this._sourcesOf(route, route.inputClass, where);
+    let sources: readonly FieldSource[] = [];
+    let sourceError: DeveloperError | undefined;
+    if (route.inputClass !== undefined) {
+      try {
+        sources = sourcesOf(route, route.inputClass);
+      } catch (e) {
+        if (!(e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param')) {
+          throw e;
+        }
+        sourceError = e;
+      }
+    }
     const plan = compileHandler(cls, route.member, options);
+    const closed = this._check(route, fullPath, where, cls, plan, sources, sourceError);
     const writer = httpBodyWriters.of({
       owner: cls,
       member: route.member,
@@ -449,25 +508,46 @@ export class HttpServer {
       filters: [...httpErrorFilters.ofRoute(cls, route.member), ...(writer?.filters ?? [])],
       owner: cls,
       observe: callEndpointTool.observer(endpoint),
+      closed,
     };
   }
 
-  /** The source of every field of the input (`sourcesOf`), with the controller in the error. */
-  private _sourcesOf(route: HttpRoute, cls: AnyClass, where: string): FieldSource[] {
-    try {
-      return sourcesOf(route, cls);
-    } catch (e) {
-      if (e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param') {
-        throw setupError(e.code, `${e.message}: ${where}`, {
-          field: e.params['field'],
-          path: route.path,
-          target: where,
-          hint: 'A @Path field is read from a parameter of the route path with the same name; this path has none.',
-          fix: `Add :${String(e.params['field'])} to the path of ${where}, or move the field to the query or the body (@Query, @Body).`,
-        });
-      }
-      throw e;
+  /**
+   * Runs the checks of `routeChecks` on a route and warns of its problems: the error to close it
+   * with, the first problem not silenced; `undefined` when the route runs. A route without
+   * security is closed only where `routeChecks.shouldCloseUnsecured` says so.
+   */
+  private _check(
+    route: HttpRoute,
+    fullPath: string,
+    where: string,
+    cls: AnyClass,
+    plan: ReturnType<typeof compileHandler>,
+    sources: readonly FieldSource[],
+    sourceError: DeveloperError | undefined,
+  ): DeveloperError | undefined {
+    const checked = {
+      route,
+      fullPath,
+      where,
+      sources: sourceError === undefined ? sources : undefined,
+      ...(sourceError === undefined ? {} : { sourceError }),
+    };
+    const target: WarningTarget = { cls, member: route.member };
+    let closed: DeveloperError | undefined;
+    for (const problem of routeChecks.problemsOf(checked)) {
+      // Every problem is warned of; the first one not silenced closes the route.
+      const error = routeChecks.report(problem, target);
+      closed ??= error;
     }
+    const unsecured = routeChecks.securityProblemOf(checked, cls, plan);
+    if (unsecured !== undefined) {
+      const error = routeChecks.report(unsecured, target);
+      if (routeChecks.shouldCloseUnsecured) {
+        closed ??= error;
+      }
+    }
+    return closed;
   }
 
   /**
@@ -521,6 +601,13 @@ export class HttpServer {
     request: HttpRequest,
     refused?: BaseError,
   ): Promise<HttpReply> {
+    if (mounted.closed !== undefined) {
+      // The client sees a hidden 500; the log names the problem, as the warning at start did.
+      logger.named('leyyo.http.HttpServer').error('a closed route was called', mounted.closed, {
+        route: `${mounted.route.method} ${mounted.fullPath}`,
+      });
+      return errorReply(mounted.closed, { request, filters: mounted.filters });
+    }
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;

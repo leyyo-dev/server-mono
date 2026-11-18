@@ -41,7 +41,10 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 | render    | `workspaces/render`  | `@leyyo/server-render`  | `@Render`: a route answered as an HTML page of a template (`x-be-component`) |
 
 `/leyyo/` (below the context path) is reserved for the endpoints Leyyo defines; `@leyyo/server`
-refuses a route of the application there at startup (see `workspaces/base/README.md`).
+refuses a route of the application there at startup (see `workspaces/base/README.md`). Routes are
+matched by specificity on every provider (a fixed part before a `:param`), and checked once at
+startup: a route that cannot work, or one without security in production or staging, is a developer
+warning and is closed, never a stop.
 
 ## Commands
 

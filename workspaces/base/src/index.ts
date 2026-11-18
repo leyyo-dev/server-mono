@@ -19,7 +19,8 @@ export type { SecurityHeadersOptions } from './server/security-headers.ts';
 export { faasCall, type FaasCallFields } from './server/faas-call.ctx.ts';
 export { httpCall, type HttpCallFields } from './server/http-call.ctx.ts';
 export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
-export { HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
+export { compareRoutePaths, HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
+export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
   bufferReply,
   encodeStream,
@@ -118,6 +119,18 @@ export {
   type StaticRequest,
 } from './server/static.ts';
 export { FileRangeError } from './server/errors/file-range.error.ts';
+export {
+  Signed,
+  signedRoutes,
+  type SignedRouteTarget,
+  type SignedRoutes,
+  type SignedUrlOptions,
+  type SignedUrlValue,
+} from './server/signed-url.ts';
+export { SignedUrlConfig } from './config/signed-url.config.ts';
+export { UrlSignatureExpiredError } from './server/errors/url-signature-expired.error.ts';
+export { UrlSignatureInvalidError } from './server/errors/url-signature-invalid.error.ts';
+export { UrlSignatureMissingError } from './server/errors/url-signature-missing.error.ts';
 export {
   replyFinisher,
   type CompressionEncoding,

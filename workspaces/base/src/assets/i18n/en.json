@@ -9,6 +9,9 @@
     "StreamBufferTimeoutError": "The stream did not end within {{timeoutMs}} ms",
     "TooManyPartsError": "The form has more than {{limit}} parts",
     "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",
-    "UploadTypeError": "The file of {{field}} must be one of {{types}}"
+    "UploadTypeError": "The file of {{field}} must be one of {{types}}",
+    "UrlSignatureExpiredError": "The link expired at {{expiredAt}}",
+    "UrlSignatureInvalidError": "The signature of the link is wrong",
+    "UrlSignatureMissingError": "The link has no signature"
   }
 }

@@ -1,5 +1,6 @@
 import { developerWarnings, lifecycle } from '@leyyo/core';
 import { errorReply } from './errors.ts';
+import { nodeRuntime } from './node-runtime.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import {
   HttpServerProvider,
@@ -53,8 +54,12 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    */
   protected readonly shouldWarnOfBufferedStreams: boolean = true;
 
-  /** There is nothing to listen on; the platform calls the function. */
+  /**
+   * There is nothing to listen on; the platform calls the function. Warns once when the platform
+   * runs an older Node.js than Leyyo needs (`nodeRuntime`, `leyyo.server.platform.node`).
+   */
   listen(): Promise<HttpAddress> {
+    nodeRuntime.check(this.tech);
     return Promise.resolve({ host: 'function', port: 0 });
   }
 

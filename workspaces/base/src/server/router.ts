@@ -62,16 +62,47 @@ class RecentCache<V> {
 }
 
 /**
+ * The order of two route paths by specificity, for `Array.prototype.sort` (stable, so paths of one
+ * specificity keep the order they were added in): compared part by part from the left, a fixed
+ * part before a `:param` at the same place, so `/categories/all` comes before
+ * `/categories/:category` whichever was added first. A trailing slash is ignored. The own router
+ * keeps its routes in this order and the Express provider adds them to Express in it; Fastify's
+ * router (find-my-way) lets the fixed part win on its own, so every provider answers alike.
+ * @param a - A route path with `:param` parts.
+ * @param b - Another one.
+ * @returns A negative number when `a` comes first, a positive one when `b` does, else 0.
+ */
+export function compareRoutePaths(a: string, b: string): number {
+  const left = a.split('/').filter((part) => part !== '');
+  const right = b.split('/').filter((part) => part !== '');
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const order =
+      Number(left[index]?.startsWith(':') === true) -
+      Number(right[index]?.startsWith(':') === true);
+    if (order !== 0) {
+      return order;
+    }
+  }
+  return 0;
+}
+
+/**
  * Finds the route of a request, for providers without a router of their own (`node:http`,
- * function platforms). Paths have `:param` segments; a trailing slash is ignored. Results are
- * cached per router, also "no route", so a repeated request skips the patterns.
+ * function platforms). Paths have `:param` segments; a trailing slash is ignored. Routes are kept
+ * in the order of `compareRoutePaths`, so the most specific route that matches answers, never the
+ * one added first. Results are cached per router, also "no route", so a repeated request skips the
+ * patterns.
  */
 export class HttpRouter {
   private readonly _routes: CompiledRoute[] = [];
   /** Results by `method:path`; `null` is a request without a route. */
   private readonly _matches = new RecentCache<RouteMatch | null>(CACHE_SIZE);
 
-  /** Adds a route; cached results are dropped, since the new route may match them. */
+  /**
+   * Adds a route at its place by specificity (`compareRoutePaths`); cached results are dropped,
+   * since the new route may match them.
+   */
   add(route: HttpProviderRoute): void {
     const names: string[] = [];
     const source = route.path
@@ -85,6 +116,7 @@ export class HttpRouter {
       })
       .join('/');
     this._routes.push({ route, pattern: new RegExp(`^${source}/?$`), names });
+    this._routes.sort((x, y) => compareRoutePaths(x.route.path, y.route.path));
     this._matches.clear();
   }
 

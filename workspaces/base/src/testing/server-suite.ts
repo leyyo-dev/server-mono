@@ -366,6 +366,70 @@ class SuiteMoreController extends SuiteMoreApi {
   }
 }
 
+class PartDto {
+  @Path() @Field('leyyo.core.PlainText') partId!: string;
+}
+
+class PartViewDto {
+  @Path() @Field('leyyo.core.PlainText') partId!: string;
+  @Path() @Field('leyyo.core.PlainText') view!: string;
+}
+
+/**
+ * The routes of a part of the Velo supplier with a `:partId`, mounted before the fixed ones of
+ * `SuiteFixedPartController`: the fixed part must still win (todo [21]).
+ */
+@Controller({ path: '/parts' })
+class SuiteParamPartController {
+  @Get('/:partId')
+  @Input(PartDto)
+  one(input: PartDto): string {
+    return `part ${input.partId}`;
+  }
+
+  @Get('/:partId/stock')
+  @Input(PartDto)
+  stock(input: PartDto): string {
+    return `stock of ${input.partId}`;
+  }
+
+  @Get('/:partId/:view')
+  @Input(PartViewDto)
+  view(input: PartViewDto): string {
+    return `${input.view} of ${input.partId}`;
+  }
+}
+
+/** The fixed routes of the parts, mounted after the routes with a `:partId`. */
+@Controller({ path: '/parts' })
+class SuiteFixedPartController {
+  @Get('/all')
+  all(): string {
+    return 'all parts';
+  }
+
+  @Get('/all/stock')
+  allStock(): string {
+    return 'stock of all parts';
+  }
+}
+
+/**
+ * Which handler answers a path, the same on every provider (todo [21]): a fixed part wins over a
+ * `:param` at the same place, compared from the left, whichever was mounted first; a trailing `/`
+ * is ignored.
+ */
+const ROUTE_TABLE: readonly (readonly [path: string, answer: string])[] = [
+  ['/parts/all', 'all parts'],
+  ['/parts/all/', 'all parts'],
+  ['/parts/brake-pad-7', 'part brake-pad-7'],
+  ['/parts/brake-pad-7/', 'part brake-pad-7'],
+  ['/parts/all/stock', 'stock of all parts'],
+  ['/parts/brake-pad-7/stock', 'stock of brake-pad-7'],
+  ['/parts/all/photos', 'photos of all'],
+  ['/parts/brake-pad-7/photos', 'photos of brake-pad-7'],
+];
+
 const APP = 'https://app.test';
 
 /**
@@ -466,7 +530,15 @@ export function serverSuite(
       drainTimeoutMs: 300,
       streamWriteStallMs: 1_000,
     });
-    httpServer.mount({ controllers: [SuiteController, SuiteLateController, SuiteMoreController] });
+    httpServer.mount({
+      controllers: [
+        SuiteParamPartController,
+        SuiteController,
+        SuiteLateController,
+        SuiteMoreController,
+        SuiteFixedPartController,
+      ],
+    });
     const address = await server.listen();
     origin = `http://127.0.0.1:${String(address.port)}`;
   });
@@ -480,6 +552,17 @@ export function serverSuite(
     if (assets !== '') {
       fs.rmSync(assets, { recursive: true, force: true });
     }
+  });
+
+  // Runs before [x.1], whose last tests close the server.
+  describe(`${id(2)} route matching`, () => {
+    test(`${id(2, 1)} the most specific route answers, whatever the order the routes were mounted in`, async () => {
+      for (const [path, answer] of ROUTE_TABLE) {
+        const res = await call(path);
+        assert.equal(res.status, 200, path);
+        assert.equal(await res.json(), answer, path);
+      }
+    });
   });
 
   describe(`${id(1)} HTTP server provider`, () => {

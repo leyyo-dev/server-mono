@@ -1,0 +1,301 @@
+import {
+  type AnyClass,
+  CommonConfig,
+  config,
+  DeveloperError,
+  developerTodos,
+  developerWarnings,
+  type Environment,
+  type ErrorParams,
+  getFqn,
+  type HandlerPlan,
+  registry,
+  settings,
+  suppressions,
+  WarningSettings,
+  type WarningTarget,
+} from '@leyyo/core';
+import type { FieldSource, HttpRoute } from '@leyyo/common-http';
+import { ServerConfig } from '../config/server.config.ts';
+
+/** A problem of a route found while the route table is built. */
+interface RouteProblem {
+  /** The dot-case key of its developer warning, e.g. `leyyo.server.route.param.unread`. */
+  readonly key: string;
+  /** The code of the developer error (500) a closed route answers with. */
+  readonly code: string;
+  /** What happened, with the application's own names. */
+  readonly message: string;
+  /** The data of the case, with `hint` (why) and `fix` (how). */
+  readonly params: ErrorParams;
+}
+
+/** What `routeChecks.problemsOf` looks at: a controller's route as it is mounted. */
+interface CheckedRoute {
+  readonly route: HttpRoute;
+  /** The full path, context path included. */
+  readonly fullPath: string;
+  /** `Class.member` of the handler. */
+  readonly where: string;
+  /** The source of every field of the input; `undefined` when they could not be worked out. */
+  readonly sources: readonly FieldSource[] | undefined;
+  /** The error of `sourcesOf`: a `@Path` field whose `:param` the path lacks. */
+  readonly sourceError?: DeveloperError;
+}
+
+/** The environments where a route without security is closed; elsewhere it is a warning. */
+const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
+
+/** Methods whose requests carry no body: `fetch` sends none with `GET`, proxies drop it. */
+const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
+
+/**
+ * The checks of a route that run once, as the route table is built (todo [21]-[23] of
+ * server-mono): nothing is added to a call. A problem never stops the application: it is a
+ * `DeveloperWarning` (`leyyo.server.route.*`), also written to `.TODO.md` on a developer machine,
+ * and the route it is about is closed: it answers every call with a developer error (500)
+ * explaining the problem, the other routes run as usual. `@Suppress(key, reason)` on the
+ * controller or the handler, or `suppress` of `WarningSettings`, silences a warning and keeps its
+ * route open.
+ */
+export interface RouteChecks {
+  /**
+   * The problems of a route that cannot work (todo [22]): a `@Path` field without its `:param`
+   * (`leyyo.server.route.param.unknown`), a `:param` no field reads
+   * (`leyyo.server.route.param.unread`), one parameter name twice
+   * (`leyyo.server.route.param.repeated`), body fields of a `GET` or `DELETE`
+   * (`leyyo.server.route.body.unsent`), a 204 with an answer type
+   * (`leyyo.server.route.output.dropped`).
+   */
+  problemsOf(checked: CheckedRoute): RouteProblem[];
+  /**
+   * The problem of a route with neither security nor `@Public` (todo [23],
+   * `leyyo.server.route.unsecured`): no middleware of its chain (the app's, the class's, the
+   * method's) carries the `security` tag, and no decorator tagged `opens-security` (`@Public` of
+   * `@leyyo/security`) stands on the method or the class. The routes of Leyyo's own controllers
+   * (an FQN starting with `leyyo.`) are not checked: each of their packages decides how they are
+   * opened.
+   * @param checked - The route.
+   * @param cls - Its controller.
+   * @param plan - The compiled handler, whose middleware is the chain of the route.
+   */
+  securityProblemOf(
+    checked: CheckedRoute,
+    cls: AnyClass,
+    plan: Pick<HandlerPlan, 'middleware'>,
+  ): RouteProblem | undefined;
+  /**
+   * The problem of two routes that no order resolves (todo [21]): the same route twice
+   * (`leyyo.server.route.duplicate`), or one method and one shape with other parameter names
+   * (`leyyo.server.route.ambiguous`); the second is the one no request reaches.
+   * @param first - The route that answers: its method and full path, and what added it.
+   * @param second - The route no request reaches.
+   */
+  conflictOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem;
+  /**
+   * Warns of a problem (`developerWarnings`, about `target` so `@Suppress` reaches it) and writes
+   * it to `.TODO.md` on a developer machine.
+   * @returns The developer error the route is closed with; `undefined` when the warning is
+   * silenced (`@Suppress`, `WarningSettings`) and the route stays open.
+   */
+  report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined;
+  /**
+   * Whether a route without security is closed: in production and staging (`deployEnv` of
+   * `CommonConfig`: `DEPLOY_ENV`, else `NODE_ENV`) unless `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false`;
+   * in every other environment (development, test, a developer machine) and before the config is
+   * loaded, it is a warning only.
+   */
+  readonly shouldCloseUnsecured: boolean;
+}
+
+/** One side of two routes that no order resolves. */
+export interface ConflictingRoute {
+  readonly method: string;
+  /** The full path, context path included. */
+  readonly path: string;
+  /** The version of the route (`@Version`); none for a route added with `addRoute`. */
+  readonly version?: number;
+  /** What added it: `Class.member`, or `httpServer.addRoute`. */
+  readonly where: string;
+}
+
+class RouteChecksImpl implements RouteChecks {
+  problemsOf(checked: CheckedRoute): RouteProblem[] {
+    const problems: RouteProblem[] = [];
+    const { route, fullPath, where, sources, sourceError } = checked;
+    const shown = `${route.method} ${fullPath}`;
+    if (sourceError !== undefined) {
+      const field = String(sourceError.params['field']);
+      problems.push({
+        key: 'leyyo.server.route.param.unknown',
+        code: 'leyyo.http.unknown-path-param',
+        message: `${where} reads the path parameter ${field}, but ${shown} has no :${field}`,
+        params: {
+          route: shown,
+          field,
+          target: where,
+          hint: 'A @Path field is read from a parameter of the route path with the same name; this path has none, so the value would always be undefined.',
+          fix: `Add :${field} to the path of ${where}, or move the field to the query or the body (@Query, @Body).`,
+        },
+      });
+    }
+    const repeated = route.params.filter((name, index) => route.params.indexOf(name) !== index);
+    if (repeated.length > 0) {
+      problems.push({
+        key: 'leyyo.server.route.param.repeated',
+        code: 'leyyo.http.repeated-path-param',
+        message: `${shown} of ${where} names the path parameter ${repeated.join(', ')} twice`,
+        params: {
+          route: shown,
+          params: [...new Set(repeated)],
+          target: where,
+          hint: 'A path parameter has one value; with one name twice, one of the two parts of the path is lost.',
+          fix: `Give every :param of the path its own name, e.g. /users/:userId/orders/:orderId.`,
+        },
+      });
+    }
+    if (route.inputClass !== undefined && sources !== undefined) {
+      const read = new Set(sources.filter((s) => s.source === 'path').map((s) => s.key));
+      const unread = [...new Set(route.params)].filter((name) => !read.has(name));
+      if (unread.length > 0) {
+        problems.push({
+          key: 'leyyo.server.route.param.unread',
+          code: 'leyyo.http.unread-path-param',
+          message: `${shown} of ${where} has :${unread.join(', :')}, but no field of ${route.inputClass.name} reads it`,
+          params: {
+            route: shown,
+            params: unread,
+            target: where,
+            hint: 'A :param of the path is read by the input field of the same name; without one the value of that part of the path is lost (a field such as id for :categoryId stays undefined).',
+            fix: `Name a field of ${route.inputClass.name} after it (${unread.map((n) => n).join(', ')}), or rename the :param after the field.`,
+          },
+        });
+      }
+      const bodyFields = BODYLESS_METHODS.includes(route.method)
+        ? sources.filter((s) => s.source === 'body' || s.source === 'upload').map((s) => s.field)
+        : [];
+      if (bodyFields.length > 0) {
+        problems.push({
+          key: 'leyyo.server.route.body.unsent',
+          code: 'leyyo.http.body-not-sent',
+          message: `${shown} of ${where} reads ${bodyFields.join(', ')} from the body, which a ${route.method} does not carry`,
+          params: {
+            route: shown,
+            fields: bodyFields,
+            target: where,
+            hint: `fetch sends no body with GET, and proxies drop the body of a ${route.method}; the fields would never come.`,
+            fix: `Read the fields from the query or the path (@Query, @Path), or make the route a POST (POST .../filter for a search).`,
+          },
+        });
+      }
+    }
+    if (route.status === 204 && route.output !== undefined) {
+      problems.push({
+        key: 'leyyo.server.route.output.dropped',
+        code: 'leyyo.http.no-content-output',
+        message: `${shown} of ${where} answers 204 with an answer type`,
+        params: {
+          route: shown,
+          target: where,
+          hint: 'A 204 answer has no body, so the value the handler returns would be lost.',
+          fix: `Leave @Output out of ${where} (return nothing), or answer 200 (leave @Status(204) out).`,
+        },
+      });
+    }
+    return problems;
+  }
+
+  securityProblemOf(
+    checked: CheckedRoute,
+    cls: AnyClass,
+    plan: Pick<HandlerPlan, 'middleware'>,
+  ): RouteProblem | undefined {
+    if (plan.middleware.some((m) => m.def.tags.includes('security'))) {
+      return undefined;
+    }
+    const member = checked.route.member;
+    const opens = registry.decoratorsOf(cls, { tags: ['opens-security'] });
+    if (opens.some((e) => e.member === undefined || e.member === member)) {
+      return undefined;
+    }
+    // Read only for a route without security: a missing FQN read is fixed as missing.
+    if (getFqn(cls)?.startsWith('leyyo.') === true) {
+      return undefined;
+    }
+    const shown = `${checked.route.method} ${checked.fullPath}`;
+    return {
+      key: 'leyyo.server.route.unsecured',
+      code: 'leyyo.http.unsecured-route',
+      message: `${shown} of ${checked.where} has neither security nor @Public`,
+      params: {
+        route: shown,
+        target: checked.where,
+        hint: 'Every route says who may call it: a security middleware (@Authenticate, a permission rule, an app-wide one) or @Public for a route open to everyone. In production and staging a route that says nothing is closed unless SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false.',
+        fix: `Put a security decorator of @leyyo/security on ${checked.where} or its class (or add one for the app), or @Public() when the route is open on purpose.`,
+      },
+    };
+  }
+
+  conflictOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem {
+    const named = (r: ConflictingRoute): string =>
+      r.version === undefined || r.version === 1 ? '' : ` (version ${String(r.version)})`;
+    const isSame = first.path === second.path;
+    const route = `${second.method} ${second.path}`;
+    return isSame
+      ? {
+          key: 'leyyo.server.route.duplicate',
+          code: 'leyyo.http.duplicate-route',
+          message: `${route}${named(second)} is served by both ${first.where} and ${second.where}; ${second.where} is closed`,
+          params: {
+            route,
+            ...(second.version === undefined ? {} : { version: second.version }),
+            targets: [first.where, second.where],
+            closed: second.where,
+            hint: 'A method, a path and a version find one handler (a trailing / is ignored); the second one is never reached.',
+            fix: `Give one of ${first.where} and ${second.where} another path, method or version (@Version), or remove one of them.`,
+          },
+        }
+      : {
+          key: 'leyyo.server.route.ambiguous',
+          code: 'leyyo.http.ambiguous-route',
+          message: `${first.method} ${first.path} of ${first.where} and ${route} of ${second.where} take the same requests; ${second.where} is closed`,
+          params: {
+            routes: [`${first.method} ${first.path}`, route],
+            ...(second.version === undefined ? {} : { version: second.version }),
+            targets: [first.where, second.where],
+            closed: second.where,
+            hint: 'Two routes of one method whose paths differ only in the names of their parameters match the same paths; no order can tell which one a request means.',
+            fix: `Give one of them a fixed part that tells them apart (/categories/:id and /categories/by-slug/:slug), or remove one of them.`,
+          },
+        };
+  }
+
+  report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined {
+    developerWarnings.warn(problem.key, problem.message, problem.params, target);
+    if (this._isSuppressed(problem.key, target)) {
+      return undefined;
+    }
+    const error = new DeveloperError(problem.code, problem.message, problem.params);
+    developerTodos.write(error);
+    return error;
+  }
+
+  get shouldCloseUnsecured(): boolean {
+    return (
+      config.isLoaded &&
+      CLOSING_ENVIRONMENTS.includes(config.get(CommonConfig).deployEnv) &&
+      config.get(ServerConfig).shouldCloseUnsecuredRoutes
+    );
+  }
+
+  /** Whether `@Suppress` on the target or `suppress` of `WarningSettings` silences `key`. */
+  private _isSuppressed(key: string, target: WarningTarget | undefined): boolean {
+    if (target !== undefined && suppressions.reasonOf(key, target) !== undefined) {
+      return true;
+    }
+    return settings.isLoaded && Object.hasOwn(settings.get(WarningSettings).suppress, key);
+  }
+}
+
+/** The checks of a route at startup. */
+export const routeChecks: RouteChecks = new RouteChecksImpl();

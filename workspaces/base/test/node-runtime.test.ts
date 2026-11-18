@@ -1,0 +1,37 @@
+import { strict as assert } from 'node:assert';
+import { afterEach, describe, test, vi } from 'vitest';
+import { developerWarnings, testResets } from '@leyyo/core';
+import { nodeRuntime } from '@leyyo/server';
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await testResets.$testRun();
+});
+
+describe('[10.1] the Node.js version of a function platform', () => {
+  test('[10.1.1] Node.js 26 and later pass without a warning', () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    assert.equal(nodeRuntime.check('aws-lambda', '26.0.0'), true);
+    assert.equal(nodeRuntime.check('aws-lambda', 'v27.1.0'), true);
+    assert.equal(nodeRuntime.check('aws-lambda'), true, 'the tests run on Node.js 26');
+    assert.equal(warned.mock.calls.length, 0);
+  });
+
+  test('[10.1.2] an older one is warned of once, with the platform and what it offers', () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    assert.equal(nodeRuntime.check('google-functions', '24.11.0'), false);
+    assert.equal(nodeRuntime.check('google-functions', '24.11.0'), false);
+    assert.equal(warned.mock.calls.length, 1);
+    const [key, message, params] = warned.mock.calls[0] ?? [];
+    assert.equal(key, 'leyyo.server.platform.node');
+    assert.match(String(message), /google-functions runs the application on Node\.js 24\.11\.0/);
+    assert.match(String(params?.['fix']), /--runtime nodejs26/);
+    assert.equal(params?.['required'], '>=26');
+  });
+
+  test('[10.1.3] a platform without advice of its own gets the general one', () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    nodeRuntime.check('some-functions', '22.0.0');
+    assert.match(String(warned.mock.calls[0]?.[2]?.['fix']), /node:26/);
+  });
+});

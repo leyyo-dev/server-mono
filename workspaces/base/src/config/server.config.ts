@@ -39,6 +39,13 @@ export class ServerConfig {
    * over it.
    */
   @Field('leyyo.core.Integer') streamWriteStallMs = 60_000;
+  /**
+   * `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`: whether a route with neither security nor `@Public` is
+   * closed in production and staging (`DEPLOY_ENV`, else `NODE_ENV`; it answers a developer error,
+   * 500), on by default; `false` keeps it open there too, with the warning only
+   * (`leyyo.server.route.unsecured`), as in every other environment.
+   */
+  @Field('boolean') shouldCloseUnsecuredRoutes = true;
 }
 
 /**
