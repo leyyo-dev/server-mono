@@ -256,7 +256,13 @@ export function guardStall(
       streamWriteStallMs: stallMs,
       bufferedBytes: target.writableLength,
     });
-    stream.stop?.();
+    // A `stop` that throws (an own stream, an iterator whose `return()` throws at once) runs in
+    // a timer: logged, and the stream ended all the same, never the process.
+    try {
+      stream.stop?.();
+    } catch (e) {
+      logger.named('leyyo.http.pipeStream').warn('stopping a stalled stream failed', e);
+    }
     // Never awaited: the producer may wait for an item.
     void Promise.resolve(source.return?.()).catch(() => undefined);
     target.destroy();

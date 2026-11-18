@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  BaseError,
   ConflictError,
   correlation,
   ErrorDef,
@@ -744,6 +745,20 @@ export function serverSuite(
         testMatch.error({ code: 'leyyo.http.duplicate-upgrade' }),
       );
       assert.match(await upgradeTo(origin, '/suite/echo'), /^HTTP\/1\.1 101 /);
+      assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
+    });
+
+    test(`${id(1, 41)} an upgrade handler that throws fails that upgrade with 500, never the process`, async () => {
+      if (!server.canUpgrade) {
+        return;
+      }
+      server.addUpgrade({
+        path: '/suite/broken',
+        handle: () => {
+          throw new BaseError('a broken upgrade');
+        },
+      });
+      assert.match(await upgradeTo(origin, '/suite/broken'), /^HTTP\/1\.1 500 /);
       assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 

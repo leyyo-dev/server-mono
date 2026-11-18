@@ -612,7 +612,18 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
-    found.handle(request, socket, head);
+    // A handler that throws (a WebSocket library refusing the request, a bug of the area) fails
+    // this upgrade only: logged, and the connection closed, never the process.
+    try {
+      found.handle(request, socket, head);
+    } catch (e) {
+      logger.named('leyyo.http.HttpServerProvider').error('an upgrade failed', e, { path });
+      if (!socket.destroyed) {
+        socket.end(
+          'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+        );
+      }
+    }
   }
 
   /**

@@ -7,6 +7,7 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  BaseError,
   asl,
   CALL_REQUEST,
   callLanguage,
@@ -2136,5 +2137,34 @@ describe('[1.27] the write stall limit of streams', () => {
       });
       config.$testReset();
     }
+  });
+  test('[1.27.4] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
+    const stuck = new Writable({
+      write() {
+        // Never done: the client reads nothing.
+      },
+    });
+    async function* endless(): AsyncGenerator<string> {
+      for (;;) {
+        await testTool.settle(0);
+        yield 'x';
+      }
+    }
+    const iterator = guardStall(
+      {
+        format: 'ndjson',
+        contentType: 'application/x-ndjson',
+        chunks: endless(),
+        stop: () => {
+          throw new BaseError('a broken stop');
+        },
+        writeStallMs: 20,
+      },
+      stuck,
+    )[Symbol.asyncIterator]();
+    assert.equal((await iterator.next()).done, false);
+    await vi.waitFor(() => {
+      assert.equal(stuck.destroyed, true);
+    });
   });
 });

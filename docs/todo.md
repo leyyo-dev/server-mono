@@ -100,10 +100,9 @@ at startup, also written to `.TODO.md` on a developer machine.
   instead of parsing `traceparent` themselves (`workspaces/gcp/src/functions.ts`, y:inf).
 - [29][low] Find why `[1.1.32]` (an unreadable path) hung once; no cause known (deep audit, stage
   7).
-- [30][mid] **A throwing upgrade handler ends the process**: `found.handle(request, socket, head)`
-  in `base/src/server/provider.ts` near 615 has no try/catch. And a redirect to a URL with
-  characters above U+00FF answers 500 (`redirect.ts` near 43: `CONTROL_OR_SPACE` lets them through,
-  nothing encodes them, Node refuses the `Location` header) (audit 3, 1.7, 2.6).
+- [30][mid] **A redirect to a URL with characters above U+00FF answers 500** (`redirect.ts` near
+  43: `CONTROL_OR_SPACE` lets them through, nothing encodes them, Node refuses the `Location`
+  header); encode them (audit 3, 2.6). The throwing upgrade handler was fixed 2026-11-18.
 
 ## From the NestJS comparison (user, 2026-11-17)
 
