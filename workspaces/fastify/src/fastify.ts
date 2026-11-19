@@ -32,6 +32,8 @@ import {
   type ReadBody,
 } from '@leyyo/server';
 
+const log = logger.named('leyyo.http.FastifyProvider');
+
 /** Options a Fastify server setup collects. */
 export interface FastifySetupOptions extends HttpServerSetupOptions {
   readonly fastify?: FastifyServerOptions;
@@ -108,11 +110,9 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   protected constructor(name: string | undefined, options: Readonly<FastifySetupOptions>) {
     super('fastify', name, options.http);
     if (options.fastify?.bodyLimit !== undefined) {
-      logger
-        .named('leyyo.http.FastifyProvider')
-        .warn('fastify bodyLimit is overridden by the leyyo bodyLimitBytes option', {
-          bodyLimitBytes: this.bodyLimitBytes,
-        });
+      log.warn('fastify bodyLimit is overridden by the leyyo bodyLimitBytes option', {
+        bodyLimitBytes: this.bodyLimitBytes,
+      });
     }
     const { requestTimeoutMs, keepAliveTimeoutMs, headersTimeoutMs } = this.timeouts;
     this.native = Fastify({

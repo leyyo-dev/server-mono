@@ -31,6 +31,8 @@ import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
 
+const log = logger.named('leyyo.http.HttpServerProvider');
+
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
  * request into it (body parsed, files taken out of multipart forms, header names lower case).
@@ -480,7 +482,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     }
     this._watched.add(server);
     server.on('error', (e: unknown) => {
-      logger.named('leyyo.http.HttpServerProvider').error('the http server failed', e, {
+      log.error('the http server failed', e, {
         provider: this.label,
       });
     });
@@ -617,7 +619,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     try {
       found.handle(request, socket, head);
     } catch (e) {
-      logger.named('leyyo.http.HttpServerProvider').error('an upgrade failed', e, { path });
+      log.error('an upgrade failed', e, { path });
       if (!socket.destroyed) {
         socket.end(
           'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
@@ -660,7 +662,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     const error = this._errorOf(thrown);
     const reply = this.finish(errorReply(error), request.headers.origin);
     if (reply.status >= 500) {
-      logger.named('leyyo.http.HttpServerProvider').error('an http request failed', thrown, {
+      log.error('an http request failed', thrown, {
         provider: this.label,
         method: request.method,
       });

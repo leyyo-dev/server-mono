@@ -65,6 +65,8 @@ import { varyHeader } from './vary.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
+const log = logger.named('leyyo.http.HttpServer');
+
 /** Sets the status and headers of the answer from a handler or a middleware. */
 export interface HttpResponseControl {
   /** The status of a successful answer; errors keep their own. */
@@ -381,7 +383,7 @@ export class HttpServer {
     }
     const listening = server.listen().then(
       (address) => {
-        logger.named('leyyo.http.HttpServer').info('http server listening', {
+        log.info('http server listening', {
           provider: server.label,
           port: address.port,
           routes: this._mounted.length,
@@ -603,7 +605,7 @@ export class HttpServer {
   ): Promise<HttpReply> {
     if (mounted.closed !== undefined) {
       // The client sees a hidden 500; the log names the problem, as the warning at start did.
-      logger.named('leyyo.http.HttpServer').error('a closed route was called', mounted.closed, {
+      log.error('a closed route was called', mounted.closed, {
         route: `${mounted.route.method} ${mounted.fullPath}`,
       });
       return errorReply(mounted.closed, { request, filters: mounted.filters });

@@ -5,6 +5,8 @@ import { errorReply } from './errors.ts';
 import { StreamBufferTimeoutError } from './errors/stream-buffer-timeout.error.ts';
 import type { HttpReply } from './provider.ts';
 
+const log = logger.named('leyyo.http.ReplyStream');
+
 /**
  * How a stream goes out: server-sent events or newline-delimited JSON, which the server writes
  * from a handler's items, `multipart/mixed`, which a package writes itself (the parts of a
@@ -252,7 +254,7 @@ export function guardStall(
     if (target.destroyed) {
       return;
     }
-    logger.named('leyyo.http.pipeStream').warn('a stream was stopped, its client read nothing', {
+    log.warn('a stream was stopped, its client read nothing', {
       streamWriteStallMs: stallMs,
       bufferedBytes: target.writableLength,
     });
@@ -261,7 +263,7 @@ export function guardStall(
     try {
       stream.stop?.();
     } catch (e) {
-      logger.named('leyyo.http.pipeStream').warn('stopping a stalled stream failed', e);
+      log.warn('stopping a stalled stream failed', e);
     }
     // Never awaited: the producer may wait for an item.
     void Promise.resolve(source.return?.()).catch(() => undefined);
@@ -291,7 +293,6 @@ export function guardStall(
 /** A stream that could not be written to its end: a client gone is expected, anything else not. */
 function logFailure(error: unknown): void {
   const code = (error as { code?: unknown } | undefined)?.code;
-  const log = logger.named('leyyo.http.pipeStream');
   if (code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ERR_STREAM_UNABLE_TO_PIPE') {
     log.debug('a stream was not written to its end, its client went away', { code });
   } else {
