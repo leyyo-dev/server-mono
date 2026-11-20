@@ -9,13 +9,16 @@ import { defineEchoController } from '@leyyo/server/testing';
 // The fixture registers GET /echo?word=... when it is defined.
 const EchoController = defineEchoController();
 
-// The entry module of a function: attach, then export the handler.
-AwsLambdaProvider.create().http({ contextPath: 'fn' }).attach();
-const handler = AwsLambdaProvider.handler();
+// The entry module of a function: attach, then export the handler (site card serverless).
+// leyyo-sample-start: server#1
+AwsLambdaProvider.create().http({ contextPath: 'orders-api' }).attach();
+
+export const handler = AwsLambdaProvider.handler();
+// leyyo-sample-end
 
 const rest = (event: Partial<AwsRestEvent>): AwsRestEvent => ({
   httpMethod: 'GET',
-  path: '/fn/echo',
+  path: '/orders-api/echo',
   body: null,
   isBase64Encoded: false,
   ...event,
@@ -55,7 +58,7 @@ describe('[2.1] the Lambda handler', () => {
     testMatch.same(result.multiValueHeaders?.['Correlation-Id'], ['alb-1']);
     testMatch.like(JSON.parse(result.body), { word: 'café' });
     const missing = await handler(
-      rest({ path: '/fn/nothing', requestContext: { elb: { targetGroupArn: 'x' } } }),
+      rest({ path: '/orders-api/nothing', requestContext: { elb: { targetGroupArn: 'x' } } }),
     );
     testMatch.like(missing, { statusCode: 404, statusDescription: '404 Not Found' });
   });

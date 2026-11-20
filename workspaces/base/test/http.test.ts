@@ -21,6 +21,7 @@ import {
   errorTexts,
   Field,
   Input,
+  Integer,
   languagePolicy,
   MapErrorTextSource,
   MultipleError,
@@ -31,6 +32,7 @@ import {
   type HandlerContext,
   Fqn,
   getFqn,
+  Timeout,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -194,6 +196,62 @@ class OrderController extends OrderApi {
     return Promise.resolve({ size: input.image.size });
   }
 }
+
+// leyyo-sample-start: server#2
+export class RentalDto {
+  @Body() @Field('leyyo.core.PlainText') modelId!: string;
+  @Body() @Field('number') @Integer({ min: 18 }) riderAge!: number;
+}
+// leyyo-sample-end
+
+/** Starts the rentals of Velo; keeps what it was given (site card schema-checks-nothing). */
+class RentalService {
+  readonly started: RentalDto[] = [];
+
+  start(rental: RentalDto): RentalDto {
+    this.started.push(rental);
+    return rental;
+  }
+}
+
+const rentalService = new RentalService();
+
+@Controller({ path: '/rentals' })
+class RentalController {
+  private readonly rentals = rentalService;
+
+  @Post()
+  @Input(RentalDto)
+  create(rental: RentalDto): RentalDto {
+    return this.rentals.start(rental);
+  }
+}
+
+/** A Velo ride report that takes `delayMs` to build (site card time-limits). */
+class RideReportService {
+  delayMs = 0;
+
+  build(): Promise<{ rides: number }> {
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        resolve({ rides: 42 });
+      }, this.delayMs);
+    });
+  }
+}
+
+const reportService = new RideReportService();
+
+// leyyo-sample-start: server#3
+@Controller({ path: '/reports' })
+export class ReportController {
+  @Get()
+  @Timeout(3_000)
+  report(): Promise<{ rides: number }> {
+    return reportService.build();
+  }
+}
+// leyyo-sample-end
 
 const file = (size: number, type: string): HttpFile => new File(['x'.repeat(size)], 'a', { type });
 
@@ -397,6 +455,47 @@ describe('[1.2] server', () => {
       status: 500,
       body: { name: 'InternalError' },
     });
+  });
+
+  test('[1.2.8] a DTO with @Input is checked with nothing registered: 422 at the field, extra fields dropped (site card schema-checks-nothing)', async () => {
+    const memory = memoryServer([RentalController]);
+    const young = await memory.inject({
+      method: 'POST',
+      path: '/orders-api/rentals',
+      body: { modelId: 'corvelli-rondine', riderAge: 16 },
+    });
+    testMatch.like(young, {
+      status: 422,
+      body: {
+        name: 'leyyo.core.ValidationError',
+        items: [{ params: { path: '$.riderAge', rule: 'leyyo.core.Integer' } }],
+      },
+    });
+    const adult = await memory.inject({
+      method: 'POST',
+      path: '/orders-api/rentals',
+      body: { modelId: 'corvelli-rondine', riderAge: 30, isAdmin: true },
+    });
+    testMatch.like(adult, { status: 201 });
+    testMatch.same(adult.body, { modelId: 'corvelli-rondine', riderAge: 30 });
+    testMatch.same(rentalService.started.at(-1), { modelId: 'corvelli-rondine', riderAge: 30 });
+  });
+
+  test('[1.2.9] @Timeout answers 504 when the handler runs over its limit, 200 within it (site card time-limits)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const memory = memoryServer([ReportController]);
+    reportService.delayMs = 5_000;
+    const slow = memory.inject({ method: 'GET', path: '/orders-api/reports' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    // A 5xx keeps its message hidden; the log names the HandlerTimeoutError.
+    testMatch.like(await slow, { status: 504 });
+    reportService.delayMs = 2_000;
+    const quick = memory.inject({ method: 'GET', path: '/orders-api/reports' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    testMatch.like(await quick, { status: 200, body: { rides: 42 } });
   });
 });
 
