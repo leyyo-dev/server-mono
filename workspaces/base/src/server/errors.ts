@@ -1,4 +1,4 @@
-import { asl, callLanguage, errorTexts, toErrorResult } from '@leyyo/core';
+import { asl, type BaseError, callLanguage, errorTexts, toErrorResult } from '@leyyo/core';
 import { httpErrorFilters, type HttpErrorCase, type HttpErrorFilter } from './error-filters.ts';
 import type { HttpReply, HttpRequest } from './provider.ts';
 import { varyHeader } from './vary.ts';
@@ -33,12 +33,15 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
   if (result.ok) {
     return { status: 500, headers: {}, body: result.body };
   }
-  const standard = localizeErrorReply({
-    status: result.status,
-    headers: {},
-    body: result.body,
-    ...(STATUS_TEXT.test(result.body.name) ? { statusText: result.body.name } : {}),
-  });
+  const standard = localizeErrorReply(
+    {
+      status: result.status,
+      headers: {},
+      body: result.body,
+      ...(STATUS_TEXT.test(result.body.name) ? { statusText: result.body.name } : {}),
+    },
+    result.error,
+  );
   if (options.isFiltered === false) {
     return standard;
   }
@@ -53,10 +56,12 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
 /**
  * An error reply with `Content-Language` when the process has error texts: the core wrote its
  * message, and its items', in the language of the call (`toErrorResult`); `Vary` names
- * `Accept-Language`, so a cache keeps an answer per language. A hidden 5xx (`InternalError`) has
- * no text of the call and stays as it is.
+ * `Accept-Language`, so a cache keeps an answer per language. With `error`, the header names the
+ * language its message is really in (`errorTexts.languageOf`): `en`, the language of the messages
+ * in code, when the call's language has no text of it. A hidden 5xx (`InternalError`) has no text
+ * of the call and stays as it is.
  */
-export function localizeErrorReply(reply: HttpReply): HttpReply {
+export function localizeErrorReply(reply: HttpReply, error?: BaseError): HttpReply {
   const name = (reply.body as { name?: unknown } | undefined)?.name;
   if (name === 'InternalError' || errorTexts.source === undefined) {
     return reply;
@@ -64,7 +69,11 @@ export function localizeErrorReply(reply: HttpReply): HttpReply {
   return {
     ...reply,
     headers: varyHeader.add(
-      { ...reply.headers, 'Content-Language': callLanguage.locale },
+      {
+        ...reply.headers,
+        'Content-Language':
+          error === undefined ? callLanguage.locale : errorTexts.languageOf(error),
+      },
       'Accept-Language',
     ),
   };

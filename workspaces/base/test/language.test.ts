@@ -158,4 +158,22 @@ describe('[7.1] the language policy end to end', () => {
     assert.equal(own.headers['content-language'], 'de');
     assert.equal(own.headers['Content-Language'], undefined);
   });
+  test('[7.1.4] an error answer names the language its message is in, en without a text of the call', async () => {
+    errorTexts.use(texts.errorSource);
+    const server = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [OrderController] });
+    const turkish = await server.inject({
+      method: 'GET',
+      path: '/orders/locked',
+      headers: { 'accept-language': 'tr' },
+    });
+    testMatch.like(turkish.body, { message: 'Order 5 is locked' });
+    assert.equal(turkish.headers['Content-Language'], 'en');
+    const english = await server.inject({
+      method: 'GET',
+      path: '/orders/locked',
+      headers: { 'accept-language': 'en' },
+    });
+    assert.equal(english.headers['Content-Language'], 'en');
+  });
 });
