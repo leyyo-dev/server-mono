@@ -23,7 +23,7 @@ import { CallerLanguage } from '@leyyo/caller-language';
 import { locales } from '@leyyo/i18n-locale';
 import { Controller, HTTP_RESPONSE, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
-@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'acme.shop.OrderLockedError' })
+@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'velo.shop.OrderLockedError' })
 class OrderLockedError extends ConflictError {}
 
 @HttpApi('/orders')
@@ -44,7 +44,7 @@ class OrderApi {
   }
 }
 
-@Fqn('acme.shop.OrderController')
+@Fqn('velo.shop.OrderController')
 @Controller()
 @CallerLanguage()
 class OrderController extends OrderApi {
@@ -85,11 +85,11 @@ beforeEach(() => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'en.json'),
-    JSON.stringify({ 'acme.shop.error': { OrderLockedError: 'Order {{orderId}} is locked' } }),
+    JSON.stringify({ 'velo.shop.error': { OrderLockedError: 'Order {{orderId}} is locked' } }),
   );
   fs.writeFileSync(
     path.join(dir, 'en-x-foo-bar.json'),
-    JSON.stringify({ 'acme.shop.error': { OrderLockedError: 'Foo order {{orderId}} is locked' } }),
+    JSON.stringify({ 'velo.shop.error': { OrderLockedError: 'Foo order {{orderId}} is locked' } }),
   );
   packageAssets.useAppDir(path.join(root, 'assets'));
   config.load({ sources: [testTool.source()] });

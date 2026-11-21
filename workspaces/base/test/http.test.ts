@@ -1015,7 +1015,7 @@ describe('[1.11] reserved path', () => {
         return 'leyyo';
       }
     }
-    @Fqn('com.acme.orders.LeyyoLikeController')
+    @Fqn('velo.orders.LeyyoLikeController')
     @Controller({ path: '/leyyo/orders' })
     class AcmeController {
       @Get()
