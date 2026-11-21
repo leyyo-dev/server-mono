@@ -86,6 +86,7 @@ export {
   type HttpUpgrade,
 } from './server/provider.ts';
 export { requestTarget, type RequestTarget } from './server/request-target.ts';
+export { originCheck, type OriginCheck } from './server/origin-check.ts';
 export {
   Controller,
   HTTP_REQUEST,

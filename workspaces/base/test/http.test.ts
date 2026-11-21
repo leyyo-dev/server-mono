@@ -92,6 +92,7 @@ import {
   UploadTooLargeError,
   type HttpProviderRoute,
   type HttpReply,
+  originCheck,
 } from '@leyyo/server';
 import { OrderIdDto, memoryServer } from './fixtures.ts';
 
@@ -2331,5 +2332,27 @@ describe('[1.27] the write stall limit of streams', () => {
     await vi.waitFor(() => {
       assert.equal(stuck.destroyed, true);
     });
+  });
+});
+
+describe('[1.28] the origin of an upgrade', () => {
+  test('[1.28.1] a listed origin, the origin of the upgrade itself, or no browser at all', () => {
+    const listed = new Set(['https://app.velo.example']);
+    assert.equal(
+      originCheck.isAllowed('https://app.velo.example', 'api.velo.example', listed),
+      true,
+    );
+    assert.equal(originCheck.isAllowed('https://evil.example', 'api.velo.example', listed), false);
+    assert.equal(
+      originCheck.isAllowed('https://api.velo.example', 'api.velo.example:443', undefined),
+      true,
+    );
+    assert.equal(
+      originCheck.isAllowed('https://evil.example', 'api.velo.example', undefined),
+      false,
+    );
+    assert.equal(originCheck.isAllowed('not a url', 'api.velo.example', undefined), false);
+    assert.equal(originCheck.isAllowed(undefined, undefined, listed), true);
+    assert.equal(originCheck.isAllowed('https://api.velo.example', undefined, undefined), false);
   });
 });
