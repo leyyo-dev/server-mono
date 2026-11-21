@@ -91,7 +91,7 @@ export {
   Controller,
   HTTP_REQUEST,
   HTTP_RESPONSE,
-  HttpServer,
+  type HttpServer,
   HttpServerHost,
   httpServer,
   type ControllerOptions,

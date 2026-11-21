@@ -170,13 +170,77 @@ interface MountedRoute {
    */
   readonly closed: DeveloperError | undefined;
 }
-
 /**
  * The HTTP side of the application: at startup it finds the controllers, compiles their routes
  * once and hands them to the HTTP server provider; for each request it builds the handler's
  * input from the request's parts and turns the result into an answer.
  */
-export class HttpServer {
+export interface HttpServer {
+  /**
+   * The routes mounted so far, with their full paths: the controllers' (one per version), then
+   * the added ones.
+   */
+  readonly routes: readonly { readonly method: HttpMethod; readonly path: string }[];
+  /**
+   * The mounted routes of the controllers with their class and method (one per version), for
+   * links to a route by its handler (`signedRoutes`).
+   */
+  readonly controllerRoutes: readonly {
+    readonly owner: AnyClass;
+    readonly member: string;
+    readonly method: HttpMethod;
+    readonly path: string;
+  }[];
+  /**
+   * Adds a route that is not a controller's (a GraphQL endpoint, a document) to the attached
+   * HTTP server and to the router, so `dispatch` (bulk) answers it like a controller's route.
+   * Called before the server starts; its path is full, context path included.
+   * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints). A route
+   * whose method and shape are taken already (the same path, a trailing `/` ignored, or other
+   * parameter names) is never reached: it is a developer warning (`leyyo.server.route.duplicate`,
+   * `leyyo.server.route.ambiguous`) and is not added.
+   * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
+   * `leyyo.http.reserved-path` for a path under `/leyyo/`.
+   */
+  addRoute(route: HttpProviderRoute): void;
+  /**
+   * Compiles the routes of every controller (or of `controllers`) and registers them with the
+   * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
+   * whose path below the context path is under `/leyyo/` is refused unless its controller is
+   * Leyyo's (its FQN starts with `leyyo.`).
+   *
+   * Routes are matched by specificity on every provider (`compareRoutePaths`). The checks of
+   * `routeChecks` run once per route and never stop the start: a second route of a method, shape
+   * and version taken already is a warning and is not mounted; a route that cannot work, or one
+   * without security in production or staging, is a warning and is closed (it answers a developer error).
+   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
+   * of `compileHandler`.
+   */
+  mount(
+    options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
+  ): HttpServerProvider | undefined;
+  /**
+   * Starts the HTTP server provider (after `mount`) once: a second call while it starts, or after
+   * it listens, gets the same start; a failed start is forgotten, so the next call tries again.
+   */
+  listen(): Promise<void>;
+  /**
+   * Answers a request through the mounted routes without a network, with the same input
+   * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
+   * The path is full, context path included; a path parameter that is not valid percent-encoding
+   * answers 400. Used to run requests inside a request (bulk).
+   */
+  dispatch(request: FunctionRequest): Promise<HttpReply>;
+  /**
+   * Stops taking requests and waits for the running ones; a start still under way is waited for
+   * first, so the server it opens is closed too.
+   */
+  close(): Promise<void>;
+  /** Forgets the mounted routes. Only for tests. */
+  $testReset(): void;
+}
+
+class HttpServerImpl implements HttpServer {
   private _provider: HttpServerProvider | undefined;
   /** The start of the provider, while it runs or once it listens; see `listen`. */
   private _listening: Promise<void> | undefined;
@@ -190,10 +254,6 @@ export class HttpServer {
    */
   private _taken = new Map<string, ConflictingRoute & { readonly target?: WarningTarget }>();
 
-  /**
-   * The routes mounted so far, with their full paths: the controllers' (one per version), then
-   * the added ones.
-   */
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
     return [
       ...this._mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
@@ -201,10 +261,6 @@ export class HttpServer {
     ];
   }
 
-  /**
-   * The mounted routes of the controllers with their class and method (one per version), for
-   * links to a route by its handler (`signedRoutes`).
-   */
   get controllerRoutes(): readonly {
     readonly owner: AnyClass;
     readonly member: string;
@@ -219,17 +275,6 @@ export class HttpServer {
     }));
   }
 
-  /**
-   * Adds a route that is not a controller's (a GraphQL endpoint, a document) to the attached
-   * HTTP server and to the router, so `dispatch` (bulk) answers it like a controller's route.
-   * Called before the server starts; its path is full, context path included.
-   * The path below the context path must not be under `/leyyo/` (Leyyo's own endpoints). A route
-   * whose method and shape are taken already (the same path, a trailing `/` ignored, or other
-   * parameter names) is never reached: it is a developer warning (`leyyo.server.route.duplicate`,
-   * `leyyo.server.route.ambiguous`) and is not added.
-   * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
-   * `leyyo.http.reserved-path` for a path under `/leyyo/`.
-   */
   addRoute(route: HttpProviderRoute): void {
     const server = provider.find(HttpServerProvider);
     if (server === undefined) {
@@ -282,19 +327,6 @@ export class HttpServer {
     server.addRoute(reported);
   }
 
-  /**
-   * Compiles the routes of every controller (or of `controllers`) and registers them with the
-   * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
-   * whose path below the context path is under `/leyyo/` is refused unless its controller is
-   * Leyyo's (its FQN starts with `leyyo.`).
-   *
-   * Routes are matched by specificity on every provider (`compareRoutePaths`). The checks of
-   * `routeChecks` run once per route and never stop the start: a second route of a method, shape
-   * and version taken already is a warning and is not mounted; a route that cannot work, or one
-   * without security in production or staging, is a warning and is closed (it answers a developer error).
-   * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
-   * of `compileHandler`.
-   */
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): HttpServerProvider | undefined {
@@ -368,10 +400,6 @@ export class HttpServer {
     return server;
   }
 
-  /**
-   * Starts the HTTP server provider (after `mount`) once: a second call while it starts, or after
-   * it listens, gets the same start; a failed start is forgotten, so the next call tries again.
-   */
   listen(): Promise<void> {
     const server = this._provider;
     if (server === undefined) {
@@ -399,12 +427,6 @@ export class HttpServer {
     return listening;
   }
 
-  /**
-   * Answers a request through the mounted routes without a network, with the same input
-   * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
-   * The path is full, context path included; a path parameter that is not valid percent-encoding
-   * answers 400. Used to run requests inside a request (bulk).
-   */
   dispatch(request: FunctionRequest): Promise<HttpReply> {
     let found: RouteMatch | undefined;
     try {
@@ -424,10 +446,6 @@ export class HttpServer {
       );
   }
 
-  /**
-   * Stops taking requests and waits for the running ones; a start still under way is waited for
-   * first, so the server it opens is closed too.
-   */
   async close(): Promise<void> {
     const listening = this._listening;
     this._listening = undefined;
@@ -435,7 +453,6 @@ export class HttpServer {
     await this._provider?.close();
   }
 
-  /** Forgets the mounted routes. Only for tests. */
   $testReset(): void {
     this._provider = undefined;
     this._listening = undefined;
@@ -923,7 +940,7 @@ function checkUploads(sources: readonly FieldSource[], request: HttpRequest): vo
 }
 
 /** The HTTP side of the process. */
-export const httpServer = new HttpServer();
+export const httpServer: HttpServer = new HttpServerImpl();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.http-server.server', async () => {
