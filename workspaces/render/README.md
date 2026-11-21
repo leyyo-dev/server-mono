@@ -18,6 +18,17 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+🟩 leyyo
+🟩 http
+🟩 render
+🟩 template
+🟩 html
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
 # @leyyo/server-render
 
 @Render: the answer of a route as a page of a template (the template area of @leyyo/template), and its error page
