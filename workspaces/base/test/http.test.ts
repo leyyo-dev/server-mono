@@ -828,6 +828,7 @@ class CallController {
       callRequestIsRequest: ctx.find(CALL_REQUEST) === ctx.get(HTTP_REQUEST),
       responseInCtx: ctx.find(HTTP_RESPONSE) !== undefined,
       tenantId: callTenant.tenantId ?? null,
+      ip: ctx.get(HTTP_REQUEST).ip ?? null,
     });
   }
 }
@@ -884,6 +885,18 @@ describe('[1.9] call fields', () => {
       invocationId: 'inv-2',
       isColdStart: false,
     });
+  });
+  test('[1.9.4] an injected request carries the address of its connection', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const from = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/calls/7',
+      ip: '10.0.12.5',
+    });
+    testMatch.like(from.body, { ip: '10.0.12.5' });
+    const none = await memory.inject({ method: 'GET', path: '/orders-api/calls/7' });
+    testMatch.like(none.body, { ip: null });
   });
 });
 

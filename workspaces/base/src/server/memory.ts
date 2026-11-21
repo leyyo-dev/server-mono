@@ -14,6 +14,8 @@ export interface InjectedRequest {
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly files?: Readonly<Record<string, readonly HttpFile[]>>;
+  /** The address the connection comes from (`HttpRequest.ip`), e.g. a proxy's; none by default. */
+  readonly ip?: string;
 }
 
 /** The setup of `MemoryHttpProvider`. */
@@ -52,6 +54,7 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
       ),
       body: request.body,
       files: request.files ?? {},
+      ...(request.ip === undefined ? {} : { ip: request.ip }),
     });
   }
 }
