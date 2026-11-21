@@ -32,6 +32,7 @@ export interface HttpDownload {
   /**
    * Makes the answer of `ctx` a file: `Content-Disposition` (`attachment` or `inline`, with the
    * name) and the media type. The handler answers the bytes (`Uint8Array`, `Buffer`) or the text.
+   * @see RFC 6266
    * @throws {DeveloperError} `leyyo.http.download.no-answer` outside an HTTP call,
    * `leyyo.http.download.no-file-name` for an empty name.
    */
