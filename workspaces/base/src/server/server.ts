@@ -23,7 +23,6 @@ import {
   stereotypes,
   token,
   testResets,
-  tracing,
   type WarningTarget,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
@@ -657,13 +656,10 @@ export class HttpServer {
         asl.setCorrelationId(given);
       }
       correlation.toHeaders(correlationHeaders);
-      // The fields another service propagated (W3C baggage), through their rules, only from a
-      // trusted caller (`isBaggageTrusted`); the caller's trace context is read either way.
-      if (this._provider?.isBaggageTrusted === true) {
-        propagation.fromHeaders(request.headers);
-      } else {
-        tracing.extract(request.headers);
-      }
+      // The caller's trace context, and the fields another service propagated (W3C baggage)
+      // only from a trusted caller: `isBaggageTrusted` of the server when set, else
+      // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
+      propagation.fromInbound(request.headers, { trusted: this._provider?.isBaggageTrusted });
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
       if (request.faas !== undefined) {
         faasCall.setAll(request.faas);

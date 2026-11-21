@@ -926,6 +926,26 @@ describe('[1.10] propagation', () => {
     httpServer.mount({ controllers: [CallController] });
     testMatch.like((await call(refused)).body, { tenantId: null });
   });
+
+  test('[1.10.3] without a setting of the server, PROPAGATION_TRUSTED_KINDS with http decides', async () => {
+    const call = (memory: MemoryHttpProvider) =>
+      memory.inject({
+        method: 'GET',
+        path: '/orders-api/calls/7',
+        headers: { baggage: 'test.server.Tenant.tenantId=%22t-3%22' },
+      });
+    config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: 'event' }, 'env')] });
+    const other = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    testMatch.like((await call(other)).body, { tenantId: null });
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    config.$testReset();
+    config.load({ sources: [testTool.source({ PROPAGATION_TRUSTED_KINDS: 'event;http' }, 'env')] });
+    const trusted = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    testMatch.like((await call(trusted)).body, { tenantId: 't-3' });
+  });
 });
 
 describe('[1.11] reserved path', () => {

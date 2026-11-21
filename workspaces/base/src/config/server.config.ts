@@ -17,11 +17,12 @@ export const MAX_TIMER_MS = 2_147_483_647;
 export class ServerConfig {
   /**
    * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server takes the context fields of an incoming W3C
-   * `baggage` header (`propagation.fromHeaders`); off by default, so a client cannot set them. An
-   * internal service behind the gateway, whose callers are other services, turns it on.
-   * `.http({ isBaggageTrusted })` of the setup wins over it.
+   * `baggage` header (`propagation.fromInbound`). The transport's own setting wins; without one
+   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), so a client cannot
+   * set them unless the service says so. An internal service behind the gateway, whose callers
+   * are other services, turns it on. `.http({ isBaggageTrusted })` of the setup wins over it.
    */
-  @Field('boolean') isBaggageTrusted = false;
+  @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
   /**
    * `SERVER_SHOULD_LOG_ACCESS`: whether the server writes an access log line per answered request;
    * off by default, as what stands in front of the service (an Ingress, a gateway, a load

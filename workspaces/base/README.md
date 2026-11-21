@@ -398,10 +398,12 @@ Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/h
 The server measures every route itself, whatever stands in front of it: `http_server_requests_total{method, route, status}` and `http_server_request_duration_seconds{method, route}`, `route` being the template. `httpServerMetrics` creates them through `metricFactory` of `@leyyo/core`, which `@leyyo/app-infra` plugs its Prometheus registry into when the application imports it; without it nothing is measured (tests read them from the recorder of `testTool.infra()`). `SERVER_SHOULD_LOG_ACCESS=true` (the older key `HTTP_SHOULD_LOG_ACCESS` is still read when the new one is not set) writes one `info` line of `leyyo.http.Access` per request (method, route, path without the query, status, duration, client address, correlation id); it is off by default, as an Ingress or a gateway in front often writes one already.
 
 The context fields another service propagates in the W3C `baggage` header (`propagate: true`) are
-read only from trusted callers: off by default, so a client outside cannot set them. An internal
-service behind the gateway, whose callers are other services, turns it on with
-`.http({ isBaggageTrusted: true })` or `SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins). The
-trace context (`traceparent`) is read either way, so traces still link.
+read only from trusted callers. The transport's own setting wins: an internal service behind the
+gateway, whose callers are other services, turns it on with `.http({ isBaggageTrusted: true })`
+or `SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins over the key). Without one,
+`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (`http` among its kinds; none by default), so
+a client outside cannot set them unless the service says so. The trace context (`traceparent`) is
+read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
 `SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`), and the maintenance switch has `MaintenanceConfig`

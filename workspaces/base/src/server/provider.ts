@@ -219,9 +219,10 @@ export interface HttpServerOptions {
   readonly serverTiming?: boolean;
   /**
    * Whether the context fields of an incoming W3C `baggage` header are taken into the call
-   * (`propagation.fromHeaders`); else `SERVER_IS_BAGGAGE_TRUSTED`, off by default, so a client
-   * outside cannot set them. Turn it on for an internal service whose callers are other services
-   * (behind the gateway). The trace context (`traceparent`) is read either way.
+   * (`propagation.fromInbound`); else `SERVER_IS_BAGGAGE_TRUSTED`. The transport's own setting
+   * wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), so
+   * a client outside cannot set them. Turn it on for an internal service whose callers are other
+   * services (behind the gateway). The trace context (`traceparent`) is read either way.
    */
   readonly isBaggageTrusted?: boolean;
   /**
@@ -402,10 +403,14 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * Whether the server takes the context fields of an incoming `baggage` header: the setup's
-   * `isBaggageTrusted`, else `SERVER_IS_BAGGAGE_TRUSTED`, else off.
+   * `isBaggageTrusted`, else `SERVER_IS_BAGGAGE_TRUSTED`, else `undefined`, which leaves it to
+   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` (`propagation.isTrusted`).
    */
-  get isBaggageTrusted(): boolean {
-    return this._isBaggageTrusted ?? (config.isLoaded && config.get(ServerConfig).isBaggageTrusted);
+  get isBaggageTrusted(): boolean | undefined {
+    return (
+      this._isBaggageTrusted ??
+      (config.isLoaded ? config.get(ServerConfig).isBaggageTrusted : undefined)
+    );
   }
 
   /**
