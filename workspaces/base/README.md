@@ -77,7 +77,7 @@ the contract it extends; nothing to set up beyond `leyyo editor`. The findings a
 
 A class between the controller and the contract counts as the controller's. A contract read from a
 declaration file (a published types package) has no decorators there, so all its public methods
-count, without routes. A base given by a call (`EntityApi(Product)`) and a controller without a
+count, without routes. A base given by a call (`EntityApi(Bike)`) and a controller without a
 contract (`@Controller({ path })`) are not checked.
 
 A field without a source decorator comes from the query (`GET`, `DELETE`) or the body (`POST`,
