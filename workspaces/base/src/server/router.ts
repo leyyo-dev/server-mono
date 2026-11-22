@@ -168,17 +168,25 @@ export class HttpRouter {
 const queries = new RecentCache<Query>(CACHE_SIZE);
 
 /**
- * The query of a URL's search part: repeated keys become lists. Parsed queries are cached; every
- * call gets its own copy, so a caller that changes it never changes another request's query.
+ * The query of a URL's search part: repeated keys become lists; every key is an own property
+ * (`__proto__`, `constructor` and `toString` too). Parsed queries are cached; every call gets its
+ * own copy, so a caller that changes it never changes another request's query.
  */
 export function parseQuery(search: string): Query {
   let query = queries.get(search);
   if (query === undefined) {
     const parsed: Record<string, string | string[]> = {};
     for (const [key, value] of new URLSearchParams(search)) {
-      const known = parsed[key];
-      parsed[key] =
-        known === undefined ? value : [...(typeof known === 'string' ? [known] : known), value];
+      // Own properties only: `constructor`, `toString` or `__proto__` never find (or replace) a
+      // value of the prototype.
+      const known = Object.hasOwn(parsed, key) ? parsed[key] : undefined;
+      Object.defineProperty(parsed, key, {
+        value:
+          known === undefined ? value : [...(typeof known === 'string' ? [known] : known), value],
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
     query = Object.fromEntries(
       Object.entries(parsed).map(([key, value]) => [

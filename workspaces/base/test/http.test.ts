@@ -534,6 +534,15 @@ describe('[1.3] router', () => {
     first['q'] = 'changed';
     testMatch.same(parseQuery('?tag=a&tag=b&q=x'), { tag: ['a', 'b'], q: 'x' });
   });
+
+  test('[1.3.4] keys of the prototype are plain own keys of the query', () => {
+    const query = parseQuery('?constructor=1&toString=a&toString=b&__proto__=x');
+    assert.equal(Object.getPrototypeOf(query), Object.prototype);
+    assert.equal(query.constructor, '1');
+    testMatch.same(Object.getOwnPropertyDescriptor(query, 'toString')?.value, ['a', 'b']);
+    assert.ok(Object.hasOwn(query, '__proto__'));
+    assert.equal(Object.getOwnPropertyDescriptor(query, '__proto__')?.value, 'x');
+  });
 });
 
 describe('[1.4] dispatch', () => {

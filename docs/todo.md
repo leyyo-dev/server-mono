@@ -83,7 +83,7 @@ From the proposals in `docs/use-cases.md`.
   checks the same and `leyyo new --platform fly` writes the preset (leyyo/cli-mono).
 - [35][low] Add `@leyyo/server-fetch`: a provider from a standard `Request` to a Leyyo call and its
   answer to a `Response`, passing `serverSuite`; [2], [3] and [7]-[9] become thin wrappers over it.
-- [36][low] Add a **CloudEvents binding**: `ce-*` headers and the JSON envelope mapped to Leyyo's
+- [36][mid] Add a **CloudEvents binding**: `ce-*` headers and the JSON envelope mapped to Leyyo's
   messages (`id` and the correlation id, `dataschema` and the data version, `source` and `type` and
   the topic), so event triggers (Eventarc, Event Grid, Knative) run through the handler pipeline of
   a broker message.
@@ -95,3 +95,18 @@ From the proposals in `docs/use-cases.md`.
   `webhook-signature`; Svix, Resend, ...) and the own schemes of Stripe, GitHub, Slack and
   Shopify; the secret from config, a time window against replays, the id kept for idempotency; a
   bad signature never reaches the handler. leyyo/payment-mono needs it.
+
+# From the NestJS comparison (user, 2026-11-22)
+
+- [39][mid] Make the rest of the body and path handling the same on every provider (with [26]):
+  Fastify has no parser for vendor `+json` (allowed by `media-version.ts`) or XML, so they arrive as
+  bytes, while node and Express parse them (`fastify.ts` near 147); `__proto__` in a JSON body is a
+  400 on Fastify and an own key on node and Express; `:name.ext` is one parameter `name.ext` in the
+  own router but `name` plus `.ext` in Express (path-to-regexp 8). Add them to the shared suite.
+- [40][mid] Support the `Idempotency-Key` header (IETF draft): a route option that stores the first
+  answer per key and caller for a time, answers a repeat with it, and refuses a repeat with another
+  body (422) or one still running (409).
+- [41][low] Close the smaller HTTP gaps against Nest: wildcard and regex path parameters, URI and
+  header versioning next to the media type (`media-version.ts`), uploads written to disk instead of
+  memory (`body.ts` near 287), and a check of an upload's type by its first bytes, not the client's
+  MIME type (`server.ts` near 935). The raw body for webhooks is [37].
