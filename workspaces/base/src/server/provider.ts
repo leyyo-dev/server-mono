@@ -10,6 +10,7 @@ import {
   type AnyClass,
   BaseError,
   config,
+  MethodNotAllowedError,
   DeveloperError,
   logger,
   provider,
@@ -27,11 +28,17 @@ import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
 import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers.ts';
+import { ClientGoneError } from './errors/client-gone.error.ts';
+import { RouteNotFoundError } from './errors/route-not-found.error.ts';
+import { HttpRouter } from './router.ts';
 import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
 
 const log = logger.named('leyyo.http.HttpServerProvider');
+
+/** The order of the methods of an `Allow` header. */
+const ALLOW_ORDER: readonly string[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -54,6 +61,13 @@ export interface HttpRequest {
   readonly ip?: string;
   /** The invocation of a function platform; only its providers set it (`faasCall`). */
   readonly faas?: FaasRequest;
+  /**
+   * Aborted when the client closes its connection before the answer is written, with a
+   * `ClientGoneError` (server-27); the handler's `ctx.signal` follows it, so work nobody waits
+   * for can stop (`fetch(url, { signal: ctx.signal })`, a query, `GRAPHQL_SIGNAL` of
+   * leyyo/graphql-mono). Set by the providers on a Node.js server; a function platform has none.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** What a function platform tells about one invocation. */
@@ -319,6 +333,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * `closeAllConnections` does not reach them, and the server's close waits for them.
    */
   private readonly _upgraded = new Set<Duplex>();
+  /** Every route added, for the methods a path has (`unmatchedReply`), whatever the framework. */
+  private readonly _paths = new HttpRouter();
   /** The servers with the permanent `'error'` listener of `watchErrors`. */
   private readonly _watched = new WeakSet<Server>();
 
@@ -715,10 +731,66 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       route.owner,
     );
     this.mountRoute(route);
+    this._paths.add(route);
+  }
+
+  /**
+   * The answer to a request no route of its method takes, the same on every provider: a static
+   * file (`httpStatic`); else, when the path has routes of other methods, `OPTIONS` answers 204
+   * and any other method 405 (`MethodNotAllowedError`), both with `Allow` (server-42, server-25);
+   * else 404 (`RouteNotFoundError`). With the security and CORS headers. A CORS preflight was
+   * answered before (`preflight`); `HEAD` finds the `GET` route of a path before it gets here.
+   * @see RFC 9110 15.5.6
+   * @see RFC 9110 9.3.7
+   * @param method - The method of the request.
+   * @param path - The full path without the query, as it came.
+   * @param headers - The headers, names in lower case.
+   */
+  protected async unmatchedReply(
+    method: string,
+    path: string,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<HttpReply> {
+    const file = await this.staticReply(method, path, headers);
+    if (file !== undefined) {
+      return file;
+    }
+    const methods = this._paths.methodsOf(path);
+    if (methods.length === 0) {
+      return this.finish(errorReply(new RouteNotFoundError({ method, path })), headers['origin']);
+    }
+    const allow = ALLOW_ORDER.filter(
+      (m) => methods.includes(m) || (m === 'HEAD' && methods.includes('GET')) || m === 'OPTIONS',
+    ).join(', ');
+    if (method === 'OPTIONS') {
+      return this.finish(
+        { status: 204, headers: { Allow: allow }, body: undefined },
+        headers['origin'],
+      );
+    }
+    const refused = errorReply(new MethodNotAllowedError({ method, path, allow }));
+    return this.finish(
+      { ...refused, headers: { ...refused.headers, Allow: allow } },
+      headers['origin'],
+    );
   }
 
   /** Registers a route with the framework, after `addRoute` checked it. */
   protected abstract mountRoute(route: HttpProviderRoute): void;
+
+  /**
+   * The abort signal of a request (`HttpRequest.signal`): aborted with a `ClientGoneError` when
+   * the connection closes before `res` finished, never after a written answer.
+   */
+  protected signalOf(res: ServerResponse): AbortSignal {
+    const controller = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) {
+        controller.abort(new ClientGoneError());
+      }
+    });
+    return controller.signal;
+  }
 
   /** Starts listening; the routes are registered by then. */
   abstract listen(): Promise<HttpAddress>;

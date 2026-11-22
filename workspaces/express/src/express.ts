@@ -7,9 +7,9 @@ import {
   errorReply,
   HttpServerProvider,
   HttpServerSetup,
+  parseQuery,
   readBody,
   requestTarget,
-  RouteNotFoundError,
   pipeStream,
   replyPayload,
   type HttpAddress,
@@ -89,11 +89,15 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     super('express', name, options.http);
     this.native = express();
     this.native.disable('x-powered-by');
+    // Paths match case-sensitively, as on the own router and Fastify (RFC 3986): `/Users` is not
+    // `/users` (server-26). A setting of `.express({ settings })` wins.
+    this.native.set('case sensitive routing', true);
+    // The query is read by `parseQuery`, as on every provider (server-39): strings or lists of
+    // strings, every key an own property; the input pipeline casts them.
+    this.native.set('query parser', (search: string) => parseQuery(search));
     for (const [key, value] of Object.entries(options.express?.settings ?? {})) {
       this.native.set(key, value);
     }
-    // Query values are strings or lists of strings; the input pipeline casts them.
-    this.native.set('query parser', 'simple');
     this.native.use((req, _res, next) => {
       // Express reads `//`, dot segments and backslashes otherwise than node:http; refused alike.
       try {
@@ -187,17 +191,9 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     });
   }
 
-  /** A request no route takes: a static file (`httpStatic`), else 404. */
+  /** A request no route takes: a static file, 405 or `OPTIONS` with `Allow`, else 404. */
   private async _notFound(req: Request, res: Response): Promise<void> {
-    const file = await this.staticReply(req.method, req.path, this.headersOf(req.headers));
-    write(
-      res,
-      file ??
-        this.finish(
-          errorReply(new RouteNotFoundError({ method: req.method, path: req.path })),
-          req.headers.origin,
-        ),
-    );
+    write(res, await this.unmatchedReply(req.method, req.path, this.headersOf(req.headers)));
   }
 
   private async _serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {
@@ -217,6 +213,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       headers,
       body: read.body,
       files: read.files,
+      signal: this.signalOf(res),
       ...(req.ip === undefined ? {} : { ip: req.ip }),
     };
     write(res, this.finish(await route.handle(request), req.headers.origin));

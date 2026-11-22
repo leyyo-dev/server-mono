@@ -49,6 +49,8 @@ export const handler = AwsLambdaProvider.handler();
 Keeping the model in one package is what makes moving between Express, Fastify and the clouds a
 change of one line.
 
+**server-u43** server-t160, server-t164
+
 ## A server without a framework: `@leyyo/server-node`
 
 **Situation.** A small service in a container (Cloud Run, Azure Container Apps, App Runner,
@@ -70,6 +72,8 @@ NodeHttpProvider.create()
 
 - No framework to install, patch or audit; the smallest footprint and the fastest start.
 - The same answers as on Express and Fastify, since the shared suite runs on it too.
+
+**server-u44**
 
 ## Lambda, Azure Functions and Cloud Run functions without an adapter
 
@@ -112,6 +116,12 @@ generally available (a container image, a custom runtime, a Cloud Run service). 
 starts on an older Node.js warns `leyyo.server.platform.node` with the platform and its version
 (`nodeRuntime`), instead of failing later in a way that is hard to trace.
 
+**server-u45** server-t74, server-t75, server-t78, server-t79, server-t271, server-t272, server-t180
+
+**server-e287** server-t76, server-t77, server-t206
+
+**server-d288** server-t207, server-t248, server-t249
+
 ## Tests that answer requests without a network
 
 **Situation.** A team wants hundreds of route tests that run in milliseconds: no port, no socket,
@@ -137,6 +147,10 @@ assert.equal(reply.status, 200);
 - Fast tests independent of the provider the service runs on in production.
 - A provider author gets a ready test suite, `serverSuite`, instead of writing one.
 
+**server-u46** server-t163, server-t164, server-t181
+
+**server-d289** server-t165
+
 ## Paths that cannot slip past a gateway rule
 
 **Situation.** A gateway in front denies `/orders-api/leyyo/metrics` to the outside. A client asks
@@ -154,6 +168,12 @@ also as `%2e`) is answered with 400 `InvalidPathError`, protocol upgrades includ
 - One reading of a path everywhere, so the gateway and the service agree on what was asked.
 - The reserved `/leyyo/` area (probes, metrics, hooks) cannot be reached by a detour; an
   application route there is refused at startup (`leyyo.http.reserved-path`, decided 2026-11-08).
+
+**server-u47** server-t191, server-t224, server-t225
+
+**server-e290** server-t166, server-t186, server-t187
+
+**server-d291** server-t185, server-t188, server-t189, server-t190
 
 ## Bodies and uploads within limits, refused cleanly
 
@@ -174,6 +194,10 @@ most 1000 parts). A route without an `@Upload` field reads a form within `bodyLi
   client still sending gets the 413, not `ECONNRESET`; past that the socket is closed, so nobody
   keeps the server reading.
 - Form fields are always own properties: a field named `__proto__` never reaches a prototype.
+
+**server-u48** server-t154, server-t220, server-t221, server-t227, server-t80
+
+**server-e292** server-t222, server-t223, server-t226
 
 ## Timeouts against slow clients, and a shutdown that drains
 
@@ -197,6 +221,8 @@ upgraded sockets included.
 - A rollout that ends on time, whatever streams were open.
 - A failure of the listening socket (`EMFILE`) is logged and the server goes on, never an
   uncaught error that ends the process.
+
+**server-u49**
 
 ## Streams with back pressure: NDJSON and server-sent events
 
@@ -225,6 +251,12 @@ async *events(input: SinceDto): AsyncIterable<OrderEventDto> { ... }
   without end; a client that stops reading is cut after `streamWriteStallMs` (60 s).
 - A client that goes away stops the handler's stream.
 - A failure ends an SSE stream with an `event: error` holding the public error.
+
+**server-u50** server-t229, server-t233
+
+**server-e293** server-t232, server-t234, server-t235
+
+**server-d294** server-t205
 
 ## One error body, filters, and RFC 9457 when asked
 
@@ -260,8 +292,13 @@ class OrderController extends OrderApi { ... }
   so an error answer never fails twice.
 
 **Why it is shaped this way.** Error filters are HTTP only (decided 2026-11-11): a broker reply,
-gRPC and GraphQL keep their own answers, and the error event of a stream is never filtered, since
-its status is gone already.
+gRPC and GraphQL keep their own answers. The error event of a server-sent event stream asks the
+filters too (server-315), knowing it is a stream event: only the body of their answer is sent, since
+the stream's status and headers are gone already.
+
+**server-u51** server-t153, server-t172, server-t175, server-t135, server-t138, server-t140, server-t145
+
+**server-e295** server-t137, server-t142, server-t324
 
 ## Redirects that never lead away, and downloads
 
@@ -288,6 +325,12 @@ create(input: NewOrderDto): Promise<OrderDto> { ... }
   are refused as developer errors (`leyyo.http.redirect.invalid-location`).
 - `@Download(...)` names a file fixed or from the result, with non-ASCII names as `filename*`.
 
+**server-u52** server-t194, server-t195, server-t211, server-t212
+
+**server-e296** server-t196
+
+**server-d297** server-t213, server-t214
+
 ## Static files served by Leyyo, on functions too
 
 **Situation.** A service with a few pages serves its styles, scripts and images, and the same
@@ -312,6 +355,12 @@ httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', has
 - `Range` answers 206, or 416 `FileRangeError`; files are streamed, never read whole.
 - No folder listing, no hidden files (`.env`), no path or link that leaves the folder; a wrong or
   overlapping path stops the start.
+
+**server-u53** server-t215, server-t218, server-t219
+
+**server-e298** server-t217
+
+**server-d299** server-t216
 
 ## Pages from templates, with error pages by name (`@leyyo/server-render`)
 
@@ -341,6 +390,12 @@ detail(input: OrderIdDto): Promise<OrderDto> { ... }
 - With `@Redirect` returning `undefined`, a posted form renders itself again with its errors;
   the CSRF token of `@leyyo/caller-csrf` goes into its `_csrf` field (decided 2026-11-13).
 
+**server-u54** server-t273, server-t274, server-t284, server-t286
+
+**server-e300** server-t275, server-t279, caller-t87
+
+**server-d301** server-t276, server-t277, server-t278, server-t285
+
 ## Routes turned off for maintenance from the hub
 
 **Situation.** A partner's system is down for an hour, and the routes that depend on it should
@@ -361,6 +416,10 @@ off answers 503 `RouteMaintenanceError` with `reason`, `until` and `Retry-After`
 - Commands come from outside, so they are bounded: at most 1,000 kept, expired ones dropped, a
   page over 64 KiB refused.
 
+**server-u55** server-t241, server-t242, server-t243, server-t246
+
+**server-e302** server-t244, server-t245, server-t280, server-t282
+
 ## Every route measured and reported, without code
 
 **Situation.** Operations want request counts and durations per route, an access log when there is
@@ -379,6 +438,10 @@ first call.
 
 - The same metric names in every service, from every provider.
 - A map of which endpoints exist and which are really called.
+
+**server-u56** server-t125, server-t126, server-t250, server-t253
+
+**server-e303** server-t251, server-t252, server-t254
 
 ## Baggage only from trusted callers
 
@@ -399,6 +462,38 @@ link.
 
 - A public service cannot be told who the caller is by a header.
 - Internal services keep their context across calls with one setting.
+
+**server-u57** server-t182, server-t183, server-t184
+
+## Lists answered as items and pagination
+
+**Situation.** A front end pages through orders with `limit` and `offset`, and a client sends
+`limit=100000` or a negative `offset`.
+
+**What Leyyo offers.** A list route answers `{ items, pagination }`: the paging the call really
+used (`limit`, `offset`, `total`), or an empty `pagination` for a list that is not paged. A value
+out of range is corrected to the nearest allowed one, never refused with an error.
+
+**Why.** The front end computes its ranges from what the backend used, so one contract serves
+every list, and a wrong paging value never breaks a page.
+
+**server-u58** server-t148, server-t152
+
+**server-e304** server-t149
+
+## A correlation id under the header the company uses
+
+**Situation.** The gateway of a company writes the correlation id as `Trace-Ref`, not as Leyyo's
+default header, and one internal service should take none from its callers.
+
+**What Leyyo offers.** The header is renamed by config: it is read and written under the new name
+only, and the default one is no longer read. `CORRELATION=off` reads and writes no header, while
+error bodies still carry the id of the call.
+
+**Why.** The id that ties the logs together must follow the infrastructure's naming, and turning
+the header off must never take the id out of the error a user reports.
+
+**server-u59** server-t167, server-t168, server-t151
 
 ## Routes matched by specificity on every provider (2026-11-18)
 
@@ -427,6 +522,10 @@ no request reaches, is not mounted.
 **Why it is shaped this way.** Specificity is what a reader of the routes expects, and only an
 order Leyyo sets is the same on every framework. Two routes of one shape are a mistake no order
 fixes, so they are named, not guessed.
+
+**server-u60** server-t255, server-t256
+
+**server-d305** server-t257, server-t258
 
 ## Route checks at startup (2026-11-18)
 
@@ -460,6 +559,12 @@ application (the developer-problem rule). Closing the route keeps the mistake vi
 warning) without hiding the rest of the service, and every warning has a way out for the case the
 check cannot know.
 
+**server-u61** server-t259, server-t261, server-t262
+
+**server-e306** server-t260
+
+**server-d307** server-t156
+
 ## Route style warnings and legacy APIs (planned, todo [24]-[26])
 
 **Situation.** A team rewrites an old .NET API and must keep its paths (`/api/Users`), while new
@@ -478,6 +583,8 @@ the route warnings of [21]-[23].
 **What it will bring.**
 
 - Leyyo forbids nothing here: it warns, and every warning has a documented way out.
+
+**server-u62**
 
 ## Signed URLs (2026-11-18)
 
@@ -528,6 +635,12 @@ encrypted payload would repeat the path and query inside it. Expired is 403 like
 default (RFC 9110 15.1). `@Signed` carries the `security` tag, so a signed route counts as secured
 for the startup check of todo [23].
 
+**server-u63** server-t263, server-t264, server-t265, server-t266, server-t267
+
+**server-e308** server-t268, server-t270
+
+**server-d309** server-t269
+
 ## An abort signal when the client goes away (planned, todo [27])
 
 **Situation.** A report query runs for 20 seconds; the user closed the tab after two.
@@ -538,12 +651,16 @@ for the startup check of todo [23].
 a handler, and a GraphQL query over HTTP, stops work nobody waits for. Not available yet; today
 only a finished answer or a stream's `return()` ends the work.
 
+**server-u64**
+
 ## More providers (planned, todo [1]-[14])
 
 **What Leyyo plans.** Koa, Hono and Elysia providers ([1]-[3], low), and providers for Yandex,
 Alibaba, OCI, Cloudflare Workers, Vercel, Netlify, Tencent, Huawei, DigitalOcean, Scaleway and IBM
 ([4]-[14]); the cloud ones wait for an account to test on. None is built yet. Each will run the
 same `serverSuite`, so an application moves to it with one line.
+
+**server-u65**
 
 ## A controller that serves its whole contract, checked while it is typed
 
@@ -570,6 +687,10 @@ contract's (`leyyo.http.contract-route`), with a quick fix that removes them.
 - A contract change shows up in the controller at once, not at the first call.
 - The route stays where the clients and the API document read it: in the contract.
 - No setup in the service: the check comes with the server package the service already has.
+
+**server-u66** server-t127, server-t128, server-t130, server-t133
+
+**server-e310** server-t129, server-t131, server-t132, server-t134
 
 ## Every platform by its name: the platform catalog (planned, todo [34])
 
@@ -603,6 +724,8 @@ its environment.
 that proxy. The platform's variable says where the image runs, not who sent the request, so it only
 warns; trusting the header stays an explicit choice, made by installing the preset.
 
+**server-u67**
+
 ## A fetch provider under the function platforms (planned, todo [35])
 
 **Situation.** Hono, Elysia, Cloudflare Workers, Vercel and Netlify ([2], [3], [7]-[9]) all take a
@@ -622,6 +745,8 @@ before any other runtime.
 - One translation instead of five, tested once.
 - The edge platforms get closer, but only the HTTP part: see the next section.
 
+**server-u68**
+
 ## Runtimes other than Node.js (decided: not supported, 2026-11-17)
 
 **Situation.** Developers ask for Bun, Deno, Cloudflare Workers, Fastly or Akamai.
@@ -631,6 +756,8 @@ before any other runtime.
 in `AsyncLocalStorage`; edge runtimes have no file system, and some have tight memory and time
 limits. A provider is not enough: assets embedded in the bundle (a step past leyyo/common-mono
 [64]) would come first. The platform catalog lists these runtimes with this reason.
+
+**server-u69**
 
 ## CloudEvents from event triggers (planned, todo [36])
 
@@ -648,6 +775,8 @@ trigger runs through the same handler pipeline as a broker message.
 - Event triggers of every cloud handled like the broker's messages.
 - Correlation and data versions kept across a platform's own event system.
 
+**server-u70**
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package:
@@ -661,3 +790,9 @@ Some features work about as well in Nest, natively or with a well-known package:
 - API versions: Leyyo picks them from the media type only (`@Version`), while Nest also offers URI,
   header and custom strategies.
 - Express and Fastify themselves; in Nest, their plugins can be used directly.
+
+**server-u71** server-t171, server-t192, server-t197, server-t198, server-t199, server-t208
+
+**server-e311** server-t193, server-t201, server-t209
+
+**server-d312** server-t170, server-t210

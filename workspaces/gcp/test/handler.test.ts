@@ -33,8 +33,8 @@ afterAll(async () => {
 
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 
-describe('[2.1] the Cloud Run function', () => {
-  test('[2.1.1] starts the application on the first call only, then answers through the framework', async () => {
+describe('the Cloud Run function', () => {
+  test('[server-t271] starts the application on the first call only, then answers through the framework', async () => {
     const start = vi.spyOn(lifecycle, 'start');
     const [first, second] = await Promise.all([
       fetch(`${origin}/fn/echo?word=a`),
@@ -47,7 +47,7 @@ describe('[2.1] the Cloud Run function', () => {
     assert.equal(EchoController.name, 'EchoController');
   });
 
-  test('[2.1.2] the trace id correlates a request without a correlation id', async () => {
+  test('[server-t272] the trace id correlates a request without a correlation id', async () => {
     const w3c = await fetch(`${origin}/fn/echo?word=a`, {
       headers: { traceparent: `00-${TRACE}-00f067aa0ba902b7-01` },
     });

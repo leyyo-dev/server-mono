@@ -109,8 +109,8 @@ function pages(): MemoryHttpProvider {
 /** The developer error `fn` throws. */
 const thrown = (fn: () => unknown): DeveloperError => testTool.errorOf(fn) as DeveloperError;
 
-describe('[1.1] pages', () => {
-  test('[1.1.1] the answer after @Output goes to the template under data, as HTML', async () => {
+describe('pages', () => {
+  test('[server-t273] the answer after @Output goes to the template under data, as HTML', async () => {
     const memory = pages();
     const reply = await memory.inject({ method: 'GET', path: '/orders/one' });
     testMatch.same(
@@ -121,7 +121,7 @@ describe('[1.1] pages', () => {
     testMatch.same(json.body, { title: 'J' });
   });
 
-  test('[1.1.2] an error is answered with the error page of the route or of the application; false is JSON', async () => {
+  test('[server-t274] an error is answered with the error page of the route or of the application; false is JSON', async () => {
     httpRender.configure({ error: 'error' });
     const memory = pages();
     const locked = await memory.inject({ method: 'GET', path: '/orders/locked' });
@@ -138,7 +138,7 @@ describe('[1.1] pages', () => {
     testMatch.same([own.status, own.body], [409, '<p>own: OrderLockedError</p>']);
   });
 
-  test('[1.1.3] without an error page, or when it fails, the plain page of Leyyo answers', async () => {
+  test('[server-t275] without an error page, or when it fails, the plain page of Leyyo answers', async () => {
     const memory = pages();
     const locked = await memory.inject({
       method: 'GET',
@@ -157,14 +157,14 @@ describe('[1.1] pages', () => {
     testMatch.same([failed.status, failed.body], [409, testMatch.text('<h1>409</h1>')]);
   });
 
-  test('[1.1.4] a text answer cannot be shown; it is a developer error', async () => {
+  test('[server-t276] a text answer cannot be shown; it is a developer error', async () => {
     const reply = await pages().inject({ method: 'GET', path: '/orders/text' });
     assert.equal(reply.status, 500);
   });
 });
 
-describe('[1.2] setup', () => {
-  test('[1.2.1] @Render needs @Output and never goes with @Download', () => {
+describe('setup', () => {
+  test('[server-t277] @Render needs @Output and never goes with @Download', () => {
     @Controller({ path: '/a' })
     class NoOutput {
       @Get('/x')
@@ -195,7 +195,7 @@ describe('[1.2] setup', () => {
     );
   });
 
-  test('[1.2.2] a route without an engine attached stops the mount with a developer error', () => {
+  test('[server-t278] a route without an engine attached stops the mount with a developer error', () => {
     MemoryHttpProvider.create().attach();
     assert.throws(
       () => httpServer.mount({ controllers: [OrderPages] }),
@@ -203,7 +203,7 @@ describe('[1.2] setup', () => {
     );
   });
 
-  test('[1.2.3] of several engines, one is given by its name or as itself', async () => {
+  test('[server-t279] of several engines, one is given by its name or as itself', async () => {
     const memory = MemoryHttpProvider.create().attach();
     TemplateMemory.create('plain').templates(TEMPLATES).attach();
     const fancy = TemplateMemory.create('fancy')
@@ -221,8 +221,8 @@ describe('[1.2] setup', () => {
   });
 });
 
-describe('[1.3] maintenance', () => {
-  test('[1.3.1] without a maintenance page the error page answers, with 503 and Retry-After', async () => {
+describe('maintenance', () => {
+  test('[server-t280] without a maintenance page the error page answers, with 503 and Retry-After', async () => {
     const memory = pages();
     const until = new Date(Date.now() + 60_000).toISOString();
     httpMaintenance.$testApply('on', { path: '/orders/one', reason: 'upgrade', until });
@@ -231,7 +231,7 @@ describe('[1.3] maintenance', () => {
     assert.notEqual(reply.headers['Retry-After'], undefined);
   });
 
-  test('[1.3.2] the maintenance template gets the reason and the end', async () => {
+  test('[server-t281] the maintenance template gets the reason and the end', async () => {
     httpRender.configure({ maintenance: 'maintenance' });
     const memory = pages();
     const until = new Date(Date.now() + 60_000).toISOString();
@@ -242,7 +242,7 @@ describe('[1.3] maintenance', () => {
     testMatch.same([locked.status, locked.body], [409, testMatch.text('<h1>409</h1>')]);
   });
 
-  test('[1.3.3] the page of the command wins on a @Render route; a JSON route stays JSON', async () => {
+  test('[server-t282] the page of the command wins on a @Render route; a JSON route stays JSON', async () => {
     httpRender.configure({ maintenance: 'maintenance' });
     const memory = pages();
     httpMaintenance.$testApply('on', { path: '/orders/one', page: '<h1>Back soon</h1>' });
@@ -343,8 +343,8 @@ function more(): MemoryHttpProvider {
   return memory;
 }
 
-describe('[1.4] templates by answer, error pages by name or status, redirects', () => {
-  test('[1.4.1] the template is picked by the answer; a pick without a name is a developer error', async () => {
+describe('templates by answer, error pages by name or status, redirects', () => {
+  test('[server-t283] the template is picked by the answer; a pick without a name is a developer error', async () => {
     const memory = more();
     const draft = await memory.inject({ method: 'GET', path: '/more/draft' });
     testMatch.same([draft.status, draft.body], [200, '<p>draft D</p>']);
@@ -354,7 +354,7 @@ describe('[1.4] templates by answer, error pages by name or status, redirects', 
     assert.equal(nameless.status, 500);
   });
 
-  test('[1.4.2] an error page by the name of the error or a class it extends, before its status; the route over the application', async () => {
+  test('[server-t284] an error page by the name of the error or a class it extends, before its status; the route over the application', async () => {
     httpRender.configure({
       error: 'error',
       errors: { NotFoundError: 'not-found', 404: 'any-404', OrderLockedError: 'conflict' },
@@ -374,7 +374,7 @@ describe('[1.4] templates by answer, error pages by name or status, redirects', 
     assert.equal(plain.body, '<h1>OrderMissingError</h1><p>Order 4 is missing</p>');
   });
 
-  test('[1.4.3] an error page keyed by no error status or name stops the mount', () => {
+  test('[server-t285] an error page keyed by no error status or name stops the mount', () => {
     httpRender.configure({ errors: { 200: 'error' } });
     MemoryHttpProvider.create().attach();
     TemplateMemory.create().templates(MORE_TEMPLATES).attach();
@@ -384,7 +384,7 @@ describe('[1.4] templates by answer, error pages by name or status, redirects', 
     );
   });
 
-  test('[1.4.4] a redirect renders no page; without one the page answers', async () => {
+  test('[server-t286] a redirect renders no page; without one the page answers', async () => {
     const memory = more();
     const saved = await memory.inject({ method: 'POST', path: '/more/save', body: {} });
     testMatch.same(

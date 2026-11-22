@@ -25,6 +25,12 @@ export interface HttpErrorCase {
   readonly body: ErrorResponse;
   /** The request, when the error belongs to a route's call; a provider's own errors have none. */
   readonly request?: HttpRequest;
+  /**
+   * `true` when the error ends a stream of server-sent events that is answering already: only the
+   * body of the filter's reply is sent, as the data of the `error` event (a string as it is, other
+   * bodies as JSON); its status, headers and content type are gone already.
+   */
+  readonly isStreamEvent?: boolean;
 }
 
 /**

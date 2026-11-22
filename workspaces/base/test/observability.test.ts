@@ -10,6 +10,7 @@ import {
   type LogFormat,
   type LogLine,
   type LogWriterOptions,
+  Output,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
@@ -19,6 +20,7 @@ import { memoryServer } from './fixtures.ts';
 @Controller({ path: '/orders' })
 class OrderController {
   @Get('/:orderId')
+  @Output('number')
   one(): number {
     return 1;
   }
@@ -55,8 +57,8 @@ afterEach(async () => {
 
 const server = (): MemoryHttpProvider => memoryServer([OrderController]);
 
-describe('[6.1] request metrics', () => {
-  test('[6.1.1] a request is counted by its route template and status, and timed', async () => {
+describe('request metrics', () => {
+  test('[server-t250] a request is counted by its route template and status, and timed', async () => {
     const infra = testTool.infra();
     await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.deepEqual(
@@ -66,7 +68,7 @@ describe('[6.1] request metrics', () => {
     assert.equal(infra.metrics.get('http_server_request_duration_seconds')?.calls.length, 1);
   });
 
-  test('[6.1.2] nothing is measured before a metrics package is plugged in', async () => {
+  test('[server-t251] nothing is measured before a metrics package is plugged in', async () => {
     const reply = await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.equal(reply.status, 200);
     const infra = testTool.infra();
@@ -74,7 +76,7 @@ describe('[6.1] request metrics', () => {
   });
 });
 
-describe('[6.2] access log', () => {
+describe('access log', () => {
   /** The fields of the access log lines written to `out`. */
   const lines = (out: string[]): Record<string, unknown>[] =>
     out
@@ -82,7 +84,7 @@ describe('[6.2] access log', () => {
       .filter((l) => l.message === 'http request')
       .map((l) => l.fields);
 
-  test('[6.2.1] off by default', async () => {
+  test('[server-t252] off by default', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({ sources: [testTool.source({ LOG_FORMAT: 'json' }, 'env')] });
@@ -90,7 +92,7 @@ describe('[6.2] access log', () => {
     assert.deepEqual(lines(out), []);
   });
 
-  test('[6.2.2] HTTP_SHOULD_LOG_ACCESS writes one line per request, without the query', async () => {
+  test('[server-t253] HTTP_SHOULD_LOG_ACCESS writes one line per request, without the query', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({
@@ -106,7 +108,7 @@ describe('[6.2] access log', () => {
     assert.equal(typeof line['correlationId'], 'string');
   });
 
-  test('[6.2.3] SERVER_SHOULD_LOG_ACCESS turns it on; HTTP_SHOULD_LOG_ACCESS is its older alias', async () => {
+  test('[server-t254] SERVER_SHOULD_LOG_ACCESS turns it on; HTTP_SHOULD_LOG_ACCESS is its older alias', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({

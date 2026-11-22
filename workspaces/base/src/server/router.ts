@@ -136,8 +136,28 @@ export class HttpRouter {
     return match;
   }
 
-  /** Runs the patterns of the method's routes. */
+  /**
+   * The methods with a route for `path`, in the order they were added: for the
+   * `Allow` header of a 405 and of `OPTIONS` (server-42). Malformed percent-encoding in a path
+   * parameter does not matter here; only the patterns are run.
+   */
+  methodsOf(path: string): string[] {
+    const methods = new Set(
+      this._routes.filter(({ pattern }) => pattern.test(path)).map(({ route }) => route.method),
+    );
+    return [...methods];
+  }
+
+  /**
+   * Runs the patterns of the method's routes; `HEAD` falls back to the `GET` route of the path,
+   * as on Express and Fastify (server-25): its answer is sent without the body.
+   */
   private _find(method: string, path: string): RouteMatch | undefined {
+    const found = this._findOf(method, path);
+    return found === undefined && method === 'HEAD' ? this._findOf('GET', path) : found;
+  }
+
+  private _findOf(method: string, path: string): RouteMatch | undefined {
     for (const { route, pattern, names } of this._routes) {
       const found = route.method === method ? pattern.exec(path) : null;
       if (found !== null) {

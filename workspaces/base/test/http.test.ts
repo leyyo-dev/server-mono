@@ -147,6 +147,7 @@ class OrderApi {
 
   @Delete('/:orderId')
   @Input(OrderIdDto)
+  @Output('undefined')
   remove(input: OrderIdDto): Promise<void> {
     return contract(input);
   }
@@ -154,6 +155,7 @@ class OrderApi {
   @Post('/:orderId/avatar')
   @Input(AvatarDto)
   @Status(202)
+  @Output('unknown')
   avatar(input: AvatarDto): Promise<{ size: number }> {
     return contract(input);
   }
@@ -223,6 +225,7 @@ class RentalController {
 
   @Post()
   @Input(RentalDto)
+  @Output(RentalDto)
   create(rental: RentalDto): RentalDto {
     return this.rentals.start(rental);
   }
@@ -248,6 +251,7 @@ const reportService = new RideReportService();
 export class ReportController {
   @Get()
   @Timeout(3_000)
+  @Output('unknown')
   report(): Promise<{ rides: number }> {
     return reportService.build();
   }
@@ -281,8 +285,8 @@ const warnedKeys = (): (() => string[]) => {
     warned.mock.calls.map((c) => c[0]).filter((k) => k !== 'leyyo.server.route.unsecured');
 };
 
-describe('[1.1] contract', () => {
-  test('[1.1.1] routes carry the base path, method, parameters, status, errors and types', () => {
+describe('contract', () => {
+  test('[server-t146] routes carry the base path, method, parameters, status, errors and types', () => {
     const routes = routesOf(OrderApi);
     testMatch.same(
       routes.map((r) => `${r.method} ${r.path}`),
@@ -301,19 +305,7 @@ describe('[1.1] contract', () => {
     assert.equal(routesOf(OrderController).length, 5);
   });
 
-  test('[1.1.2] a field has one source, paths are checked, a contract method never runs', () => {
-    const twoSources = () => {
-      class Both {
-        @Query() @Body() @Field('leyyo.core.PlainText') x!: string;
-      }
-      return routesOf(Both);
-    };
-    assert.equal(thrown(twoSources).code, 'leyyo.core.decorator.conflict');
-    assert.equal(thrown(() => Get('orders/x y')).code, 'leyyo.http.invalid-path');
-    assert.equal(thrown(() => contract()).code, 'leyyo.http.not-implemented');
-  });
-
-  test('[1.1.3] a list sends only the paging it is given; an unpaged list sends an empty pagination', () => {
+  test('[server-t148] a list sends only the paging it is given; an unpaged list sends an empty pagination', () => {
     const json = (list: HttpList<number>): unknown => JSON.parse(JSON.stringify(list));
     testMatch.same(json(HttpList.of([1, 2])), { items: [1, 2], pagination: {} });
     testMatch.same(json(HttpList.of([1], { limit: 5, more: true })), {
@@ -326,14 +318,14 @@ describe('[1.1] contract', () => {
     });
   });
 
-  test('[1.1.4] the list types have stable names', () => {
+  test('[server-t149] the list types have stable names', () => {
     assert.equal(getFqn(HttpList), 'leyyo.http.HttpList');
     assert.equal(getFqn(HttpPagination), 'leyyo.http.HttpPagination');
   });
 });
 
-describe('[1.2] server', () => {
-  test('[1.2.1] reads the path, the query and the body; statuses follow the method', async () => {
+describe('server', () => {
+  test('[server-t150] reads the path, the query and the body; statuses follow the method', async () => {
     const memory = server();
     testMatch.same(httpServer.routes[0], { method: 'GET', path: '/orders-api/orders/:orderId' });
     testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/orders/2' }), {
@@ -350,7 +342,7 @@ describe('[1.2] server', () => {
     });
   });
 
-  test('[1.2.2] headers come in by their source and go out from the handler; the correlation id is kept', async () => {
+  test('[server-t151] headers come in by their source and go out from the handler; the correlation id is kept', async () => {
     const memory = server();
     const reply = await memory.inject({
       method: 'POST',
@@ -361,7 +353,7 @@ describe('[1.2] server', () => {
     testMatch.like(reply.headers, { 'Content-Language': 'tr', 'Correlation-Id': 'abc-123' });
   });
 
-  test('[1.2.3] a list is the items and pagination envelope; paging is corrected, never refused', async () => {
+  test('[server-t152] a list is the items and pagination envelope; paging is corrected, never refused', async () => {
     const memory = server();
     const reply = await memory.inject({
       method: 'GET',
@@ -382,7 +374,7 @@ describe('[1.2] server', () => {
     });
   });
 
-  test('[1.2.4] errors answer with their status and public body', async () => {
+  test('[server-t153] errors answer with their status and public body', async () => {
     const memory = server();
     testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/orders/13' }), {
       status: 409,
@@ -398,7 +390,7 @@ describe('[1.2] server', () => {
     });
   });
 
-  test('[1.2.5] uploads are checked for size and media type', async () => {
+  test('[server-t154] uploads are checked for size and media type', async () => {
     const memory = server();
     const send = (image: HttpFile) =>
       memory.inject({
@@ -412,7 +404,7 @@ describe('[1.2] server', () => {
     assert.equal((await send(file(4, 'text/plain'))).status, 422);
   });
 
-  test('[1.2.6] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
+  test('[server-t155] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
     const memory = MemoryHttpProvider.create().attach();
     const lifecycle = testTool.lifecycle([HttpServerHost]);
     onTestFinished(async () => {
@@ -423,7 +415,7 @@ describe('[1.2] server', () => {
     assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
   });
 
-  test('[1.2.7] no server stops the start; a route twice and an unknown path parameter are warned of and closed', async () => {
+  test('[server-t156] no server stops the start; a route twice and an unknown path parameter are warned of and closed', async () => {
     assert.equal(
       thrown(() => httpServer.mount({ controllers: [OrderController] })).code,
       'leyyo.http.no-server',
@@ -439,6 +431,7 @@ describe('[1.2] server', () => {
     class Bad {
       @Get('/:other')
       @Input(BadPathDto)
+      @Output('string')
       one(): string {
         return 'x';
       }
@@ -458,7 +451,7 @@ describe('[1.2] server', () => {
     });
   });
 
-  test('[1.2.8] a DTO with @Input is checked with nothing registered: 422 at the field, extra fields dropped (site card schema-checks-nothing)', async () => {
+  test('[server-t157] a DTO with @Input is checked with nothing registered: 422 at the field, extra fields dropped (site card schema-checks-nothing)', async () => {
     const memory = memoryServer([RentalController]);
     const young = await memory.inject({
       method: 'POST',
@@ -482,7 +475,7 @@ describe('[1.2] server', () => {
     testMatch.same(rentalService.started.at(-1), { modelId: 'corvelli-rondine', riderAge: 30 });
   });
 
-  test('[1.2.9] @Timeout answers 504 when the handler runs over its limit, 200 within it (site card time-limits)', async () => {
+  test('[server-t158] @Timeout answers 504 when the handler runs over its limit, 200 within it (site card time-limits)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -500,14 +493,14 @@ describe('[1.2] server', () => {
   });
 });
 
-describe('[1.3] router', () => {
+describe('router', () => {
   const route = (path: string): HttpProviderRoute => ({
     method: 'GET',
     path,
     handle: () => Promise.reject(new DeveloperError('test.not-called', 'not called')),
   });
 
-  test('[1.3.1] caches matches and misses per router; a new route drops the cache', () => {
+  test('[server-t159] caches matches and misses per router; a new route drops the cache', () => {
     const router = new HttpRouter();
     const orders = route('/orders/:orderId');
     router.add(orders);
@@ -521,21 +514,21 @@ describe('[1.3] router', () => {
     assert.equal(router.match('GET', '/users')?.route, users);
   });
 
-  test('[1.3.3] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
+  test('[server-t160] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
     const router = new HttpRouter();
     router.add(route('/items/:itemId'));
     testMatch.same(router.match('GET', '/items/%C3%A7')?.params, { itemId: 'ç' });
     assert.throws(() => router.match('GET', '/items/%E0%A4%A'), InvalidPathError);
   });
 
-  test('[1.3.2] every caller gets its own copy of a cached query', () => {
+  test('[server-t161] every caller gets its own copy of a cached query', () => {
     const first = parseQuery('?tag=a&tag=b&q=x');
     testMatch.same(first, { tag: ['a', 'b'], q: 'x' });
     first['q'] = 'changed';
     testMatch.same(parseQuery('?tag=a&tag=b&q=x'), { tag: ['a', 'b'], q: 'x' });
   });
 
-  test('[1.3.4] keys of the prototype are plain own keys of the query', () => {
+  test('[server-t162] keys of the prototype are plain own keys of the query', () => {
     const query = parseQuery('?constructor=1&toString=a&toString=b&__proto__=x');
     assert.equal(Object.getPrototypeOf(query), Object.prototype);
     assert.equal(query.constructor, '1');
@@ -545,8 +538,8 @@ describe('[1.3] router', () => {
   });
 });
 
-describe('[1.4] dispatch', () => {
-  test('[1.4.1] answers a request through the mounted routes without a network; 404 without a route', async () => {
+describe('dispatch', () => {
+  test('[server-t163] answers a request through the mounted routes without a network; 404 without a route', async () => {
     server();
     const reply = await httpServer.dispatch({
       method: 'GET',
@@ -570,7 +563,7 @@ describe('[1.4] dispatch', () => {
     testMatch.like(missing.body, { name: 'leyyo.http.RouteNotFoundError' });
   });
 
-  test('[1.4.2] answers a route added with addRoute, through the provider and dispatch alike', async () => {
+  test('[server-t164] answers a route added with addRoute, through the provider and dispatch alike', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.addRoute({
       method: 'POST',
@@ -596,7 +589,7 @@ describe('[1.4] dispatch', () => {
     testMatch.same(reply.body, { data: 'ok' });
   });
 
-  test('[1.4.3] refuses an added route without a server; one added twice is warned of and not added', async () => {
+  test('[server-t165] refuses an added route without a server; one added twice is warned of and not added', async () => {
     const route = {
       method: 'POST' as const,
       path: '/graphql',
@@ -621,7 +614,7 @@ describe('[1.4] dispatch', () => {
     assert.equal(httpServer.routes.length, 1);
   });
 
-  test('[1.4.4] a path parameter that is not valid percent-encoding answers 400, never throws', async () => {
+  test('[server-t166] a path parameter that is not valid percent-encoding answers 400, never throws', async () => {
     server();
     const reply = await httpServer.dispatch({
       method: 'GET',
@@ -636,8 +629,8 @@ describe('[1.4] dispatch', () => {
   });
 });
 
-describe('[1.5] correlation header', () => {
-  test('[1.5.1] a renamed header is read and written under its name; the default one is not read', async () => {
+describe('correlation header', () => {
+  test('[server-t167] a renamed header is read and written under its name; the default one is not read', async () => {
     correlation.configure({ header: 'Request-Id' });
     const memory = server();
     const reply = await memory.inject({
@@ -655,7 +648,7 @@ describe('[1.5] correlation header', () => {
     assert.notEqual(other.headers['Request-Id'], 'abc-123');
   });
 
-  test('[1.5.2] CORRELATION=off reads nothing and writes no header; error bodies still carry the id', async () => {
+  test('[server-t168] CORRELATION=off reads nothing and writes no header; error bodies still carry the id', async () => {
     const env: Record<string, string> = { CORRELATION: 'off' };
     config.load({ sources: [testTool.source(env)] });
     const memory = server();
@@ -672,8 +665,8 @@ describe('[1.5] correlation header', () => {
   });
 });
 
-describe('[1.6] middleware options', () => {
-  test('[1.6.1] url-encoded bodies are fields like a query; repeated fields are lists', async () => {
+describe('middleware options', () => {
+  test('[server-t169] url-encoded bodies are fields like a query; repeated fields are lists', async () => {
     const read = await readBody(
       new TextEncoder().encode('tag=a&tag=b&title=x+y&empty='),
       { 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' },
@@ -682,12 +675,12 @@ describe('[1.6] middleware options', () => {
     testMatch.same(read.body, { tag: ['a', 'b'], title: 'x y', empty: '' });
   });
 
-  test('[1.6.2] CORS credentials with any origin stop the start', () => {
+  test('[server-t170] CORS credentials with any origin stop the start', () => {
     const setup = MemoryHttpProvider.create().http({ cors: { origins: '*', credentials: true } });
     assert.equal(thrown(() => setup.attach()).code, 'leyyo.http.cors-credentials-any-origin');
   });
 
-  test("[1.6.3] helmet's options pass through; the handler's own headers win", async () => {
+  test("[server-t171] helmet's options pass through; the handler's own headers win", async () => {
     const memory = MemoryHttpProvider.create()
       .http({
         contextPath: 'orders-api',
@@ -722,6 +715,7 @@ class LangDto {
 class LangController {
   @Get('/:lang')
   @Input(LangDto)
+  @Output('undefined')
   fail(input: LangDto): Promise<void> {
     callLanguage.set(input.lang);
     if (input.multi === true) {
@@ -750,8 +744,8 @@ function langServer(): MemoryHttpProvider {
   return memory;
 }
 
-describe('[1.7] error texts', () => {
-  test("[1.7.1] an error answers in the call's language, with Content-Language", async () => {
+describe('error texts', () => {
+  test("[server-t172] an error answers in the call's language, with Content-Language", async () => {
     errorTexts.use(TEXTS);
     const memory = langServer();
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr-TR' });
@@ -766,7 +760,7 @@ describe('[1.7] error texts', () => {
     testMatch.like(english.body, { message: 'Order 5 is locked' });
   });
 
-  test('[1.7.2] the items of a multiple error are localized one by one', async () => {
+  test('[server-t173] the items of a multiple error are localized one by one', async () => {
     errorTexts.use(TEXTS);
     const reply = await langServer().inject({
       method: 'GET',
@@ -778,7 +772,7 @@ describe('[1.7] error texts', () => {
     });
   });
 
-  test('[1.7.3] without error texts the answer is as before; no route answers in the default language', async () => {
+  test('[server-t174] without error texts the answer is as before; no route answers in the default language', async () => {
     const memory = langServer();
     const plain = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr' });
     assert.equal(plain.headers['Content-Language'], undefined);
@@ -791,7 +785,7 @@ describe('[1.7] error texts', () => {
     testMatch.like(missing.body, { message: 'GET /orders-api/nothing için yol yok' });
   });
 
-  test('[1.7.4] 5xx answers keep their hidden message', () => {
+  test('[server-t175] 5xx answers keep their hidden message', () => {
     errorTexts.use(new MapErrorTextSource({ tr: { DeveloperError: 'Geliştirici hatası' } }));
     callLanguage.setDefault('tr');
     const reply = errorReply(new DeveloperError('test.broken'));
@@ -800,7 +794,7 @@ describe('[1.7] error texts', () => {
     testMatch.like(reply.body, { name: 'InternalError', message: 'Internal error' });
   });
 
-  test('[1.7.5] a locale accepted by a locale package is the Content-Language; texts of its base', async () => {
+  test('[server-t176] a locale accepted by a locale package is the Content-Language; texts of its base', async () => {
     errorTexts.use(TEXTS);
     languagePolicy.use({
       accept: (tag) => new Intl.Locale(tag).toString(),
@@ -816,8 +810,8 @@ describe('[1.7] error texts', () => {
   });
 });
 
-describe('[1.8] stereotypes', () => {
-  test('[1.8.1] a controller has the stereotype controller, also when it extends a contract', () => {
+describe('stereotypes', () => {
+  test('[server-t177] a controller has the stereotype controller, also when it extends a contract', () => {
     assert.equal(stereotypes.of(OrderController)?.kind, 'controller');
     assert.equal(stereotypes.of(LangController)?.kind, 'controller');
   });
@@ -826,6 +820,8 @@ describe('[1.8] stereotypes', () => {
 @Controller({ path: '/calls' })
 class CallController {
   @Get('/:callId')
+  @Output('unknown')
+  @Input('unknown')
   read(_input: unknown, ctx: HandlerContext): Promise<Record<string, unknown>> {
     return Promise.resolve({
       method: httpCall.method,
@@ -848,8 +844,8 @@ const callTenant = defineAslRules<{ tenantId: string }>('test.server.Tenant', {
   tenantId: { type: 'leyyo.core.PlainText', propagate: true },
 });
 
-describe('[1.9] call fields', () => {
-  test('[1.9.1] the method, the route template and the raw path are in the context', async () => {
+describe('call fields', () => {
+  test('[server-t178] the method, the route template and the raw path are in the context', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [CallController] });
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/calls/7?x=1' });
@@ -862,7 +858,7 @@ describe('[1.9] call fields', () => {
     });
   });
 
-  test('[1.9.2] the request and the answer are in the handler context only, not in the call scope', async () => {
+  test('[server-t179] the request and the answer are in the handler context only, not in the call scope', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [CallController] });
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/calls/7' });
@@ -874,7 +870,7 @@ describe('[1.9] call fields', () => {
     });
   });
 
-  test('[1.9.3] a function invocation writes its id; only the first one is a cold start', async () => {
+  test('[server-t180] a function invocation writes its id; only the first one is a cold start', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [CallController] });
     const invoke = (invocationId: string) =>
@@ -896,7 +892,7 @@ describe('[1.9] call fields', () => {
       isColdStart: false,
     });
   });
-  test('[1.9.4] an injected request carries the address of its connection', async () => {
+  test('[server-t181] an injected request carries the address of its connection', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [CallController] });
     const from = await memory.inject({
@@ -910,8 +906,8 @@ describe('[1.9] call fields', () => {
   });
 });
 
-describe('[1.10] propagation', () => {
-  test('[1.10.1] the fields of the baggage header are set in the call context', async () => {
+describe('propagation', () => {
+  test('[server-t182] the fields of the baggage header are set in the call context', async () => {
     const memory = MemoryHttpProvider.create()
       .http({ contextPath: 'orders-api', isBaggageTrusted: true })
       .attach();
@@ -924,7 +920,7 @@ describe('[1.10] propagation', () => {
     testMatch.like(reply.body, { tenantId: 't-3' });
   });
 
-  test('[1.10.2] the baggage header is not read by default; SERVER_IS_BAGGAGE_TRUSTED turns it on', async () => {
+  test('[server-t183] the baggage header is not read by default; SERVER_IS_BAGGAGE_TRUSTED turns it on', async () => {
     const call = (memory: MemoryHttpProvider) =>
       memory.inject({
         method: 'GET',
@@ -950,7 +946,7 @@ describe('[1.10] propagation', () => {
     testMatch.like((await call(refused)).body, { tenantId: null });
   });
 
-  test('[1.10.3] without a setting of the server, PROPAGATION_TRUSTED_KINDS with http decides', async () => {
+  test('[server-t184] without a setting of the server, PROPAGATION_TRUSTED_KINDS with http decides', async () => {
     const call = (memory: MemoryHttpProvider) =>
       memory.inject({
         method: 'GET',
@@ -971,12 +967,13 @@ describe('[1.10] propagation', () => {
   });
 });
 
-describe('[1.11] reserved path', () => {
+describe('reserved path', () => {
   /** A controller of the application at `path`, with one `GET` route. */
   const appController = (path: string) => {
     @Controller({ path })
     class AppController {
       @Get()
+      @Output('string')
       one(): string {
         return 'app';
       }
@@ -990,7 +987,7 @@ describe('[1.11] reserved path', () => {
     handle: () => Promise.resolve({ status: 200, headers: {}, body: undefined }),
   });
 
-  test('[1.11.1] a controller of the application under /leyyo/ stops the start, /leyyo itself too', () => {
+  test('[server-t185] a controller of the application under /leyyo/ stops the start, /leyyo itself too', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => httpServer.mount({ controllers: [appController('/leyyo/x')] }));
     assert.equal(error.code, 'leyyo.http.reserved-path');
@@ -1008,14 +1005,14 @@ describe('[1.11] reserved path', () => {
     }
   });
 
-  test('[1.11.2] /leyyoish and /api/leyyo are routes of the application', async () => {
+  test('[server-t186] /leyyoish and /api/leyyo are routes of the application', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [appController('/leyyoish'), appController('/api/leyyo')] });
     assert.equal((await memory.inject({ method: 'GET', path: '/leyyoish' })).body, 'app');
     assert.equal((await memory.inject({ method: 'GET', path: '/api/leyyo' })).body, 'app');
   });
 
-  test('[1.11.3] the context path shifts the prefix: /leyyo/ is below it', () => {
+  test('[server-t187] the context path shifts the prefix: /leyyo/ is below it', () => {
     MemoryHttpProvider.create().http({ contextPath: 'api' }).attach();
     assert.equal(
       thrown(() => httpServer.mount({ controllers: [appController('/leyyo')] })).code,
@@ -1028,12 +1025,13 @@ describe('[1.11] reserved path', () => {
     testMatch.same(httpServer.routes, [{ method: 'GET', path: '/leyyo/orders' }]);
   });
 
-  test('[1.11.4] a controller with an FQN under leyyo. may serve /leyyo/; another FQN may not', async () => {
+  test('[server-t188] a controller with an FQN under leyyo. may serve /leyyo/; another FQN may not', async () => {
     // Made here, not in the suite: the lifecycle test mounts every controller of the registry.
     @Fqn('leyyo.server.test.ReservedController')
     @Controller({ path: '/leyyo/scheduler' })
     class LeyyoController {
       @Get('/jobs')
+      @Output('string')
       jobs(): string {
         return 'leyyo';
       }
@@ -1042,6 +1040,7 @@ describe('[1.11] reserved path', () => {
     @Controller({ path: '/leyyo/orders' })
     class AcmeController {
       @Get()
+      @Output('string')
       one(): string {
         return 'acme';
       }
@@ -1058,7 +1057,7 @@ describe('[1.11] reserved path', () => {
     );
   });
 
-  test('[1.11.5] an added route under /leyyo/ (below the context path) is refused', () => {
+  test('[server-t189] an added route under /leyyo/ (below the context path) is refused', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => {
       httpServer.addRoute(route('/orders-api/leyyo/graphql'));
@@ -1083,7 +1082,7 @@ describe('[1.11] reserved path', () => {
     );
   });
 
-  test('[1.11.6] a route handed to the provider directly is checked too; a Leyyo owner may', async () => {
+  test('[server-t190] a route handed to the provider directly is checked too; a Leyyo owner may', async () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => {
       memory.addRoute(route('/orders-api/leyyo/docs'));
@@ -1100,7 +1099,7 @@ describe('[1.11] reserved path', () => {
     );
   });
 
-  test('[1.11.7] an upgrade under /leyyo/ is refused before anything else', () => {
+  test('[server-t191] an upgrade under /leyyo/ is refused before anything else', () => {
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => {
       memory.addUpgrade({ path: '/orders-api/leyyo/ws', handle: () => undefined });
@@ -1130,8 +1129,8 @@ class SearchController {
   }
 }
 
-describe('[1.12] nested query', () => {
-  test('[1.12.1] query: nested turns brackets and dots into objects and lists', async () => {
+describe('nested query', () => {
+  test('[server-t192] query: nested turns brackets and dots into objects and lists', async () => {
     const memory = MemoryHttpProvider.create().http({ query: 'nested' }).attach();
     httpServer.mount({ controllers: [SearchController] });
     const reply = await memory.inject({
@@ -1141,7 +1140,7 @@ describe('[1.12] nested query', () => {
     testMatch.same(reply.body, { filter: { status: 'open', city: 'izmir' }, tags: ['a', 'b'] });
   });
 
-  test('[1.12.2] a prototype key of the query is never set', async () => {
+  test('[server-t193] a prototype key of the query is never set', async () => {
     const memory = MemoryHttpProvider.create().http({ query: 'nested' }).attach();
     httpServer.mount({ controllers: [SearchController] });
     const reply = await memory.inject({
@@ -1161,6 +1160,7 @@ interface Invoice {
 @Controller({ path: '/files' })
 class FileController {
   @Get('/report')
+  // No @Output: @Download makes the answer from the result (`answers-result` of the core).
   @Download({ fileName: 'rapor ş.csv', contentType: 'text/csv' })
   report(): string {
     return 'a,b';
@@ -1178,6 +1178,8 @@ class FileController {
   }
 
   @Get('/export')
+  @Output('unknown')
+  @Input('unknown')
   export(_input: unknown, ctx?: HandlerContext): Uint8Array {
     if (ctx !== undefined) {
       httpDownload.attach(ctx, { fileName: `export-${String(3)}.bin` });
@@ -1186,14 +1188,14 @@ class FileController {
   }
 }
 
-describe('[1.13] downloads', () => {
+describe('downloads', () => {
   function files(): MemoryHttpProvider {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [FileController] });
     return memory;
   }
 
-  test('[1.13.1] @Download with a fixed name sends the text as a file, the name encoded', async () => {
+  test('[server-t194] @Download with a fixed name sends the text as a file, the name encoded', async () => {
     const reply = await files().inject({ method: 'GET', path: '/files/report' });
     assert.equal(reply.body, 'a,b');
     assert.equal(reply.contentType, 'text/csv');
@@ -1203,14 +1205,14 @@ describe('[1.13] downloads', () => {
     );
   });
 
-  test('[1.13.2] the name and the bytes can come from the result of the method', async () => {
+  test('[server-t195] the name and the bytes can come from the result of the method', async () => {
     const reply = await files().inject({ method: 'GET', path: '/files/invoice' });
     testMatch.same(reply.body, new Uint8Array([37, 80, 68, 70]));
     assert.equal(reply.contentType, 'application/pdf');
     assert.equal(reply.headers['Content-Disposition'], 'inline; filename=invoice-7.pdf');
   });
 
-  test('[1.13.3] httpDownload.attach names the file inside the handler; bytes default to octet-stream', async () => {
+  test('[server-t196] httpDownload.attach names the file inside the handler; bytes default to octet-stream', async () => {
     const reply = await files().inject({ method: 'GET', path: '/files/export' });
     testMatch.same(reply.body, new Uint8Array([1, 2, 3]));
     assert.equal(reply.contentType, 'application/octet-stream');
@@ -1221,19 +1223,20 @@ describe('[1.13] downloads', () => {
 @Controller({ path: '/big' })
 class BigController {
   @Get()
+  @Output('unknown')
   big(): { items: string[] } {
     return { items: Array.from({ length: 300 }, (_v, i) => `item-${String(i)}`) };
   }
 }
 
-describe('[1.14] what the server does to an answer', () => {
+describe('what the server does to an answer', () => {
   function big(options: Record<string, unknown>): MemoryHttpProvider {
     const memory = MemoryHttpProvider.create().http(options).attach();
     httpServer.mount({ controllers: [BigController] });
     return memory;
   }
 
-  test('[1.14.1] compression picks the first offered encoding the client accepts', async () => {
+  test('[server-t197] compression picks the first offered encoding the client accepts', async () => {
     const memory = big({ compression: true });
     const brotli = await memory.inject({
       method: 'GET',
@@ -1254,7 +1257,7 @@ describe('[1.14] what the server does to an answer', () => {
     assert.equal(none.headers['Content-Encoding'], undefined);
   });
 
-  test('[1.14.2] etag answers 304 to If-None-Match with the same tag', async () => {
+  test('[server-t198] etag answers 304 to If-None-Match with the same tag', async () => {
     const memory = big({ etag: true });
     const first = await memory.inject({ method: 'GET', path: '/big' });
     const etag = first.headers['ETag'] as string;
@@ -1268,12 +1271,12 @@ describe('[1.14] what the server does to an answer', () => {
     assert.equal(again.body, undefined);
   });
 
-  test('[1.14.3] serverTiming writes the time of the call', async () => {
+  test('[server-t199] serverTiming writes the time of the call', async () => {
     const reply = await big({ serverTiming: true }).inject({ method: 'GET', path: '/big' });
     assert.match(String(reply.headers['Server-Timing']), /^app;dur=\d+\.\d$/);
   });
 
-  test('[1.14.4] a body that is not text (a file) is read as bytes', async () => {
+  test('[server-t200] a body that is not text (a file) is read as bytes', async () => {
     const read = await readBody(
       new Uint8Array([0, 255, 1]),
       { 'content-type': 'application/octet-stream' },
@@ -1282,7 +1285,7 @@ describe('[1.14] what the server does to an answer', () => {
     testMatch.same(read.body, new Uint8Array([0, 255, 1]));
   });
 
-  test('[1.14.5] compression runs off the event loop', async () => {
+  test('[server-t201] compression runs off the event loop', async () => {
     const body = { text: 'leyyo '.repeat(2_000_000) };
     const reply = { status: 200, headers: {}, body };
     const request = {
@@ -1308,13 +1311,14 @@ let probePath = 'ops/probes';
 @Controller({ path: () => probePath })
 class ProbeController {
   @Get('/live')
+  @Output('unknown')
   live(): { status: string } {
     return { status: 'UP' };
   }
 }
 
-describe('[1.15] a base path read at mount', () => {
-  test('[1.15.1] a controller path given as a function is read when the routes are mounted', async () => {
+describe('a base path read at mount', () => {
+  test('[server-t202] a controller path given as a function is read when the routes are mounted', async () => {
     probePath = 'k8s';
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [ProbeController] });
@@ -1338,28 +1342,32 @@ class PageController {
   }
 
   @Get('/empty')
+  @Output('undefined')
   empty(): void {
     return undefined;
   }
 
   @Get('/broken')
+  @Output('undefined')
   broken(): void {
     throw new OrderLockedError({ orderId: 3 });
   }
 
   @Get('/typed')
+  @Output('string')
+  @Input('unknown')
   typed(_input: unknown, ctx?: HandlerContext): string {
     ctx?.find(HTTP_RESPONSE)?.setContentType('text/csv');
     return 'a';
   }
 }
 
-describe('[1.16] body writers', () => {
+describe('body writers', () => {
   afterEach(() => {
     httpBodyWriters.$testReset();
   });
 
-  test('[1.16.1] a writer of a route writes the body after @Output, in the call context', async () => {
+  test('[server-t203] a writer of a route writes the body after @Output, in the call context', async () => {
     const seen: unknown[] = [];
     httpBodyWriters.add((route) =>
       route.owner === PageController
@@ -1407,7 +1415,7 @@ describe('[1.16] body writers', () => {
     assert.equal(typed.status, 500);
   });
 
-  test('[1.16.2] a writer that throws answers the error; routes without one stay JSON', async () => {
+  test('[server-t204] a writer that throws answers the error; routes without one stay JSON', async () => {
     httpBodyWriters.add((route) =>
       route.member === 'home'
         ? {
@@ -1462,14 +1470,14 @@ class FakeFunctionProvider extends HttpFunctionProvider {
   }
 }
 
-describe('[1.17] event streams', () => {
-  test('[1.17.1] an event stream route that does not return an async iterable is a developer error', async () => {
+describe('event streams', () => {
+  test('[server-t205] an event stream route that does not return an async iterable is a developer error', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [FeedController] });
     const reply = await memory.inject({ method: 'GET', path: '/feeds/once' });
     assert.equal(reply.status, 500);
   });
-  test('[1.17.2] on a platform without streams an endless event stream is stopped after requestTimeoutMs (504)', async () => {
+  test('[server-t206] on a platform without streams an endless event stream is stopped after requestTimeoutMs (504)', async () => {
     const memory = MemoryHttpProvider.create()
       .http({ requestTimeoutMs: 100, headersTimeoutMs: 50 })
       .attach();
@@ -1481,7 +1489,7 @@ describe('[1.17] event streams', () => {
     assert.ok(performance.now() - startedAt < 2_000);
   });
 
-  test('[1.17.3] a function platform warns of an event stream route at mount', () => {
+  test('[server-t207] a function platform warns of an event stream route at mount', () => {
     const warned = vi.spyOn(developerWarnings, 'warn');
     onTestFinished(() => {
       warned.mockRestore();
@@ -1533,15 +1541,16 @@ class VersionedController {
 
   @Get('/feed/all')
   @Version(2)
+  @Output('unknown')
   async *feed(): AsyncIterable<{ n: number }> {
     yield await Promise.resolve({ n: 1 });
   }
 }
 
-describe('[1.18] versions', () => {
+describe('versions', () => {
   const json = (reply: HttpReply): string => replyPayload(reply)?.contentType ?? '';
 
-  test('[1.18.1] one path in two versions: no version is 1, Accept picks 2; the answer names 2 only', async () => {
+  test('[server-t208] one path in two versions: no version is 1, Accept picks 2; the answer names 2 only', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [VersionedController] });
     const plain = await memory.inject({ method: 'GET', path: '/versioned/7' });
@@ -1564,7 +1573,7 @@ describe('[1.18] versions', () => {
     testMatch.same(fallback.body, { id: 7, title: 'v1' });
   });
 
-  test('[1.18.2] an unknown version is 406 for Accept and 415 for Content-Type, answered as errors', async () => {
+  test('[server-t209] an unknown version is 406 for Accept and 415 for Content-Type, answered as errors', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [VersionedController] });
     const unknown = await memory.inject({
@@ -1605,7 +1614,7 @@ describe('[1.18] versions', () => {
     assert.equal(json(created), 'application/json; charset=utf-8; version=2');
   });
 
-  test('[1.18.3] a stream names its version; two routes of one version are a duplicate, the second closed', async () => {
+  test('[server-t210] a stream names its version; two routes of one version are a duplicate, the second closed', async () => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [VersionedController] });
     const feed = await memory.inject({
@@ -1623,12 +1632,14 @@ describe('[1.18] versions', () => {
     class TwiceController {
       @Get()
       @Version(2)
+      @Output('number')
       a(): Promise<number> {
         return Promise.resolve(1);
       }
 
       @Get()
       @Version(2)
+      @Output('number')
       b(): Promise<number> {
         return Promise.resolve(2);
       }
@@ -1657,6 +1668,7 @@ describe('[1.18] versions', () => {
 class RedirectController {
   @Get('/home')
   @Redirect('/start')
+  @Output('undefined')
   home(): void {
     return undefined;
   }
@@ -1678,23 +1690,28 @@ class RedirectController {
 
   @Get('/away')
   @Redirect('https://pay.example.com/start')
+  @Output('undefined')
   away(): void {
     return undefined;
   }
 
   @Get('/pay')
   @Redirect('https://pay.example.com/start', { isExternal: true })
+  @Output('undefined')
   pay(): void {
     return undefined;
   }
 
   @Get('/sneaky')
   @Redirect('//evil.example.com')
+  @Output('undefined')
   sneaky(): void {
     return undefined;
   }
 
   @Post('/inside')
+  @Output('unknown')
+  @Input('unknown')
   inside(_input: unknown, ctx?: HandlerContext): { ok: boolean } {
     if (ctx !== undefined) {
       httpRedirect.to(ctx, '/done', { status: 307 });
@@ -1703,14 +1720,14 @@ class RedirectController {
   }
 }
 
-describe('[1.19] redirects', () => {
+describe('redirects', () => {
   function go(): MemoryHttpProvider {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [RedirectController] });
     return memory;
   }
 
-  test('[1.19.1] @Redirect answers 302 after GET and 303 after POST, with Location and no body', async () => {
+  test('[server-t211] @Redirect answers 302 after GET and 303 after POST, with Location and no body', async () => {
     const memory = go();
     const home = await memory.inject({ method: 'GET', path: '/go/home' });
     testMatch.same([home.status, home.headers['Location'], home.body], [302, '/start', undefined]);
@@ -1721,7 +1738,7 @@ describe('[1.19] redirects', () => {
     );
   });
 
-  test('[1.19.2] an address from the result; undefined answers as usual; status and httpRedirect.to', async () => {
+  test('[server-t212] an address from the result; undefined answers as usual; status and httpRedirect.to', async () => {
     const memory = go();
     const first = await memory.inject({ method: 'GET', path: '/go/maybe/1' });
     testMatch.same([first.status, first.headers['Location']], [308, '/first']);
@@ -1737,7 +1754,7 @@ describe('[1.19] redirects', () => {
     );
   });
 
-  test('[1.19.3] another site needs isExternal; a protocol-relative address never goes', async () => {
+  test('[server-t213] another site needs isExternal; a protocol-relative address never goes', async () => {
     const memory = go();
     const away = await memory.inject({ method: 'GET', path: '/go/away' });
     testMatch.same([away.status, away.headers['Location']], [500, undefined]);
@@ -1753,7 +1770,7 @@ describe('[1.19] redirects', () => {
     );
   });
 
-  test('[1.19.4] an address with a control character or whitespace never goes', () => {
+  test('[server-t214] an address with a control character or whitespace never goes', () => {
     const control = { setStatus: () => undefined, setHeader: () => undefined };
     const ctx = {
       find: (key: unknown) => (key === HTTP_RESPONSE ? control : undefined),
@@ -1782,7 +1799,7 @@ describe('[1.19] redirects', () => {
   });
 });
 
-describe('[1.20] static files', () => {
+describe('static files', () => {
   /** The folders of the test, removed after it. */
   const folders: string[] = [];
 
@@ -1805,7 +1822,7 @@ describe('[1.20] static files', () => {
     return dir;
   }
 
-  test("[1.20.1] the application's file wins over a package's; another folder; below the context path", async () => {
+  test("[server-t215] the application's file wins over a package's; another folder; below the context path", async () => {
     const pkg = folderWith({ 'assets/site/logo.svg': '<svg/>', 'assets/site/base.css': 'pkg' });
     packageAssets.add('@acme/theme', pathToFileURL(path.join(pkg, 'guard.js')).href);
     packageAssets.useAppDir(folderWith({ 'site/base.css': 'app' }));
@@ -1823,7 +1840,7 @@ describe('[1.20] static files', () => {
     assert.equal((await memory.inject({ method: 'GET', path: '/assets/logo.svg' })).status, 404);
   });
 
-  test('[1.20.2] a wrong path or folder, an overlap and a path under /leyyo/ are developer errors', () => {
+  test('[server-t216] a wrong path or folder, an overlap and a path under /leyyo/ are developer errors', () => {
     assert.equal(
       thrown(() => {
         httpStatic.serve('static');
@@ -1869,7 +1886,7 @@ describe('[1.20] static files', () => {
     );
   });
 
-  test('[1.20.3] a route of a controller wins over a file of the same path', async () => {
+  test('[server-t217] a route of a controller wins over a file of the same path', async () => {
     packageAssets.useAppDir(folderWith({ 'public/1': 'file' }));
     httpStatic.serve('/orders');
     const memory = MemoryHttpProvider.create().attach();
@@ -1878,7 +1895,7 @@ describe('[1.20] static files', () => {
     testMatch.like(order.body, { id: 1 });
   });
 
-  test('[1.20.4] a file and its range are read as they are written, never whole into memory', async () => {
+  test('[server-t218] a file and its range are read as they are written, never whole into memory', async () => {
     packageAssets.useAppDir(folderWith({ 'public/big.txt': '0123456789'.repeat(1000) }));
     httpStatic.serve('/static');
     const readFile = vi.spyOn(fs.promises, 'readFile');
@@ -1901,7 +1918,7 @@ describe('[1.20] static files', () => {
       readFile.mockRestore();
     }
   });
-  test('[1.20.5] a small file is hashed once for concurrent requests; a large one is tagged by size and time', async () => {
+  test('[server-t219] a small file is hashed once for concurrent requests; a large one is tagged by size and time', async () => {
     packageAssets.useAppDir(
       folderWith({
         'public/small.txt': 'small',
@@ -1921,7 +1938,7 @@ describe('[1.20] static files', () => {
   });
 });
 
-describe('[1.21] multipart limits', () => {
+describe('multipart limits', () => {
   /** The bytes and the headers of a multipart form. */
   async function formOf(form: FormData): Promise<[Uint8Array, Record<string, string>]> {
     const request = new Request('http://form.test', { method: 'POST', body: form });
@@ -1936,7 +1953,7 @@ describe('[1.21] multipart limits', () => {
     'Content-Type: application/octet-stream\r\n\r\n';
   const MULTIPART = { 'content-type': 'multipart/form-data; boundary=b' };
 
-  test('[1.21.1] fields count: within bodyLimitBytes, with the files within uploadLimitBytes, 1000 parts', async () => {
+  test('[server-t220] fields count: within bodyLimitBytes, with the files within uploadLimitBytes, 1000 parts', async () => {
     const large = new FormData();
     large.append('caption', 'x'.repeat(300));
     await assert.rejects(
@@ -1977,7 +1994,7 @@ describe('[1.21] multipart limits', () => {
     );
   });
 
-  test('[1.21.2] stops reading an endless form once the limit is passed', async () => {
+  test('[server-t221] stops reading an endless form once the limit is passed', async () => {
     const source = { isStopped: false };
     async function* endless(): AsyncIterable<Uint8Array> {
       try {
@@ -2002,7 +2019,7 @@ describe('[1.21] multipart limits', () => {
     );
   });
 
-  test('[1.21.3] a source that fails mid-upload (a client gone) rejects the read', async () => {
+  test('[server-t222] a source that fails mid-upload (a client gone) rejects the read', async () => {
     async function* dropped(): AsyncIterable<Uint8Array> {
       yield Buffer.from(HEAD);
       await Promise.resolve();
@@ -2014,7 +2031,7 @@ describe('[1.21] multipart limits', () => {
     );
   });
 
-  test('[1.21.4] a form that ends inside a file, without its closing boundary, rejects the read', async () => {
+  test('[server-t223] a form that ends inside a file, without its closing boundary, rejects the read', async () => {
     const cut = Buffer.from(`${HEAD}${'x'.repeat(100)}`);
     await assert.rejects(
       readBody(cut, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
@@ -2023,8 +2040,8 @@ describe('[1.21] multipart limits', () => {
   });
 });
 
-describe('[1.22] request targets', () => {
-  test('[1.22.1] refuses empty, dot and backslash segments, also percent-encoded; the query is free', () => {
+describe('request targets', () => {
+  test('[server-t224] refuses empty, dot and backslash segments, also percent-encoded; the query is free', () => {
     for (const target of [
       '/a//b',
       '//evil/leyyo/metrics',
@@ -2063,7 +2080,7 @@ describe('[1.22] request targets', () => {
     }
   });
 
-  test('[1.22.2] a function platform refuses such a path before its routes', async () => {
+  test('[server-t225] a function platform refuses such a path before its routes', async () => {
     const memory = server();
     const reply = await memory.inject({ method: 'GET', path: '/orders-api//orders/2' });
     assert.equal(reply.status, 400);
@@ -2077,8 +2094,8 @@ describe('[1.22] request targets', () => {
   });
 });
 
-describe('[1.23] form fields', () => {
-  test('[1.23.1] a field named after a member of Object.prototype stays an own field', async () => {
+describe('form fields', () => {
+  test('[server-t226] a field named after a member of Object.prototype stays an own field', async () => {
     const form = parseForm('__proto__=a&__proto__=b&toString=x&constructor=y&title=t');
     assert.equal(Object.getPrototypeOf(form), Object.prototype);
     assert.equal(Object.hasOwn(form, '__proto__'), true);
@@ -2113,7 +2130,7 @@ describe('[1.23] form fields', () => {
     assert.equal(Object.getOwnPropertyDescriptor(body, 'toString')?.value, 'x');
   });
 
-  test('[1.23.2] MultipartForm counts fields and files against their limits', () => {
+  test('[server-t227] MultipartForm counts fields and files against their limits', () => {
     const form = new MultipartForm({ bodyLimitBytes: 20, uploadLimitBytes: 50 });
     form.addField('a', 'x', 'x');
     form.addField('__proto__', 'y', 'y');
@@ -2132,8 +2149,8 @@ describe('[1.23] form fields', () => {
   });
 });
 
-describe('[1.24] gRPC bodies', () => {
-  test('[1.24.1] gRPC and gRPC-Web bodies stay bytes, JSON-framed ones too', async () => {
+describe('gRPC bodies', () => {
+  test('[server-t228] gRPC and gRPC-Web bodies stay bytes, JSON-framed ones too', async () => {
     const framed = new Uint8Array([0, 0, 0, 0, 2, 123, 125]);
     for (const type of [
       'application/grpc-web+json',
@@ -2163,8 +2180,8 @@ describe('[1.24] gRPC bodies', () => {
   });
 });
 
-describe('[1.25] streams written to a writable', () => {
-  test('[1.25.1] a target gone before the first chunk stops the stream and closes its chunks', async () => {
+describe('streams written to a writable', () => {
+  test('[server-t229] a target gone before the first chunk stops the stream and closes its chunks', async () => {
     const target = new Writable({
       write(_chunk, _encoding, done) {
         done();
@@ -2191,8 +2208,8 @@ describe('[1.25] streams written to a writable', () => {
   });
 });
 
-describe('[1.26] starting the server', () => {
-  test('[1.26.1] a second listen while one runs waits for it; the provider listens once, a close during it closes what it opened', async () => {
+describe('starting the server', () => {
+  test('[server-t230] a second listen while one runs waits for it; the provider listens once, a close during it closes what it opened', async () => {
     const memory = memoryServer([]);
     let open: () => void = () => undefined;
     const gate = new Promise<{ host: string; port: number }>((resolve) => {
@@ -2214,7 +2231,7 @@ describe('[1.26] starting the server', () => {
     assert.equal(closed.mock.calls.length, 1);
   });
 
-  test('[1.26.2] a failed listen is forgotten: the next one tries again', async () => {
+  test('[server-t231] a failed listen is forgotten: the next one tries again', async () => {
     const memory = memoryServer([]);
     const listened = vi
       .spyOn(memory, 'listen')
@@ -2226,8 +2243,8 @@ describe('[1.26] starting the server', () => {
   });
 });
 
-describe('[1.27] the write stall limit of streams', () => {
-  test('[1.27.1] 60 seconds by default; the setup sets it, 0 turns it off, an invalid value is a developer error', () => {
+describe('the write stall limit of streams', () => {
+  test('[server-t232] 60 seconds by default; the setup sets it, 0 turns it off, an invalid value is a developer error', () => {
     assert.equal(memoryServer([]).streamWriteStallMs, 60_000);
     httpServer.$testReset();
     provider.$testClear('http-server');
@@ -2244,7 +2261,7 @@ describe('[1.27] the write stall limit of streams', () => {
     }
   });
 
-  test('[1.27.2] the time a stream waits for its own items never counts; a target that takes nothing is cut once', async () => {
+  test('[server-t233] the time a stream waits for its own items never counts; a target that takes nothing is cut once', async () => {
     const chunks = async function* (waitMs: number): AsyncIterable<string> {
       for (let index = 0; index < 3; index++) {
         await testTool.settle(waitMs);
@@ -2296,7 +2313,7 @@ describe('[1.27] the write stall limit of streams', () => {
     assert.equal(stop.mock.calls.length, 1);
   });
 
-  test('[1.27.3] SERVER_STREAM_WRITE_STALL_MS sets it; the setup wins; an invalid value fails the load', () => {
+  test('[server-t234] SERVER_STREAM_WRITE_STALL_MS sets it; the setup wins; an invalid value fails the load', () => {
     config.load({ sources: [testTool.source({ SERVER_STREAM_WRITE_STALL_MS: '5000' }, 'env')] });
     assert.equal(memoryServer([]).streamWriteStallMs, 5_000);
     httpServer.$testReset();
@@ -2313,7 +2330,7 @@ describe('[1.27] the write stall limit of streams', () => {
       config.$testReset();
     }
   });
-  test('[1.27.4] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
+  test('[server-t235] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
     const stuck = new Writable({
       write() {
         // Never done: the client reads nothing.
@@ -2344,8 +2361,8 @@ describe('[1.27] the write stall limit of streams', () => {
   });
 });
 
-describe('[1.28] the origin of an upgrade', () => {
-  test('[1.28.1] a listed origin, the origin of the upgrade itself, or no browser at all', () => {
+describe('the origin of an upgrade', () => {
+  test('[server-t236] a listed origin, the origin of the upgrade itself, or no browser at all', () => {
     const listed = new Set(['https://app.velo.example']);
     assert.equal(
       originCheck.isAllowed('https://app.velo.example', 'api.velo.example', listed),

@@ -75,14 +75,14 @@ class BikeDto {
   @Field('leyyo.core.Integer') id!: number;
 }
 
-describe('[11.1] route order', () => {
+describe('route order', () => {
   const route = (path: string): HttpProviderRoute => ({
     method: 'GET',
     path,
     handle: () => Promise.resolve({ status: 200, headers: {}, body: path }),
   });
 
-  test('[11.1.1] a fixed part wins over a :param at the same place, whichever was added first', () => {
+  test('[server-t255] a fixed part wins over a :param at the same place, whichever was added first', () => {
     const router = new HttpRouter();
     for (const path of [
       '/categories/:category',
@@ -105,21 +105,22 @@ describe('[11.1] route order', () => {
     assert.equal(found('/workshop/bikes'), '/:area/bikes');
   });
 
-  test('[11.1.2] compareRoutePaths compares part by part from the left; one shape keeps its order', () => {
+  test('[server-t256] compareRoutePaths compares part by part from the left; one shape keeps its order', () => {
     const sorted = ['/a/:x/c', '/:y/b/c', '/a/b/:z', '/a/b/c'].sort(compareRoutePaths);
     testMatch.same(sorted, ['/a/b/c', '/a/b/:z', '/a/:x/c', '/:y/b/c']);
     assert.equal(compareRoutePaths('/bikes/:id', '/bikes/:slug/'), 0);
   });
 });
 
-describe('[11.2] routes no order resolves', () => {
-  test('[11.2.1] one method and one shape with other names is ambiguous; the first answers, the second is closed', async () => {
+describe('routes no order resolves', () => {
+  test('[server-t257] one method and one shape with other names is ambiguous; the first answers, the second is closed', async () => {
     const warned = warnings();
     const memory = MemoryHttpProvider.create().attach();
     @Controller({ path: '/bikes' })
     class BikeByIdController {
       @Get('/:bikeId')
       @Input(BikeIdDto)
+      @Output('string')
       one(input: BikeIdDto): string {
         return `id ${String(input.bikeId)}`;
       }
@@ -131,6 +132,7 @@ describe('[11.2] routes no order resolves', () => {
     class BikeBySlugController {
       @Get('/:slug')
       @Input(SlugDto)
+      @Output('string')
       one(input: SlugDto): string {
         return `slug ${input.slug}`;
       }
@@ -149,7 +151,7 @@ describe('[11.2] routes no order resolves', () => {
     testMatch.same(httpServer.routes, [{ method: 'GET', path: '/bikes/:bikeId' }]);
   });
 
-  test('[11.2.2] a controller route of the shape of an added route is never reached, and the other way round', () => {
+  test('[server-t258] a controller route of the shape of an added route is never reached, and the other way round', () => {
     const warned = warnings();
     MemoryHttpProvider.create().attach();
     httpServer.addRoute({
@@ -160,11 +162,13 @@ describe('[11.2] routes no order resolves', () => {
     @Controller({ path: '/graphql' })
     class GraphqlController {
       @Post()
+      @Output('string')
       run(): string {
         return 'x';
       }
 
       @Get('/:schema')
+      @Output('string')
       schema(): string {
         return 'x';
       }
@@ -186,7 +190,7 @@ describe('[11.2] routes no order resolves', () => {
   });
 });
 
-describe('[11.3] routes that cannot work', () => {
+describe('routes that cannot work', () => {
   class RepeatedDto {
     @Path() @Field('leyyo.core.Integer') id!: number;
   }
@@ -208,18 +212,21 @@ describe('[11.3] routes that cannot work', () => {
   class BrokenController {
     @Get('/branches/:branchId/bikes/:categoryId')
     @Input(ShopDto)
+    @Output('string')
     unread(): string {
       return 'x';
     }
 
     @Get('/users/:id/orders/:id')
     @Input(RepeatedDto)
+    @Output('string')
     repeated(): string {
       return 'x';
     }
 
     @Get('/search')
     @Input(SearchDto)
+    @Output('string')
     search(): string {
       return 'x';
     }
@@ -234,18 +241,20 @@ describe('[11.3] routes that cannot work', () => {
 
     @Get('/stock/:bikeId')
     @Input(QueryIdDto)
+    @Output('string')
     stock(): string {
       return 'x';
     }
 
     @Get('/categories/:category')
     @Input(CategoryDto)
+    @Output('string')
     fine(input: CategoryDto): string {
       return input.category;
     }
   }
 
-  test('[11.3.1] each problem is a warning; its route answers a developer error, the others run', async () => {
+  test('[server-t259] each problem is a warning; its route answers a developer error, the others run', async () => {
     const warned = warnings();
     const written = vi.spyOn(developerTodos, 'write');
     onTestFinished(() => {
@@ -296,7 +305,7 @@ describe('[11.3] routes that cannot work', () => {
     });
   });
 
-  test('[11.3.2] @Suppress silences the warning and keeps the route open', async () => {
+  test('[server-t260] @Suppress silences the warning and keeps the route open', async () => {
     const warned = warnings();
     const memory = MemoryHttpProvider.create().attach();
     @Controller({ path: '/legacy' })
@@ -304,6 +313,7 @@ describe('[11.3] routes that cannot work', () => {
       @Get('/search')
       @Input(SearchDto)
       @Suppress('leyyo.server.route.body.unsent', 'the old mobile app sends a body with GET')
+      @Output('string')
       search(input: SearchDto): string {
         return input.text;
       }
@@ -315,24 +325,64 @@ describe('[11.3] routes that cannot work', () => {
       { status: 200, body: 'gravel' },
     );
   });
+  test('[server-t323] a :param that is not a whole part of the path is warned of and its route closed', async () => {
+    const warned = warnings();
+    const memory = MemoryHttpProvider.create().attach();
+    @Controller({ path: '/files' })
+    class FileController {
+      @Get('/:name.pdf')
+      @Output('string')
+      pdf(): string {
+        return 'pdf';
+      }
+
+      @Get('/range/:from-:to')
+      @Output('string')
+      range(): string {
+        return 'range';
+      }
+
+      @Get('/names/:fileName')
+      @Output('string')
+      file(): string {
+        return 'file';
+      }
+    }
+    httpServer.mount({ controllers: [FileController] });
+    const partial = warned().filter((w) => w.key === 'leyyo.server.route.param.partial');
+    testMatch.same(
+      partial.map((w) => w.params['parts']),
+      [[':name.pdf'], [':from-:to']],
+    );
+    testMatch.like(await memory.inject({ method: 'GET', path: '/files/range/1-2' }), {
+      status: 500,
+    });
+    testMatch.like(await memory.inject({ method: 'GET', path: '/files/names/report.pdf' }), {
+      status: 200,
+      body: 'file',
+    });
+  });
 });
 
-describe('[11.4] routes without security', () => {
+describe('routes without security', () => {
   @Controller({ path: '/shop' })
   class ShopController {
     @Get('/open')
+    @Output('string')
     open(): string {
       return 'open';
     }
 
     @Get('/secured')
     @Secured()
+    @Output('string')
     secured(): string {
       return 'secured';
     }
 
     @Get('/public')
     @Open()
+    @Output('string')
     public(): string {
       return 'public';
     }
@@ -342,6 +392,7 @@ describe('[11.4] routes without security', () => {
   @Open()
   class StockController {
     @Get()
+    @Output('string')
     list(): string {
       return 'stock';
     }
@@ -351,6 +402,7 @@ describe('[11.4] routes without security', () => {
   @Fqn('leyyo.probe.ProbeController')
   class ProbeController {
     @Get()
+    @Output('string')
     probe(): string {
       return 'ok';
     }
@@ -362,7 +414,7 @@ describe('[11.4] routes without security', () => {
     return memory;
   };
 
-  test('[11.4.1] a route with neither security nor @Public is warned of; outside production and staging it runs', async () => {
+  test('[server-t261] a route with neither security nor @Public is warned of; outside production and staging it runs', async () => {
     const warned = warnings();
     const memory = mount();
     const unsecured = warned().filter((w) => w.key === 'leyyo.server.route.unsecured');
@@ -387,7 +439,7 @@ describe('[11.4] routes without security', () => {
     }
   });
 
-  test('[11.4.2] in production and staging it is closed; SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false keeps it open', async () => {
+  test('[server-t262] in production and staging it is closed; SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false keeps it open', async () => {
     for (const env of [{ DEPLOY_ENV: 'production' }, { NODE_ENV: 'staging' }]) {
       config.$testReset();
       httpServer.$testReset();

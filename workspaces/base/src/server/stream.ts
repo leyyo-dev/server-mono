@@ -15,6 +15,12 @@ const log = logger.named('leyyo.http.ReplyStream');
  */
 export type StreamFormat = 'sse' | 'ndjson' | 'multipart' | 'bytes';
 
+/**
+ * The body of the `error` event of a failing SSE stream: the error answered through the error
+ * filters in the call's context (`errorReply` with `isStreamEvent`).
+ */
+export type StreamErrorAnswer = (thrown: unknown) => unknown;
+
 /** The answer of a handler that returned an async iterable, ready to be written. */
 export interface HttpReplyStream {
   readonly format: StreamFormat;
@@ -81,12 +87,13 @@ export function encodeStream(
   items: AsyncIterable<unknown>,
   format: Exclude<StreamFormat, 'multipart' | 'bytes'>,
   options: EventStreamOptions = {},
+  answerError: StreamErrorAnswer = (e) => errorReply(e, { isStreamEvent: true }).body,
 ): HttpReplyStream {
   const iterator = items[Symbol.asyncIterator]();
   return {
     format,
     contentType: CONTENT_TYPES[format],
-    chunks: encode(iterator, format, options),
+    chunks: encode(iterator, format, options, answerError),
     stop: () => {
       // Never awaited: an iterator waiting for an item finishes its return() only after it.
       void Promise.resolve(iterator.return?.()).catch(() => undefined);
@@ -122,6 +129,7 @@ async function* encode(
   iterator: AsyncIterator<unknown>,
   format: Exclude<StreamFormat, 'multipart' | 'bytes'>,
   options: EventStreamOptions,
+  answerError: StreamErrorAnswer,
 ): AsyncGenerator<string> {
   const keepAliveMs =
     format === 'sse' ? (options.keepAliveMs ?? EVENT_STREAM_DEFAULTS.keepAliveMs) : undefined;
@@ -159,8 +167,9 @@ async function* encode(
     if (format === 'ndjson') {
       throw e;
     }
-    // The status is gone already; the client learns of the failure from the last event.
-    yield `event: error\ndata: ${JSON.stringify(errorReply(e, { isFiltered: false }).body)}\n\n`;
+    // The status is gone already; the client learns of the failure from the last event, whose
+    // data the error filters may give (server-315).
+    yield errorEventOf(answerError(e));
   } finally {
     if (!isDone) {
       // The client went away (a return or a throw from the writer): the handler's stream stops;
@@ -170,6 +179,16 @@ async function* encode(
       void Promise.resolve(iterator.return?.()).catch(() => undefined);
     }
   }
+}
+
+/**
+ * The `error` event of a body: a string as it is, one `data:` line per line of it (so a line break
+ * never ends the event early), any other body as JSON.
+ */
+function errorEventOf(body: unknown): string {
+  const text = typeof body === 'string' ? body : JSON.stringify(body ?? null);
+  const lines = text.split(/\r\n|\r|\n/).map((line) => `data: ${line.replace(/\0/g, '')}`);
+  return `event: error\n${lines.join('\n')}\n\n`;
 }
 
 /** The next item, or `undefined` when `ms` passed first; the pending item stays pending. */

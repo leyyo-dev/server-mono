@@ -1,9 +1,9 @@
 import { developerWarnings, lifecycle } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import { nodeRuntime } from './node-runtime.ts';
-import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import {
   HttpServerProvider,
+  replyPayload,
   type HttpAddress,
   type HttpProviderRoute,
   type HttpReply,
@@ -91,25 +91,48 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       this._isWarm = true;
     }
     if (found === undefined) {
-      const file = await this.staticReply(request.method, request.path, request.headers);
-      if (file !== undefined) {
-        // A platform without streams answers the file read to its end.
-        return bufferReply(file);
-      }
+      // A platform without streams answers a static file read to its end.
+      return withoutBody(
+        request.method,
+        await bufferReply(await this.unmatchedReply(request.method, request.path, request.headers)),
+      );
     }
-    const reply =
-      found === undefined
-        ? errorReply(new RouteNotFoundError({ method: request.method, path: request.path }))
-        : await found.route
-            .handle({
-              ...request,
-              method: found.route.method,
-              params: found.params,
-              ...(faas === undefined ? {} : { faas }),
-            })
-            .then((r) => bufferReply(r, { timeoutMs: this.timeouts.requestTimeoutMs }));
-    return this.finish(reply, request.headers['origin']);
+    const reply = await found.route
+      .handle({
+        ...request,
+        method: found.route.method,
+        params: found.params,
+        ...(faas === undefined ? {} : { faas }),
+      })
+      .then((r) => bufferReply(r, { timeoutMs: this.timeouts.requestTimeoutMs }));
+    return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }
+}
+
+/**
+ * The answer of a `HEAD` request without its body (a `GET` route answered it), as `node:http`
+ * drops it on a server; its headers stay, with the media type and the length of the body.
+ * @see RFC 9110 9.3.2
+ */
+function withoutBody(method: string, reply: HttpReply): HttpReply {
+  const payload = method === 'HEAD' ? replyPayload(reply) : undefined;
+  if (payload === undefined) {
+    return reply;
+  }
+  // The media type and the length the GET answer would have, as RFC 9110 asks of a HEAD answer.
+  const length =
+    typeof payload.content === 'string'
+      ? Buffer.byteLength(payload.content)
+      : payload.content.byteLength;
+  return {
+    ...reply,
+    headers: {
+      ...reply.headers,
+      'Content-Type': payload.contentType,
+      'Content-Length': String(length),
+    },
+    body: undefined,
+  };
 }
 
 const START_KEY = Symbol.for('leyyo.http.function-start');

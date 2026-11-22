@@ -10,6 +10,7 @@ import {
   testResets,
   type DeveloperError,
   type ErrorResponse,
+  Output,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Get, Path, Query } from '@leyyo/common-http';
@@ -41,11 +42,13 @@ class NewsletterController {
   @Get('/:list/unsubscribe')
   @Signed()
   @Input(UnsubscribeDto)
+  @Output('string')
   unsubscribe(input: UnsubscribeDto): string {
     return `${input.email} left ${input.list}`;
   }
 
   @Get('/:list')
+  @Output('string')
   open(): string {
     return 'open';
   }
@@ -87,8 +90,8 @@ afterEach(async () => {
   config.$testReset();
 });
 
-describe('[9.1] signed links', () => {
-  test('[9.1.1] a link to a route by its handler holds; its path and query stay readable', async () => {
+describe('signed links', () => {
+  test('[server-t263] a link to a route by its handler holds; its path and query stay readable', async () => {
     const memory = await ready();
     const link = signedRoutes.url([NewsletterController, 'unsubscribe'], {
       list: 'weekly',
@@ -103,7 +106,7 @@ describe('[9.1] signed links', () => {
     assert.equal(reply.body, `${EMAIL} left weekly`);
   });
 
-  test('[9.1.2] a route by its name, the FQN or the class name; a base URL makes it absolute', async () => {
+  test('[server-t264] a route by its name, the FQN or the class name; a base URL makes it absolute', async () => {
     const memory = await ready();
     const byFqn = signedRoutes.url('velo.notification.NewsletterController.unsubscribe', {
       list: 'weekly',
@@ -132,7 +135,7 @@ describe('[9.1] signed links', () => {
     assert.equal((await follow(memory, byFqn)).status, 200);
   });
 
-  test('[9.1.3] the query is signed in canonical order, so the order of the call does not matter', async () => {
+  test('[server-t265] the query is signed in canonical order, so the order of the call does not matter', async () => {
     const memory = await ready();
     const link = signedRoutes.url([NewsletterController, 'unsubscribe'], {
       list: 'weekly',
@@ -150,7 +153,7 @@ describe('[9.1] signed links', () => {
     assert.equal((await follow(memory, plus)).status, 200);
   });
 
-  test('[9.1.4] a missing, changed or foreign signature is refused with 403', async () => {
+  test('[server-t266] a missing, changed or foreign signature is refused with 403', async () => {
     const memory = await ready();
     const link = signedRoutes.url([NewsletterController, 'unsubscribe'], {
       list: 'weekly',
@@ -177,7 +180,7 @@ describe('[9.1] signed links', () => {
     assert.equal((reply.body as ErrorResponse).name, 'leyyo.http.UrlSignatureInvalidError');
   });
 
-  test('[9.1.5] a link with an end is refused after it with its own error', async () => {
+  test('[server-t267] a link with an end is refused after it with its own error', async () => {
     const memory = await ready();
     const link = signedRoutes.url(
       [NewsletterController, 'unsubscribe'],
@@ -193,7 +196,7 @@ describe('[9.1] signed links', () => {
     assert.equal(body.params['expiredAt'], new Date(START + 86_400_000).toISOString());
   });
 
-  test('[9.1.6] links of a revoked key are refused; the keys rotate', async () => {
+  test('[server-t268] links of a revoked key are refused; the keys rotate', async () => {
     const memory = await ready();
     const params = { list: 'weekly', email: EMAIL };
     const old = signedRoutes.url([NewsletterController, 'unsubscribe'], params);
@@ -204,7 +207,7 @@ describe('[9.1] signed links', () => {
     assert.equal((await follow(memory, fresh)).status, 200);
   });
 
-  test('[9.1.7] mistakes in making a link are developer errors', async () => {
+  test('[server-t269] mistakes in making a link are developer errors', async () => {
     await ready();
     const codeOf = (run: () => unknown): string | undefined =>
       (testTool.errorOf(run) as DeveloperError | undefined)?.code;
@@ -228,7 +231,7 @@ describe('[9.1] signed links', () => {
     );
   });
 
-  test('[9.1.8] without the key ring nothing is signed, and a signed route answers 500', async () => {
+  test('[server-t270] without the key ring nothing is signed, and a signed route answers 500', async () => {
     const memory = memoryServer([NewsletterController], 'notification-api');
     assert.equal(
       testTool.codeOf(() => signedRoutes.url([NewsletterController, 'open'], { list: 'w' })),

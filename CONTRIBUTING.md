@@ -40,13 +40,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers
   the standard body with the error's name as the status text. Error filters are HTTP only
   (decided by the user, 2026-11-11); a broker reply, gRPC and GraphQL keep their own answers.
-  They are synchronous, so a provider never waits for an error answer; the error event of a
-  stream is never filtered, its status and headers are gone already.
+  They are synchronous, so a provider never waits for an error answer. The `error` event of a
+  server-sent event stream asks them too (`HttpErrorCase.isStreamEvent`), but only the body of
+  their answer is sent: the stream's status and headers are gone already.
 
 ## Tests
 
-- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
-  (`[1.1.2] ...`).
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id
+  (`[server-t12] ...`, numbers from `commands/next-id.cjs` of leyyo/common-mono).
 - `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's

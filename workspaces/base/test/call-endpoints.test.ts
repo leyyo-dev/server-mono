@@ -1,12 +1,13 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { callEndpointTool, hub, provider, type HookTransport } from '@leyyo/core';
+import { Output, callEndpointTool, hub, provider, type HookTransport } from '@leyyo/core';
 import { Get } from '@leyyo/common-http';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Controller({ path: '/orders' })
 class OrderController {
   @Get()
+  @Output('number[]')
   list(): number[] {
     return [1];
   }
@@ -35,8 +36,8 @@ afterEach(async () => {
   provider.$testClear('http-server');
 });
 
-describe('[5.1] call endpoints', () => {
-  test('[5.1.1] a mounted route is declared, and observed at its first call only', async () => {
+describe('call endpoints', () => {
+  test('[server-t125] a mounted route is declared, and observed at its first call only', async () => {
     const sent = central();
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     httpServer.mount({ controllers: [OrderController] });
@@ -58,7 +59,7 @@ describe('[5.1] call endpoints', () => {
     );
   });
 
-  test('[5.1.2] a route added with addRoute is reported the same way', async () => {
+  test('[server-t126] a route added with addRoute is reported the same way', async () => {
     const sent = central();
     const memory = MemoryHttpProvider.create().attach();
     httpServer.addRoute({

@@ -42,6 +42,9 @@ const STATUSES: readonly number[] = [301, 302, 303, 307, 308];
 // eslint-disable-next-line no-control-regex -- control characters are what this rejects
 const CONTROL_OR_SPACE = /[\u0000-\u0020\u007f-\u009f]|\s/u;
 
+/** Characters above U+007E, which an address sends percent-encoded. */
+const NON_ASCII = /[\u007f-\u{10ffff}]+/gu;
+
 /** The methods after which a redirect is 302; any other is 303 (See Other). */
 const SAFE = ['GET', 'HEAD'];
 
@@ -63,7 +66,26 @@ class HttpRedirectImpl implements HttpRedirect {
     const status =
       options.status ?? (SAFE.includes(ctx.find(HTTP_REQUEST)?.method ?? 'GET') ? 302 : 303);
     control.setStatus(status);
-    control.setHeader('Location', location);
+    control.setHeader('Location', this._encode(location, options));
+  }
+
+  /**
+   * The address with every character above U+007E percent-encoded as UTF-8 (`/şehir` →
+   * `/%C5%9Fehir`), the escapes it has kept as they are: Node.js refuses a header with a
+   * character above U+00FF, and one between U+0080 and U+00FF would be sent as Latin-1, which no
+   * browser reads as the address meant. A host is encoded too; URL parsers decode it before IDNA.
+   * @see RFC 3986 2.1
+   * @see RFC 3987 3.1
+   * @throws {DeveloperError} `leyyo.http.redirect.invalid-location` for an address with a lone
+   * surrogate, which has no UTF-8 form.
+   */
+  private _encode(location: string, options: RedirectOptions): string {
+    try {
+      return location.replace(NON_ASCII, (text) => encodeURIComponent(text));
+    } catch {
+      // A lone surrogate (URIError): the address has no UTF-8 form.
+      throw this._invalid(location, options);
+    }
   }
 
   /**
@@ -81,18 +103,22 @@ class HttpRedirectImpl implements HttpRedirect {
       (isLocal || (options.isExternal === true && isUrl)) &&
       (options.status === undefined || STATUSES.includes(options.status));
     if (!isValid) {
-      throw new DeveloperError(
-        'leyyo.http.redirect.invalid-location',
-        `A redirect goes to a path of this site, or to an http(s) address with isExternal, not '${location}'`,
-        {
-          location,
-          status: options.status,
-          isExternal: options.isExternal === true,
-          hint: 'An address made from the input could lead the user to another site (an open redirect); only a path of this site (/orders/7) goes by default. The status is 301, 302, 303, 307 or 308.',
-          fix: "Redirect to a path ('/orders/7'), or allow another site on purpose: @Redirect('https://pay.example.com', { isExternal: true }).",
-        },
-      );
+      throw this._invalid(location, options);
     }
+  }
+
+  private _invalid(location: string, options: RedirectOptions): DeveloperError {
+    return new DeveloperError(
+      'leyyo.http.redirect.invalid-location',
+      `A redirect goes to a path of this site, or to an http(s) address with isExternal, not '${location}'`,
+      {
+        location,
+        status: options.status,
+        isExternal: options.isExternal === true,
+        hint: 'An address made from the input could lead the user to another site (an open redirect); only a path of this site (/orders/7) goes by default. The status is 301, 302, 303, 307 or 308.',
+        fix: "Redirect to a path ('/orders/7'), or allow another site on purpose: @Redirect('https://pay.example.com', { isExternal: true }).",
+      },
+    );
   }
 }
 

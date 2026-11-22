@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { config, Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
+import { Output, config, Fqn, Input, provider, systemInfo, type ErrorResponse } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
 import {
@@ -18,11 +18,13 @@ import { OrderIdDto, memoryServer } from './fixtures.ts';
 class OrderController {
   @Get('/:orderId')
   @Input(OrderIdDto)
+  @Output('number')
   one(input: OrderIdDto): number {
     return input.orderId;
   }
 
   @Get()
+  @Output('number[]')
   list(): number[] {
     return [1];
   }
@@ -32,6 +34,7 @@ class OrderController {
 @Controller({ path: '/probes' })
 class ProbeController {
   @Get('/live')
+  @Output('string')
   live(): string {
     return 'UP';
   }
@@ -50,8 +53,8 @@ afterEach(() => {
   config.$testReset();
 });
 
-describe('[4.1] maintenance', () => {
-  test('[4.1.1] a route that is off answers 503 with the reason, the end and Retry-After', async () => {
+describe('maintenance', () => {
+  test('[server-t241] a route that is off answers 503 with the reason, the end and Retry-After', async () => {
     const memory = server();
     const until = new Date(Date.now() + 60_000).toISOString();
     off({ method: 'GET', path: '/orders-api/orders/:orderId', reason: 'migration', until });
@@ -67,7 +70,7 @@ describe('[4.1] maintenance', () => {
     assert.equal((await memory.inject({ method: 'GET', path: '/orders-api/orders' })).status, 200);
   });
 
-  test('[4.1.2] a controller is off as a whole; Leyyo routes never are', async () => {
+  test('[server-t242] a controller is off as a whole; Leyyo routes never are', async () => {
     const memory = server();
     off({ controller: 'test.maintenance.OrderController' });
     assert.equal((await memory.inject({ method: 'GET', path: '/orders-api/orders' })).status, 503);
@@ -76,7 +79,7 @@ describe('[4.1] maintenance', () => {
     assert.equal(probe.status, 200);
   });
 
-  test('[4.1.3] off lifts what it covers; a passed end lifts it by itself', async () => {
+  test('[server-t243] off lifts what it covers; a passed end lifts it by itself', async () => {
     const memory = server();
     off({ method: 'GET', path: '/orders-api/orders' });
     off({ path: '/orders-api/orders/:orderId', until: new Date(Date.now() - 1000).toISOString() });
@@ -89,7 +92,7 @@ describe('[4.1] maintenance', () => {
     assert.equal((await memory.inject({ method: 'GET', path: '/orders-api/orders' })).status, 200);
   });
 
-  test('[4.1.4] a command for another service or pod, or with a wrong shape, is skipped', () => {
+  test('[server-t244] a command for another service or pod, or with a wrong shape, is skipped', () => {
     off({ service: `${systemInfo.serviceName ?? 'x'}-other` });
     off({ pod: `${systemInfo.hostname}-other` });
     httpMaintenance.$testApply('on', { until: 'not a time' });
@@ -97,7 +100,7 @@ describe('[4.1] maintenance', () => {
     assert.equal(httpMaintenance.commands.length, 0);
   });
 
-  test('[4.1.5] commands are bounded: passed ones are dropped, the oldest go past the cap, a big page is refused', () => {
+  test('[server-t245] commands are bounded: passed ones are dropped, the oldest go past the cap, a big page is refused', () => {
     const past = new Date(Date.now() - 1_000).toISOString();
     off({ path: '/orders-api/orders', until: past });
     off({ path: '/orders-api/orders/:orderId' });
@@ -115,7 +118,7 @@ describe('[4.1] maintenance', () => {
     );
   });
 
-  test('[4.1.6] SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB turns the hub commands on; the HTTP_ key is its older alias', () => {
+  test('[server-t246] SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB turns the hub commands on; the HTTP_ key is its older alias', () => {
     for (const key of [
       'SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB',
       'HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB',

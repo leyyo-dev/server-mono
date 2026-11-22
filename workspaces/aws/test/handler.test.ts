@@ -28,8 +28,8 @@ afterAll(async () => {
   await lifecycle.stop();
 });
 
-describe('[2.1] the Lambda handler', () => {
-  test('[2.1.1] starts the application on the first call only, then answers REST API events', async () => {
+describe('the Lambda handler', () => {
+  test('[server-t74] starts the application on the first call only, then answers REST API events', async () => {
     const start = vi.spyOn(lifecycle, 'start');
     const [first, second] = await Promise.all([
       handler(rest({ queryStringParameters: { word: 'a' } }), { awsRequestId: 'req-1' }),
@@ -46,7 +46,7 @@ describe('[2.1] the Lambda handler', () => {
     assert.equal(routesOf(EchoController)[0]?.method, 'GET');
   });
 
-  test('[2.1.2] answers ALB events with a status text, decoded query and multi-value headers', async () => {
+  test('[server-t75] answers ALB events with a status text, decoded query and multi-value headers', async () => {
     const result = await handler(
       rest({
         multiValueQueryStringParameters: { word: ['caf%C3%A9'] },
@@ -63,7 +63,7 @@ describe('[2.1] the Lambda handler', () => {
     testMatch.like(missing, { statusCode: 404, statusDescription: '404 Not Found' });
   });
 
-  test('[2.1.3] sends each cookie on its own: multi-value headers for REST and ALB, the last one without them', async () => {
+  test('[server-t76] sends each cookie on its own: multi-value headers for REST and ALB, the last one without them', async () => {
     const restResult = await handler(rest({ queryStringParameters: { word: 'cookies' } }));
     assert.equal(restResult.headers, undefined);
     testMatch.same(restResult.multiValueHeaders?.['Set-Cookie'], ['a=1', 'b=2']);
@@ -85,7 +85,7 @@ describe('[2.1] the Lambda handler', () => {
     assert.equal(single.headers?.['Set-Cookie'], 'b=2');
   });
 
-  test('[2.1.4] an ALB query with malformed percent-encoding is 400, not 500', async () => {
+  test('[server-t77] an ALB query with malformed percent-encoding is 400, not 500', async () => {
     const result = await handler(
       rest({
         queryStringParameters: { word: '%E0%A4%A' },

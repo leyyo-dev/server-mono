@@ -39,12 +39,23 @@ interface CheckedRoute {
   readonly where: string;
   /** The source of every field of the input; `undefined` when they could not be worked out. */
   readonly sources: readonly FieldSource[] | undefined;
+  /**
+   * The name of the input type whose fields have sources (a DTO class, or a recorded interface);
+   * `undefined` for an input without fields.
+   */
+  readonly inputName?: string;
   /** The error of `sourcesOf`: a `@Path` field whose `:param` the path lacks. */
   readonly sourceError?: DeveloperError;
 }
 
 /** The environments where a route without security is closed; elsewhere it is a warning. */
 const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
+
+/**
+ * A path part that is a whole parameter: `:` and a name of letters, digits and `_`, the form every
+ * provider reads alike (server-39).
+ */
+const WHOLE_PARAM = /^:[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Methods whose requests carry no body: `fetch` sends none with `GET`, proxies drop it. */
 const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
@@ -122,7 +133,7 @@ export interface ConflictingRoute {
 class RouteChecksImpl implements RouteChecks {
   problemsOf(checked: CheckedRoute): RouteProblem[] {
     const problems: RouteProblem[] = [];
-    const { route, fullPath, where, sources, sourceError } = checked;
+    const { route, fullPath, where, sources, sourceError, inputName } = checked;
     const shown = `${route.method} ${fullPath}`;
     if (sourceError !== undefined) {
       const field = String(sourceError.params['field']);
@@ -136,6 +147,23 @@ class RouteChecksImpl implements RouteChecks {
           target: where,
           hint: 'A @Path field is read from a parameter of the route path with the same name; this path has none, so the value would always be undefined.',
           fix: `Add :${field} to the path of ${where}, or move the field to the query or the body (@Query, @Body).`,
+        },
+      });
+    }
+    const partial = route.path
+      .split('/')
+      .filter((segment) => segment.includes(':') && !WHOLE_PARAM.test(segment));
+    if (partial.length > 0) {
+      problems.push({
+        key: 'leyyo.server.route.param.partial',
+        code: 'leyyo.http.partial-path-param',
+        message: `${shown} of ${where} has a path parameter that is not a whole part of the path: ${partial.join(', ')}`,
+        params: {
+          route: shown,
+          parts: partial,
+          target: where,
+          hint: 'A :param is a whole part of the path with a name of letters, digits and _. Providers read :name.ext or :from-:to otherwise (one parameter name.ext on the own router, name and a fixed .ext on Express and Fastify), so the route would answer differently on each.',
+          fix: `Make the parameter a part of its own (/files/:fileName, the extension in the value), or name it with letters and digits only.`,
         },
       });
     }
@@ -154,20 +182,20 @@ class RouteChecksImpl implements RouteChecks {
         },
       });
     }
-    if (route.inputClass !== undefined && sources !== undefined) {
+    if (inputName !== undefined && sources !== undefined) {
       const read = new Set(sources.filter((s) => s.source === 'path').map((s) => s.key));
       const unread = [...new Set(route.params)].filter((name) => !read.has(name));
       if (unread.length > 0) {
         problems.push({
           key: 'leyyo.server.route.param.unread',
           code: 'leyyo.http.unread-path-param',
-          message: `${shown} of ${where} has :${unread.join(', :')}, but no field of ${route.inputClass.name} reads it`,
+          message: `${shown} of ${where} has :${unread.join(', :')}, but no field of ${inputName} reads it`,
           params: {
             route: shown,
             params: unread,
             target: where,
             hint: 'A :param of the path is read by the input field of the same name; without one the value of that part of the path is lost (a field such as id for :categoryId stays undefined).',
-            fix: `Name a field of ${route.inputClass.name} after it (${unread.map((n) => n).join(', ')}), or rename the :param after the field.`,
+            fix: `Name a field of ${inputName} after it (${unread.map((n) => n).join(', ')}), or rename the :param after the field.`,
           },
         });
       }

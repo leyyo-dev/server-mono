@@ -8,8 +8,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[10.1] the Node.js version of a function platform', () => {
-  test('[10.1.1] Node.js 26 and later pass without a warning', () => {
+describe('the Node.js version of a function platform', () => {
+  test('[server-t247] Node.js 26 and later pass without a warning', () => {
     const warned = vi.spyOn(developerWarnings, 'warn');
     assert.equal(nodeRuntime.check('aws-lambda', '26.0.0'), true);
     assert.equal(nodeRuntime.check('aws-lambda', 'v27.1.0'), true);
@@ -17,7 +17,7 @@ describe('[10.1] the Node.js version of a function platform', () => {
     assert.equal(warned.mock.calls.length, 0);
   });
 
-  test('[10.1.2] an older one is warned of once, with the platform and what it offers', () => {
+  test('[server-t248] an older one is warned of once, with the platform and what it offers', () => {
     const warned = vi.spyOn(developerWarnings, 'warn');
     assert.equal(nodeRuntime.check('google-functions', '24.11.0'), false);
     assert.equal(nodeRuntime.check('google-functions', '24.11.0'), false);
@@ -29,7 +29,7 @@ describe('[10.1] the Node.js version of a function platform', () => {
     assert.equal(params?.['required'], '>=26');
   });
 
-  test('[10.1.3] a platform without advice of its own gets the general one', () => {
+  test('[server-t249] a platform without advice of its own gets the general one', () => {
     const warned = vi.spyOn(developerWarnings, 'warn');
     nodeRuntime.check('some-functions', '22.0.0');
     assert.match(String(warned.mock.calls[0]?.[2]?.['fix']), /node:26/);

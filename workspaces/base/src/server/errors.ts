@@ -10,10 +10,11 @@ export interface ErrorReplyOptions {
   /** The filters of the route and its controller, asked before the application's. */
   readonly filters?: readonly HttpErrorFilter[];
   /**
-   * `false` answers the standard body without asking a filter: an error event of a stream whose
-   * status and headers are gone already.
+   * The error ends a stream that is answering already (the `error` event of server-sent events):
+   * the filters are asked as for any error (`HttpErrorCase.isStreamEvent`), but only the body of
+   * their reply is sent; its status and headers are gone already (server-315).
    */
-  readonly isFiltered?: boolean;
+  readonly isStreamEvent?: boolean;
 }
 
 /** A status text holds visible ASCII and spaces only; anything else is never written. */
@@ -42,14 +43,12 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
     },
     result.error,
   );
-  if (options.isFiltered === false) {
-    return standard;
-  }
   const errorCase: HttpErrorCase = {
     error: result.error,
     standard,
     body: result.body,
     ...(options.request === undefined ? {} : { request: options.request }),
+    ...(options.isStreamEvent === true ? { isStreamEvent: true } : {}),
   };
   return httpErrorFilters.answer(errorCase, options.filters) ?? standard;
 }

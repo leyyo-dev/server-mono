@@ -39,7 +39,9 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
+  ClientGoneError,
   Controller,
+  HTTP_REQUEST,
   HTTP_RESPONSE,
   httpRedirect,
   httpServer,
@@ -82,6 +84,26 @@ class AvatarDto {
   @Upload({ maxSizeBytes: 10, types: ['image/png'] })
   @Field('leyyo.http.HttpFile')
   image!: HttpFile;
+}
+
+/** What the avatar route answers: the file's size and text, and the caption. */
+class AvatarReplyDto {
+  @Field('leyyo.core.Integer') size!: number;
+  @Field('string') caption!: string;
+  @Field('string') text!: string;
+}
+
+/** What the notes route answers. */
+class NoteReplyDto {
+  @Field('leyyo.core.Integer') orderId!: number;
+  @Field('string') text!: string;
+  @Field('string | undefined') theme?: string;
+}
+
+/** What the scan route answers: the size of the body and whether it came as bytes. */
+class ScanReplyDto {
+  @Field('number') size!: number;
+  @Field('boolean') isBytes!: boolean;
 }
 
 class NoteDto {
@@ -129,6 +151,7 @@ class SuiteApi {
 
   @Post('/:orderId/avatar')
   @Input(AvatarDto)
+  @Output(AvatarReplyDto)
   @Status(202)
   avatar(input: AvatarDto): Promise<{ size: number; caption: string; text: string }> {
     return contract(input);
@@ -136,12 +159,15 @@ class SuiteApi {
 
   @Get('/:orderId/label')
   @Input(OrderIdDto)
+  // Open on purpose: the handler's mistake (an object where text is promised) must reach the writer.
+  @Output('unknown')
   label(input: OrderIdDto): Promise<string> {
     return contract(input);
   }
 
   @Post('/:orderId/notes')
   @Input(NoteDto)
+  @Output(NoteReplyDto)
   @Status(200)
   note(input: NoteDto): Promise<{ orderId: number; text: string; theme: string | undefined }> {
     return contract(input);
@@ -177,10 +203,12 @@ class SuiteLateApi {
 /** The raw body, the redirect and the refused header, apart from `SuiteApi` as well. */
 @HttpApi('/orders')
 class SuiteMoreApi {
-  // Without @Input the handler gets the request: a body of an unknown type as its bytes.
+  // An input of any type takes the body as it is: a body of an unknown media type as its bytes.
   @Post('/scan')
+  @Input('unknown')
+  @Output(ScanReplyDto)
   @Status(200)
-  scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
+  scan(input: unknown): Promise<{ size: number; isBytes: boolean }> {
     return contract(input);
   }
 
@@ -193,10 +221,24 @@ class SuiteMoreApi {
 
   @Get('/:orderId/tag')
   @Input(OrderIdDto)
+  @Output('string')
   tag(input: OrderIdDto): Promise<string> {
     return contract(input);
   }
+
+  @Get('/:orderId/wait')
+  @Input(OrderIdDto)
+  @Output('string')
+  wait(input: OrderIdDto): Promise<string> {
+    return contract(input);
+  }
 }
+
+/**
+ * The abort of the waiting route: its reason once the client left, and whether `ctx.signal`
+ * followed it (`undefined` with a core whose context has no signal).
+ */
+const waiting: { reason?: unknown; isContextAborted?: boolean | undefined } = {};
 
 /** Whether the endless stream of the suite was stopped (`return()`) after its client left. */
 const endless = { isStopped: false };
@@ -344,17 +386,39 @@ class SuiteLateController extends SuiteLateApi {
 
 @Controller()
 class SuiteMoreController extends SuiteMoreApi {
-  override scan(input: { readonly body: unknown }): Promise<{ size: number; isBytes: boolean }> {
-    const isBytes = input.body instanceof Uint8Array;
-    return Promise.resolve({ size: isBytes ? input.body.length : -1, isBytes });
+  override scan(input: unknown): Promise<{ size: number; isBytes: boolean }> {
+    const isBytes = input instanceof Uint8Array;
+    return Promise.resolve({ size: isBytes ? input.length : -1, isBytes });
   }
 
   /** Sends the browser to the order after paying; the order it answers is never sent. */
   override pay(input: OrderIdDto, ctx?: HandlerContext): Promise<OrderDto> {
     if (ctx !== undefined) {
-      httpRedirect.to(ctx, `/suite/orders/${String(input.orderId)}`);
+      // 8 goes to an address with characters above U+00FF, which Node.js refuses unencoded.
+      httpRedirect.to(
+        ctx,
+        input.orderId === 8
+          ? '/suite/şehir/İstanbul?q=ü&r=%20x#ğ'
+          : `/suite/orders/${String(input.orderId)}`,
+      );
     }
     return Promise.resolve(Object.assign(new OrderDto(), { id: input.orderId, title: 'paid' }));
+  }
+
+  /** Waits until the client leaves (its request's signal aborts), at most 5 s. */
+  override wait(_input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
+    const signal = ctx?.find(HTTP_REQUEST)?.signal;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        resolve('waited');
+      }, 5_000);
+      signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        waiting.reason = signal.reason;
+        waiting.isContextAborted = (ctx as { signal?: AbortSignal } | undefined)?.signal?.aborted;
+        resolve('gone');
+      });
+    });
   }
 
   /** A header Node refuses to write: a line break (1) or a character above U+00FF (2). */
@@ -383,18 +447,21 @@ class PartViewDto {
 class SuiteParamPartController {
   @Get('/:partId')
   @Input(PartDto)
+  @Output('string')
   one(input: PartDto): string {
     return `part ${input.partId}`;
   }
 
   @Get('/:partId/stock')
   @Input(PartDto)
+  @Output('string')
   stock(input: PartDto): string {
     return `stock of ${input.partId}`;
   }
 
   @Get('/:partId/:view')
   @Input(PartViewDto)
+  @Output('string')
   view(input: PartViewDto): string {
     return `${input.view} of ${input.partId}`;
   }
@@ -404,11 +471,13 @@ class SuiteParamPartController {
 @Controller({ path: '/parts' })
 class SuiteFixedPartController {
   @Get('/all')
+  @Output('string')
   all(): string {
     return 'all parts';
   }
 
   @Get('/all/stock')
+  @Output('string')
   allStock(): string {
     return 'stock of all parts';
   }
@@ -461,17 +530,15 @@ export interface SuiteOptions {
 }
 
 /**
- * Runs the shared tests as file `file` of the provider's tests: over the network with `fetch`,
- * or through `send` for providers without a port.
+ * Runs the shared tests: over the network with `fetch`, or through `send` for providers without a
+ * port. `_file`, the number of the test file, is kept for the callers.
  */
 export function serverSuite(
-  file: number,
+  _file: number,
   attach: (http: HttpServerOptions) => HttpServerProvider,
   send?: SuiteSender,
   options: SuiteOptions = {},
 ): void {
-  const id = (suite: number, test?: number): string =>
-    `[${String(file)}.${String(suite)}${test === undefined ? '' : `.${String(test)}`}]`;
   /**
    * An answer of fetch with its body read at once, so its connection goes back to the client's
    * pool: a body never read keeps the connection of undici (Node's fetch) busy, and a later call
@@ -555,8 +622,8 @@ export function serverSuite(
   });
 
   // Runs before [x.1], whose last tests close the server.
-  describe(`${id(2)} route matching`, () => {
-    test(`${id(2, 1)} the most specific route answers, whatever the order the routes were mounted in`, async () => {
+  describe(`route matching`, () => {
+    test(`[server-t83] the most specific route answers, whatever the order the routes were mounted in`, async () => {
       for (const [path, answer] of ROUTE_TABLE) {
         const res = await call(path);
         assert.equal(res.status, 200, path);
@@ -565,8 +632,8 @@ export function serverSuite(
     });
   });
 
-  describe(`${id(1)} HTTP server provider`, () => {
-    test(`${id(1, 1)} reads path and query; a list is the items and pagination envelope`, async () => {
+  describe(`HTTP server provider`, () => {
+    test(`[server-t84] reads path and query; a list is the items and pagination envelope`, async () => {
       const one = await call('/orders/7');
       assert.equal(one.status, 200);
       assert.ok(one.headers.get('content-type')?.includes('application/json'));
@@ -583,7 +650,7 @@ export function serverSuite(
       assert.equal(list.headers.get('result-offset'), null);
     });
 
-    test(`${id(1, 2)} reads a JSON body and headers; statuses and response headers follow the handler`, async () => {
+    test(`[server-t85] reads a JSON body and headers; statuses and response headers follow the handler`, async () => {
       const created = await call('/orders', {
         method: 'POST',
         headers: {
@@ -602,7 +669,7 @@ export function serverSuite(
       assert.equal(await removed.text(), '');
     });
 
-    test(`${id(1, 3)} errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
+    test(`[server-t86] errors share one body: handler errors, unknown routes, bad and large bodies`, async () => {
       const locked = await call('/orders/13');
       assert.equal(locked.status, 409);
       const lockedBody = (await locked.json()) as Record<string, unknown>;
@@ -638,7 +705,7 @@ export function serverSuite(
       });
     });
 
-    test(`${id(1, 4)} takes multipart uploads with their form fields; limits are checked`, async () => {
+    test(`[server-t87] takes multipart uploads with their form fields; limits are checked`, async () => {
       const send = (content: string, type: string) => {
         const form = new FormData();
         form.append('caption', 'front');
@@ -652,7 +719,7 @@ export function serverSuite(
       assert.equal((await send('txt', 'text/plain')).status, 422);
     });
 
-    test(`${id(1, 5)} answers text as it is when the handler sets its media type`, async () => {
+    test(`[server-t88] answers text as it is when the handler sets its media type`, async () => {
       const text = await call('/orders/7/label');
       assert.equal(text.status, 200);
       assert.ok(text.headers.get('content-type')?.includes('text/plain'));
@@ -663,7 +730,7 @@ export function serverSuite(
       assert.ok(wrong.headers.get('content-type')?.includes('application/json'));
     });
 
-    test(`${id(1, 6)} reads and writes the correlation id under the configured header; off writes none`, async () => {
+    test(`[server-t89] reads and writes the correlation id under the configured header; off writes none`, async () => {
       try {
         correlation.configure({ header: 'Request-Id' });
         const renamed = await call('/orders/2', { headers: { 'request-id': 'suite-2' } });
@@ -679,7 +746,7 @@ export function serverSuite(
       }
     });
 
-    test(`${id(1, 7)} reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
+    test(`[server-t90] reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
       const noted = await call('/orders/4/notes', {
         method: 'POST',
         headers: {
@@ -702,7 +769,7 @@ export function serverSuite(
       assert.equal(large.status, 413);
     });
 
-    test(`${id(1, 8)} answers CORS preflights and writes CORS and security headers on every answer`, async () => {
+    test(`[server-t91] answers CORS preflights and writes CORS and security headers on every answer`, async () => {
       const preflight = await call('/orders/2', {
         method: 'OPTIONS',
         headers: {
@@ -735,7 +802,7 @@ export function serverSuite(
       assert.equal(missing.headers.get('x-frame-options'), 'SAMEORIGIN');
     });
 
-    test(`${id(1, 10)} streams the items of an async iterable as NDJSON or as server-sent events`, async () => {
+    test(`[server-t92] streams the items of an async iterable as NDJSON or as server-sent events`, async () => {
       const ndjson = await call('/orders/7/events');
       assert.equal(ndjson.status, 200);
       assert.ok(ndjson.headers.get('content-type')?.includes('application/x-ndjson'));
@@ -751,7 +818,7 @@ export function serverSuite(
       assert.ok(own.headers.get('content-type')?.includes('text/event-stream'));
     });
 
-    test(`${id(1, 14)} an event stream route answers SSE with ids, its event name, retry and keep-alives`, async () => {
+    test(`[server-t93] an event stream route answers SSE with ids, its event name, retry and keep-alives`, async () => {
       const feed = await call('/orders/7/feed');
       assert.ok(feed.headers.get('content-type')?.includes('text/event-stream'));
       const text = await feed.text();
@@ -768,7 +835,7 @@ export function serverSuite(
       assert.ok(rest.includes('id: 2\n'));
     });
 
-    test(`${id(1, 11)} a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {
+    test(`[server-t94] a failing stream ends with an error event (SSE) or a broken answer (NDJSON)`, async () => {
       const sse = await call('/orders/13/events', { headers: { accept: 'text/event-stream' } });
       const text = await sse.text();
       assert.ok(text.includes('data: {"id":1,"title":"event 1"}\n\n'));
@@ -784,7 +851,7 @@ export function serverSuite(
       await assert.rejects(ndjson.text());
     });
 
-    test(`${id(1, 12)} stops the handler's stream when the client goes away`, async () => {
+    test(`[server-t95] stops the handler's stream when the client goes away`, async () => {
       if (send !== undefined) {
         // Buffering platforms read every item; an endless stream has no place there.
         return;
@@ -802,7 +869,7 @@ export function serverSuite(
       );
     });
 
-    test(`${id(1, 9)} hands upgrades on by path when it can; other paths get 404`, async () => {
+    test(`[server-t96] hands upgrades on by path when it can; other paths get 404`, async () => {
       const upgrade = {
         path: '/suite/echo',
         handle: (_request: unknown, socket: { end(text: string): void }) => {
@@ -831,7 +898,7 @@ export function serverSuite(
       assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 
-    test(`${id(1, 41)} an upgrade handler that throws fails that upgrade with 500, never the process`, async () => {
+    test(`[server-t97] an upgrade handler that throws fails that upgrade with 500, never the process`, async () => {
       if (!server.canUpgrade) {
         return;
       }
@@ -845,7 +912,7 @@ export function serverSuite(
       assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 
-    test(`${id(1, 13)} a body of an unknown media type reaches the handler as its bytes`, async () => {
+    test(`[server-t98] a body of an unknown media type reaches the handler as its bytes`, async () => {
       const scanned = await call('/orders/scan', {
         method: 'POST',
         headers: { 'content-type': 'application/grpc-web+proto' },
@@ -855,7 +922,7 @@ export function serverSuite(
       testMatch.same(await scanned.json(), { size: 8, isBytes: true });
     });
 
-    test(`${id(1, 15)} picks the version of a route by the media types and names it in the answer`, async () => {
+    test(`[server-t99] picks the version of a route by the media types and names it in the answer`, async () => {
       const send = (headers: Record<string, string>): Promise<Response> =>
         call('/orders', { method: 'POST', headers, body: JSON.stringify({ title: 'v' }) });
       const one = await send({ 'content-type': 'application/json' });
@@ -880,14 +947,58 @@ export function serverSuite(
       assert.equal(unacceptable.status, 406);
     });
 
-    test(`${id(1, 16)} a redirect answers its status and Location without a body`, async () => {
+    test(`[server-t100] a redirect answers its status and Location without a body`, async () => {
       const paid = await call('/orders/7/pay', { method: 'POST', redirect: 'manual' });
       assert.equal(paid.status, 303);
       assert.equal(paid.headers.get('location'), '/suite/orders/7');
       assert.equal(await paid.text(), '');
     });
 
-    test(`${id(1, 17)} serves static files with their type, caching, ETag and 304`, async () => {
+    test(`[server-t325] a redirect to an address with characters above U+007E sends them percent-encoded as UTF-8`, async () => {
+      const paid = await call('/orders/8/pay', { method: 'POST', redirect: 'manual' });
+      assert.equal(paid.status, 303);
+      assert.equal(
+        paid.headers.get('location'),
+        '/suite/%C5%9Fehir/%C4%B0stanbul?q=%C3%BC&r=%20x#%C4%9F',
+      );
+    });
+
+    test(`[server-t326] a path with routes of other methods answers 405 with Allow, OPTIONS 204 with Allow, HEAD the GET route without a body`, async () => {
+      const refused = await call('/orders', { method: 'PUT' });
+      assert.equal(refused.status, 405);
+      assert.equal(refused.headers.get('allow'), 'GET, HEAD, POST, OPTIONS');
+      testMatch.like(await refused.json(), { name: 'leyyo.core.MethodNotAllowedError' });
+      const options = await call('/orders/7', { method: 'OPTIONS' });
+      assert.equal(options.status, 204);
+      assert.equal(options.headers.get('allow'), 'GET, HEAD, DELETE, OPTIONS');
+      const head = await call('/orders/7', { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.ok(head.headers.get('content-type')?.includes('application/json'));
+      assert.equal(await head.text(), '');
+      // A path without any route stays 404.
+      assert.equal((await call('/nothing-here', { method: 'PUT' })).status, 404);
+    });
+
+    test(`[server-t327] the request's signal aborts with ClientGoneError when the client leaves before the answer`, async () => {
+      if (send !== undefined) {
+        // A function platform has no connection of its own to watch.
+        return;
+      }
+      const abort = new AbortController();
+      const asked = fetch(`${origin}/suite/orders/7/wait`, { signal: abort.signal });
+      await testTool.settle(50);
+      abort.abort();
+      await assert.rejects(asked);
+      await vi.waitFor(
+        () => {
+          assert.ok(waiting.reason instanceof ClientGoneError);
+          assert.notEqual(waiting.isContextAborted, false);
+        },
+        { timeout: 1000, interval: 10 },
+      );
+    });
+
+    test(`[server-t101] serves static files with their type, caching, ETag and 304`, async () => {
       const css = await call('/static/app.css', { headers: { origin: APP } });
       assert.equal(css.status, 200);
       assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
@@ -914,7 +1025,7 @@ export function serverSuite(
       assert.equal(await head.text(), '');
     });
 
-    test(`${id(1, 18)} answers ranges of a static file (206, 416); If-Range of another version gets it all`, async () => {
+    test(`[server-t102] answers ranges of a static file (206, 416); If-Range of another version gets it all`, async () => {
       const part = await call('/static/docs/guide.txt', { headers: { range: 'bytes=2-5' } });
       assert.equal(part.status, 206);
       assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
@@ -935,7 +1046,7 @@ export function serverSuite(
       assert.equal(await stale.text(), '0123456789');
     });
 
-    test(`${id(1, 19)} never lists a folder, leaves the folder, shows a hidden file or takes a POST`, async () => {
+    test(`[server-t103] never lists a folder, leaves the folder, shows a hidden file or takes a POST`, async () => {
       for (const missing of [
         '/static/sub',
         '/static/sub/',
@@ -953,13 +1064,13 @@ export function serverSuite(
       assert.equal((await call('/static/app.css', { method: 'POST' })).status, 404);
     });
 
-    test(`${id(1, 20)} a path parameter that is not valid percent-encoding answers 400`, async () => {
+    test(`[server-t104] a path parameter that is not valid percent-encoding answers 400`, async () => {
       const bad = await call('/orders/%E0%A4%A');
       assert.equal(bad.status, 400);
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 21)} a 404 never repeats the query of the request`, async () => {
+    test(`[server-t105] a 404 never repeats the query of the request`, async () => {
       const missing = await call('/nothing?token=s3cret');
       assert.equal(missing.status, 404);
       const text = await missing.text();
@@ -967,7 +1078,7 @@ export function serverSuite(
       assert.ok(!text.includes('s3cret'));
     });
 
-    test(`${id(1, 22)} the fields of a multipart form count against bodyLimitBytes`, async () => {
+    test(`[server-t106] the fields of a multipart form count against bodyLimitBytes`, async () => {
       const form = new FormData();
       form.append('caption', 'x'.repeat(300));
       form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
@@ -975,7 +1086,7 @@ export function serverSuite(
       assert.equal(large.status, 413);
     });
 
-    test(`${id(1, 23)} a header Node refuses to write answers 500, and the server goes on`, async () => {
+    test(`[server-t107] a header Node refuses to write answers 500, and the server goes on`, async () => {
       if (send !== undefined) {
         // A platform writes no headers itself.
         return;
@@ -991,7 +1102,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 24)} a request target that is not a URL answers 400, and the server goes on`, async () => {
+    test(`[server-t108] a request target that is not a URL answers 400, and the server goes on`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -1009,7 +1120,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 25)} a client that leaves mid-upload never stops the server`, async () => {
+    test(`[server-t109] a client that leaves mid-upload never stops the server`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -1033,7 +1144,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 26)} a static file that cannot be read answers 500`, async () => {
+    test(`[server-t110] a static file that cannot be read answers 500`, async () => {
       if (send !== undefined || process.getuid?.() === 0) {
         // Root reads any file.
         return;
@@ -1043,7 +1154,7 @@ export function serverSuite(
       assert.equal((await call('/static/app.css')).status, 200);
     });
 
-    test(`${id(1, 28)} a client that resets a refused upgrade never stops the server`, async () => {
+    test(`[server-t111] a client that resets a refused upgrade never stops the server`, async () => {
       if (send !== undefined || !server.canUpgrade) {
         return;
       }
@@ -1058,7 +1169,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 29)} the files of a multipart form together count against uploadLimitBytes`, async () => {
+    test(`[server-t112] the files of a multipart form together count against uploadLimitBytes`, async () => {
       const form = new FormData();
       form.append('caption', 'front');
       form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
@@ -1071,7 +1182,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 30)} a multipart form with more parts than the limit answers 413`, async () => {
+    test(`[server-t113] a multipart form with more parts than the limit answers 413`, async () => {
       const form = new FormData();
       for (let index = 0; index < 1001; index++) {
         form.append('f', new Blob([]), 'e.bin');
@@ -1081,7 +1192,7 @@ export function serverSuite(
       testMatch.like(await many.json(), { name: 'leyyo.http.TooManyPartsError' });
     });
 
-    test(`${id(1, 31)} a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
+    test(`[server-t114] a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
       if (send !== undefined) {
         // A function platform hands the whole body over before the route is known.
         return;
@@ -1096,7 +1207,7 @@ export function serverSuite(
       assert.equal((await call('/orders/4/notes', { method: 'POST', body: small })).status, 200);
     });
 
-    test(`${id(1, 32)} an unreadable path answers the standard error with the security headers, never a stack`, async () => {
+    test(`[server-t115] an unreadable path answers the standard error with the security headers, never a stack`, async () => {
       const bad = await call('/orders/%E0%A4%A', { headers: { origin: APP } });
       assert.equal(bad.status, 400);
       if (options.isPathRefusedByPlatform === true) {
@@ -1110,7 +1221,7 @@ export function serverSuite(
       testMatch.like(JSON.parse(text), { name: 'leyyo.http.InvalidPathError' });
     });
 
-    test(`${id(1, 33)} a target with empty, dot or backslash segments answers 400, upgrades too`, async () => {
+    test(`[server-t116] a target with empty, dot or backslash segments answers 400, upgrades too`, async () => {
       if (send !== undefined) {
         // A URL of the Fetch API resolves these before the platform sees them.
         return;
@@ -1139,7 +1250,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 34)} a stream whose client left before it was written is stopped`, async () => {
+    test(`[server-t117] a stream whose client left before it was written is stopped`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -1181,7 +1292,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 35)} the server times out slow requests, headers and idle connections`, () => {
+    test(`[server-t118] the server times out slow requests, headers and idle connections`, () => {
       const native = send === undefined ? options.nodeServer?.(server) : undefined;
       if (native === undefined) {
         return;
@@ -1191,7 +1302,7 @@ export function serverSuite(
       assert.equal(native.keepAliveTimeout, 72_000);
     });
 
-    test(`${id(1, 36)} gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
+    test(`[server-t119] gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
       const scanned = await call('/orders/scan', {
         method: 'POST',
         headers: { 'content-type': 'application/grpc-web+json' },
@@ -1201,7 +1312,7 @@ export function serverSuite(
       testMatch.same(await scanned.json(), { size: 7, isBytes: true });
     });
 
-    test(`${id(1, 37)} a body far over the limit is answered 413, not with a reset, and the connection stays usable`, async () => {
+    test(`[server-t120] a body far over the limit is answered 413, not with a reset, and the connection stays usable`, async () => {
       if (send !== undefined) {
         return;
       }
@@ -1223,9 +1334,9 @@ export function serverSuite(
       assert.equal(after.status, 200);
     });
 
-    test(`${id(1, 38)} a header Node refuses on a platform that writes it answers the standard 500, never the platform's crash text`, async () => {
+    test(`[server-t121] a header Node refuses on a platform that writes it answers the standard 500, never the platform's crash text`, async () => {
       if (send === undefined || options.isHeaderWrittenByProvider !== true) {
-        // The listening servers have [1.23]; the other platforms write no headers.
+        // The listening servers have server-t107; the other platforms write no headers.
         return;
       }
       for (const orderId of [1, 2]) {
@@ -1237,7 +1348,7 @@ export function serverSuite(
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`${id(1, 39)} a failure of the listening server is logged, never an uncaught error, and the server goes on`, async () => {
+    test(`[server-t122] a failure of the listening server is logged, never an uncaught error, and the server goes on`, async () => {
       const native = send === undefined ? options.nodeServer?.(server) : undefined;
       if (native === undefined) {
         return;
@@ -1259,7 +1370,7 @@ export function serverSuite(
     });
 
     test(
-      `${id(1, 40)} a client that stops reading a stream is cut after streamWriteStallMs; its producer stops and never runs ahead`,
+      `[server-t123] a client that stops reading a stream is cut after streamWriteStallMs; its producer stops and never runs ahead`,
       { timeout: 15_000 },
       async () => {
         if (send !== undefined) {
@@ -1320,7 +1431,7 @@ export function serverSuite(
     );
 
     // The last test: it closes the server.
-    test(`${id(1, 27)} close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
+    test(`[server-t124] close stops an endless stream and cuts an open upgraded socket after drainTimeoutMs instead of waiting forever`, async () => {
       if (send !== undefined) {
         return;
       }

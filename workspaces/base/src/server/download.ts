@@ -79,6 +79,9 @@ export const httpDownload: HttpDownload = new HttpDownloadImpl();
 const downloadDef = defineInterceptor<DownloadDecoratorOptions<unknown>>({
   fqn: 'leyyo.http.Download',
   contexts: ['http'],
+  // `ANSWERS_RESULT_TAG` of @leyyo/core (written as its value, which an older core ignores): the
+  // result is written as the file, never sent as it is, so the route needs no `@Output`.
+  tags: ['answers-result'],
 });
 
 downloadDef.setCallback(async (ctx, options, call) => {

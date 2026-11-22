@@ -30,7 +30,6 @@ import {
   joinPath,
   mediaVersion,
   routesOf,
-  sourcesOf,
   type FieldSource,
   type HttpFile,
   type HttpMethod,
@@ -39,6 +38,7 @@ import {
 } from '@leyyo/common-http';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
 import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
+import { inputShapes, type InputShape } from './input-shape.ts';
 import { errorReply } from './errors.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
@@ -151,6 +151,8 @@ interface MountedRoute {
   readonly route: HttpRoute;
   readonly fullPath: string;
   readonly sources: readonly FieldSource[];
+  /** How the handler's raw input is built (`inputShapes`). */
+  readonly inputKind: InputShape['kind'];
   readonly defaultSource: HttpSource;
   readonly plan: ReturnType<typeof compileHandler>;
   /**
@@ -495,20 +497,19 @@ class HttpServerImpl implements HttpServer {
     };
     callEndpointTool.declare(endpoint);
     const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
-    let sources: readonly FieldSource[] = [];
+    let shape: InputShape = { kind: 'fields', sources: [], name: undefined };
     let sourceError: DeveloperError | undefined;
-    if (route.inputClass !== undefined) {
-      try {
-        sources = sourcesOf(route, route.inputClass);
-      } catch (e) {
-        if (!(e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param')) {
-          throw e;
-        }
-        sourceError = e;
+    try {
+      shape = inputShapes.of(route, defaultSource);
+    } catch (e) {
+      if (!(e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param')) {
+        throw e;
       }
+      sourceError = e;
     }
+    const { sources } = shape;
     const plan = compileHandler(cls, route.member, options);
-    const closed = this._check(route, fullPath, where, cls, plan, sources, sourceError);
+    const closed = this._check(route, fullPath, where, cls, plan, shape, sourceError);
     const writer = httpBodyWriters.of({
       owner: cls,
       member: route.member,
@@ -520,6 +521,7 @@ class HttpServerImpl implements HttpServer {
       route,
       fullPath,
       sources,
+      inputKind: shape.kind,
       defaultSource,
       plan,
       writer,
@@ -541,14 +543,15 @@ class HttpServerImpl implements HttpServer {
     where: string,
     cls: AnyClass,
     plan: ReturnType<typeof compileHandler>,
-    sources: readonly FieldSource[],
+    shape: InputShape,
     sourceError: DeveloperError | undefined,
   ): DeveloperError | undefined {
     const checked = {
       route,
       fullPath,
       where,
-      sources: sourceError === undefined ? sources : undefined,
+      sources: sourceError === undefined ? shape.sources : undefined,
+      ...(shape.name === undefined || shape.kind !== 'fields' ? {} : { inputName: shape.name }),
       ...(sourceError === undefined ? {} : { sourceError }),
     };
     const target: WarningTarget = { cls, member: route.member };
@@ -650,6 +653,9 @@ class HttpServerImpl implements HttpServer {
     const answerError = (thrown: unknown): HttpReply =>
       errorReply(thrown, { request, filters: mounted.filters });
     let inCall = answerError;
+    // The error event of an SSE stream, through the filters of the route, in the call's context.
+    let streamError = (thrown: unknown): unknown =>
+      errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body;
     // The locale a middleware set for the call (`callLanguage.set`), read once the call has run.
     let localeOf = (): string | undefined => undefined;
     // The writer runs in the call's context too: its helpers read the language and the fields.
@@ -659,9 +665,10 @@ class HttpServerImpl implements HttpServer {
       this._provider?.queryMode === 'nested'
         ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
         : request;
-    const raw = mounted.route.inputClass === undefined ? read : inputOf(mounted, read);
+    const raw = inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inCall = asl.bind(answerError);
+      streamError = asl.bind(streamError);
       localeOf = asl.bind(() =>
         callLanguage.given === undefined ? undefined : callLanguage.locale,
       );
@@ -680,6 +687,11 @@ class HttpServerImpl implements HttpServer {
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
       if (request.faas !== undefined) {
         faasCall.setAll(request.faas);
+      }
+      // The client's abort reaches `ctx.signal` (server-27); `follow` comes with the next
+      // @leyyo/core, an older one leaves the signal on the request only.
+      if (request.signal !== undefined) {
+        (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
       }
       // The request and the answer stay in the handler context, never in the call scope.
       ctx.setLocal(HTTP_REQUEST, request);
@@ -743,6 +755,7 @@ class HttpServerImpl implements HttpServer {
         // An @EventStream route always answers SSE, whatever the client accepts.
         eventStream === undefined ? streamFormatOf(request.headers['accept'], contentType) : 'sse',
         eventStream,
+        streamError,
       );
       const stream = {
         ...encoded,
@@ -845,8 +858,18 @@ function paramsFor(mounted: MountedRoute, first: MountedRoute, request: HttpRequ
  * The raw input of the handler: the default source's object (the query or the JSON body, so
  * unknown fields reach `extra: 'reject'`), each field then taken from its own source.
  */
-function inputOf(mounted: MountedRoute, request: HttpRequest): Record<string, unknown> {
+function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
+  if (mounted.inputKind === 'request') {
+    return request;
+  }
   const defaults = mounted.defaultSource === 'body' ? request.body : request.query;
+  if (mounted.inputKind === 'value') {
+    // A type without recorded fields takes the query or the body as it is; an object of them
+    // gets the path parameters by name, as a field of a recorded type would.
+    return isRecord(defaults) && mounted.route.params.length > 0
+      ? { ...defaults, ...request.params }
+      : defaults;
+  }
   // A field of another source never takes a value from the default source's object.
   const elsewhere = new Set(
     mounted.sources.filter((s) => s.source !== mounted.defaultSource).map((s) => s.field),

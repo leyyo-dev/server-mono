@@ -9,7 +9,6 @@ import {
   parseQuery,
   readBody,
   requestTarget,
-  RouteNotFoundError,
   pipeStream,
   replyHeaders,
   replyPayload,
@@ -149,18 +148,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
     const found = this._router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
-      const file = await this.staticReply(method, url.pathname, this.headersOf(req.headers));
-      if (file !== undefined) {
-        write(res, file);
-        return;
-      }
-      write(
-        res,
-        this.finish(
-          errorReply(new RouteNotFoundError({ method, path: url.pathname })),
-          req.headers.origin,
-        ),
-      );
+      write(res, await this.unmatchedReply(method, url.pathname, this.headersOf(req.headers)));
       return;
     }
     const headers = this.headersOf(req.headers);
@@ -175,6 +163,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
         headers,
         body: read.body,
         files: read.files,
+        signal: this.signalOf(res),
         ...(req.socket.remoteAddress === undefined ? {} : { ip: req.socket.remoteAddress }),
       });
     } catch (e) {

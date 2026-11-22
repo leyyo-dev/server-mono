@@ -35,8 +35,8 @@ afterAll(async () => {
   await lifecycle.stop();
 });
 
-describe('[2.1] the Azure function', () => {
-  test('[2.1.1] registers one anonymous function for every method and path', () => {
+describe('the Azure function', () => {
+  test('[server-t78] registers one anonymous function for every method and path', () => {
     assert.equal(registered.length, 1);
     assert.equal(registered[0]?.[0], 'leyyo-http');
     testMatch.like(registered[0][1], { route: '{*path}', authLevel: 'anonymous' });
@@ -44,7 +44,7 @@ describe('[2.1] the Azure function', () => {
     assert.equal(EchoController.name, 'EchoController');
   });
 
-  test('[2.1.2] starts the application on the first call only; the invocation id correlates', async () => {
+  test('[server-t79] starts the application on the first call only; the invocation id correlates', async () => {
     const handler = registered[0]?.[1]['handler'] as ReturnType<
       typeof AzureFunctionsProvider.handler
     >;
@@ -66,7 +66,7 @@ describe('[2.1] the Azure function', () => {
     testMatch.like(second.headers, { 'Correlation-Id': 'given-1' });
   });
 
-  test('[2.1.3] a body over the limit is refused as it is read, never read whole first', async () => {
+  test('[server-t80] a body over the limit is refused as it is read, never read whole first', async () => {
     const big = new azureFunctions.HttpRequest({
       method: 'POST',
       url: 'https://app.azurewebsites.net/api/fn/echo',

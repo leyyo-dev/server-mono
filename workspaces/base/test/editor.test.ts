@@ -151,8 +151,8 @@ const CONTROLLER = [
   '',
 ].join('\n');
 
-describe('[8.1] a controller against its contract', () => {
-  test('[8.1.1] a route method of the contract the controller lacks is warned at its name', () => {
+describe('a controller against its contract', () => {
+  test('[server-t127] a route method of the contract the controller lacks is warned at its name', () => {
     const project = projectOf({
       'src/bikes.api.ts': API,
       'src/bike-query.ts': QUERY,
@@ -174,7 +174,7 @@ describe('[8.1] a controller against its contract', () => {
     assert.deepEqual(findingsOf(editor, project.context('src/bikes.api.ts')), []);
   });
 
-  test('[8.1.2] the fix adds the method with the contract signature and its imports', () => {
+  test('[server-t128] the fix adds the method with the contract signature and its imports', () => {
     const project = projectOf({
       'src/bikes.api.ts': API,
       'src/bike-query.ts': QUERY,
@@ -221,7 +221,7 @@ describe('[8.1] a controller against its contract', () => {
     assert.deepEqual(findingsOf(editor, done.context('src/bikes.controller.ts')), []);
   });
 
-  test('[8.1.3] an empty controller gets its methods between the braces', () => {
+  test('[server-t129] an empty controller gets its methods between the braces', () => {
     const empty = [
       "import { Controller } from '@leyyo/server';",
       "import { BikesApi } from './bikes.api.ts';",
@@ -255,7 +255,7 @@ describe('[8.1] a controller against its contract', () => {
     assert.deepEqual(errorsOf(done, 'src/bikes.controller.ts'), []);
   });
 
-  test('[8.1.4] an override with another route is warned; the fix leaves the route to the contract', () => {
+  test('[server-t130] an override with another route is warned; the fix leaves the route to the contract', () => {
     const rerouted = [
       "import { Get, Post } from '@leyyo/common-http';",
       "import { Controller } from '@leyyo/server';",
@@ -309,7 +309,7 @@ describe('[8.1] a controller against its contract', () => {
     assert.ok(!apply(rerouted, change.edits).includes('@Post'));
   });
 
-  test('[8.1.5] what is not a controller of a contract is left alone', () => {
+  test('[server-t131] what is not a controller of a contract is left alone', () => {
     const files = {
       'src/bikes.api.ts': API,
       'src/bike-query.ts': QUERY,
@@ -357,7 +357,7 @@ describe('[8.1] a controller against its contract', () => {
     }
   });
 
-  test('[8.1.6] a base class between the controller and the contract serves methods too', () => {
+  test('[server-t132] a base class between the controller and the contract serves methods too', () => {
     const project = projectOf({
       'src/bikes.api.ts': API,
       'src/bike-query.ts': QUERY,
@@ -391,7 +391,7 @@ describe('[8.1] a controller against its contract', () => {
     );
   });
 
-  test('[8.1.7] the package declares the entry where @leyyo/cli-ts looks for it', () => {
+  test('[server-t133] the package declares the entry where @leyyo/cli-ts looks for it', () => {
     const json = JSON.parse(fs.readFileSync(path.join(BASE, 'package.json'), 'utf8')) as {
       leyyo?: { editor?: { entry?: string } };
       exports: Record<string, { default?: string }>;
@@ -401,7 +401,7 @@ describe('[8.1] a controller against its contract', () => {
     assert.equal(editor.name, '@leyyo/server');
   });
 
-  test('[8.1.8] a contract of a declaration file counts with all its methods, without routes', () => {
+  test('[server-t134] a contract of a declaration file counts with all its methods, without routes', () => {
     const project = projectOf({
       'src/bikes-types.d.ts': [
         'export declare class RentalsApi {',

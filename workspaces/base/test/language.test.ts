@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  Input,
   callLanguage,
   config,
   ConflictError,
@@ -15,6 +16,7 @@ import {
   provider,
   testResets,
   type HandlerContext,
+  Output,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
@@ -29,18 +31,22 @@ class OrderLockedError extends ConflictError {}
 @HttpApi('/orders')
 class OrderApi {
   @Get()
+  @Output('unknown')
   list(): Promise<{ language: string; locale: string }> {
     return contract({});
   }
 
   @Get('/locked')
+  @Output('undefined')
   locked(): Promise<void> {
     return contract({});
   }
 
   @Get('/own')
-  own(): Promise<{ ok: boolean }> {
-    return contract({});
+  @Input('unknown')
+  @Output('unknown')
+  own(input?: unknown): Promise<{ ok: boolean }> {
+    return contract(input);
   }
 }
 
@@ -103,8 +109,8 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe('[7.1] the language policy end to end', () => {
-  test('[7.1.1] without @leyyo/i18n-locale a call carries two-letter languages only', async () => {
+describe('the language policy end to end', () => {
+  test('[server-t237] without @leyyo/i18n-locale a call carries two-letter languages only', async () => {
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
     testMatch.same(await ask(server, 'pt-BR'), {
@@ -116,7 +122,7 @@ describe('[7.1] the language policy end to end', () => {
     assert.equal((await ask(server, 'fil')).language, undefined);
   });
 
-  test('[7.1.2] with it regions, scripts, custom locales and aliases reach Content-Language', async () => {
+  test('[server-t238] with it regions, scripts, custom locales and aliases reach Content-Language', async () => {
     locales.register('en-x-foo-bar', { parent: 'en', aliases: ['en-Foo-Bar'] });
     locales.attach();
     errorTexts.use(texts.errorSource);
@@ -143,7 +149,7 @@ describe('[7.1] the language policy end to end', () => {
     testMatch.like(failed.body, { message: 'Foo order 5 is locked' });
   });
 
-  test('[7.1.3] an answer in the language of the call varies by Accept-Language', async () => {
+  test('[server-t239] an answer in the language of the call varies by Accept-Language', async () => {
     errorTexts.use(texts.errorSource);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
@@ -158,7 +164,7 @@ describe('[7.1] the language policy end to end', () => {
     assert.equal(own.headers['content-language'], 'de');
     assert.equal(own.headers['Content-Language'], undefined);
   });
-  test('[7.1.4] an error answer names the language its message is in, en without a text of the call', async () => {
+  test('[server-t240] an error answer names the language its message is in, en without a text of the call', async () => {
     errorTexts.use(texts.errorSource);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });

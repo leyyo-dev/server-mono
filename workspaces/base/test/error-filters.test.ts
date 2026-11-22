@@ -9,8 +9,9 @@ import {
   Input,
   provider,
   type ErrorResponse,
+  Output,
 } from '@leyyo/core';
-import { Get } from '@leyyo/common-http';
+import { EventStream, Get } from '@leyyo/common-http';
 import {
   Controller,
   ErrorFilter,
@@ -21,6 +22,7 @@ import {
   type HttpErrorFilter,
   type MemoryHttpProvider,
 } from '@leyyo/server';
+import { testMatch } from '@leyyo/core/testing';
 import { OrderIdDto, memoryServer } from './fixtures.ts';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.filters.OrderLockedError' })
@@ -48,6 +50,7 @@ const failing: HttpErrorFilter = () => {
 class OrderController {
   @Get('/:orderId')
   @Input(OrderIdDto)
+  @Output('number')
   one(input: OrderIdDto): Promise<number> {
     return Promise.reject(new OrderLockedError({ orderId: input.orderId }));
   }
@@ -55,6 +58,7 @@ class OrderController {
   @Get('/:orderId/own')
   @Input(OrderIdDto)
   @ErrorFilter(onlyLocked)
+  @Output('number')
   own(input: OrderIdDto): Promise<number> {
     return Promise.reject(new OrderLockedError({ orderId: input.orderId }));
   }
@@ -64,8 +68,22 @@ class OrderController {
 class PlainController {
   @Get('/:orderId')
   @Input(OrderIdDto)
+  @Output('number')
   one(input: OrderIdDto): Promise<number> {
     return Promise.reject(new OrderLockedError({ orderId: input.orderId }));
+  }
+}
+
+@Controller({ path: '/feed' })
+class FeedController {
+  @Get('/:orderId')
+  @Input(OrderIdDto)
+  @EventStream()
+  @Output('number')
+  async *feed(input: OrderIdDto): AsyncIterable<number> {
+    yield 1;
+    await Promise.resolve();
+    throw new OrderLockedError({ orderId: input.orderId });
   }
 }
 
@@ -79,21 +97,21 @@ afterEach(() => {
   provider.$testClear('http-server');
 });
 
-describe('[3.1] the standard answer', () => {
-  test('[3.1.1] the name of the error is the status text', async () => {
+describe('the standard answer', () => {
+  test('[server-t135] the name of the error is the status text', async () => {
     const reply = await server().inject({ method: 'GET', path: '/plain/7' });
     assert.equal(reply.status, 409);
     assert.equal(reply.statusText, 'test.filters.OrderLockedError');
     assert.equal((reply.body as ErrorResponse).name, 'test.filters.OrderLockedError');
   });
 
-  test('[3.1.2] a route that is not found has its name as the status text', async () => {
+  test('[server-t136] a route that is not found has its name as the status text', async () => {
     const reply = await server().inject({ method: 'GET', path: '/nowhere' });
     assert.equal(reply.status, 404);
     assert.equal(reply.statusText, 'leyyo.http.RouteNotFoundError');
   });
 
-  test('[3.1.3] a name that is not visible ASCII is never a status text', () => {
+  test('[server-t137] a name that is not visible ASCII is never a status text', () => {
     // Without an FQN the name is the class name, in any letters.
     @ErrorDef({ message: 'Bad' })
     class ÜnicodeError extends ConflictError {}
@@ -103,8 +121,8 @@ describe('[3.1] the standard answer', () => {
   });
 });
 
-describe('[3.2] error filters', () => {
-  test('[3.2.1] the filter of the application answers every error', async () => {
+describe('error filters', () => {
+  test('[server-t138] the filter of the application answers every error', async () => {
     httpErrorFilters.add(textFilter('app'));
     const memory = server();
     const plain = await memory.inject({ method: 'GET', path: '/plain/7' });
@@ -114,33 +132,33 @@ describe('[3.2] error filters', () => {
     assert.equal(missing.body, 'app:leyyo.http.RouteNotFoundError');
   });
 
-  test('[3.2.2] the controller filter comes before the application one', async () => {
+  test('[server-t139] the controller filter comes before the application one', async () => {
     httpErrorFilters.add(textFilter('app'));
     const reply = await server().inject({ method: 'GET', path: '/orders/7' });
     assert.equal(reply.body, 'controller:test.filters.OrderLockedError');
   });
 
-  test('[3.2.3] the route filter comes before the controller one', async () => {
+  test('[server-t140] the route filter comes before the controller one', async () => {
     const reply = await server().inject({ method: 'GET', path: '/orders/7/own' });
     assert.equal(reply.status, 423);
     assert.equal((reply.body as ErrorResponse).name, 'test.filters.OrderLockedError');
   });
 
-  test('[3.2.4] a filter that gives nothing lets the next one answer', () => {
+  test('[server-t141] a filter that gives nothing lets the next one answer', () => {
     httpErrorFilters.add(onlyLocked);
     httpErrorFilters.add(textFilter('app'));
     const reply = errorReply(new ConflictError());
     assert.equal(reply.body, 'app:leyyo.core.ConflictError');
   });
 
-  test('[3.2.5] a filter that throws is skipped', () => {
+  test('[server-t142] a filter that throws is skipped', () => {
     httpErrorFilters.add(failing);
     const reply = errorReply(new OrderLockedError({ orderId: 1 }));
     assert.equal(reply.status, 409);
     assert.equal((reply.body as ErrorResponse).name, 'test.filters.OrderLockedError');
   });
 
-  test('[3.2.6] a filter sees the error as it is and runs in the call context', async () => {
+  test('[server-t143] a filter sees the error as it is and runs in the call context', async () => {
     let seen: { error: unknown; correlation: string | undefined } | undefined;
     httpErrorFilters.add(({ error }) => {
       seen = { error, correlation: asl.correlationId };
@@ -156,15 +174,34 @@ describe('[3.2] error filters', () => {
     assert.equal(seen.correlation, 'corr-7');
   });
 
-  test('[3.2.7] the error event of a stream is never filtered', () => {
-    httpErrorFilters.add(textFilter('app'));
-    const reply = errorReply(new ConflictError(), { isFiltered: false });
-    assert.equal((reply.body as ErrorResponse).name, 'leyyo.core.ConflictError');
+  test('[server-t324] the error event of a stream asks the filters, which know it is a stream event; only their body is sent', async () => {
+    const seen: (boolean | undefined)[] = [];
+    httpErrorFilters.add(({ isStreamEvent, body }) => {
+      seen.push(isStreamEvent);
+      return { status: 418, headers: { Lost: '1' }, body: `app:${body.name}\nsecond line` };
+    });
+    const reply = await memoryServer([FeedController], null).inject({
+      method: 'GET',
+      path: '/feed/7',
+    });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers['Lost'], undefined);
+    // A function provider buffers the stream: the body is its whole text.
+    const text =
+      typeof reply.body === 'string'
+        ? reply.body
+        : new TextDecoder().decode(reply.body as Uint8Array);
+    assert.ok(
+      text.endsWith('event: error\ndata: app:test.filters.OrderLockedError\ndata: second line\n\n'),
+      text,
+    );
+    // Asked once, knowing the status and headers of its answer are gone.
+    testMatch.same(seen, [true]);
   });
 });
 
-describe('[3.3] RFC 9457', () => {
-  test('[3.3.1] the ready filter answers application/problem+json', async () => {
+describe('RFC 9457', () => {
+  test('[server-t145] the ready filter answers application/problem+json', async () => {
     httpErrorFilters.add(problemJsonFilter);
     const reply = await server().inject({
       method: 'GET',
