@@ -3,7 +3,7 @@
 The reasons behind the features of the HTTP server (`@leyyo/server` and its providers), written
 down so the examples, the tutorials and the getting-started guide (Phase 6 of leyyo/common-mono's
 `docs/todo.md`) can tell the story behind each API. One section per feature: the situation, what
-NestJS does, what Leyyo offers and why it is shaped this way. Items of `docs/todo.md` are marked
+NestJS does, what Leyyo offers and why it is shaped this way. Items of `docs/todo.md` of leyyo/common-mono are marked
 as planned.
 
 ## The same application on Express, Fastify, `node:http` and functions
