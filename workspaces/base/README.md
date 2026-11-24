@@ -133,17 +133,17 @@ problem stops the start. Each one is a `DeveloperWarning` naming the handler (al
 a developer error (500, a hidden `InternalError` to the client, the problem in the log), while the
 other routes run.
 
-| Key                                 | Problem                                                                                                                 |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `leyyo.server.route.duplicate`      | the same route twice (method, path and version; a trailing `/` ignored); the second is not mounted                      |
-| `leyyo.server.route.ambiguous`      | one method and one shape with other parameter names (`/categories/:id`, `/categories/:slug`); the second is not mounted |
-| `leyyo.server.route.param.unknown`  | a `@Path` field whose `:param` the path lacks                                                                           |
-| `leyyo.server.route.param.unread`   | a `:param` no field of the input reads (`:categoryId` and a field `id`)                                                 |
-| `leyyo.server.route.param.repeated` | one parameter name twice (`/users/:id/orders/:id`)                                                                      |
-| `leyyo.server.route.param.partial`  | a `:param` that is not a whole part of the path (`/:name.pdf`, `/:from-:to`), which providers read otherwise            |
-| `leyyo.server.route.body.unsent`    | body fields in the input of a `GET` or `DELETE` (`fetch` sends no body with `GET`, proxies drop it)                     |
-| `leyyo.server.route.output.dropped` | `@Status(204)` with an `@Output` (a 204 has no body)                                                                    |
-| `leyyo.server.route.unsecured`      | neither security nor `@Public`                                                                                          |
+| Key                                 | Problem                                                                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.server.route.duplicate`      | the same route twice (method, path and version; a trailing `/` ignored); the second is not mounted                          |
+| `leyyo.server.route.ambiguous`      | one method and one shape with other parameter names (`/categories/:id`, `/categories/:slug`); the second is not mounted     |
+| `leyyo.server.route.param.unknown`  | a `@Path` field whose `:param` the path lacks                                                                               |
+| `leyyo.server.route.param.unread`   | a `:param` no field of the input reads (`:categoryId` and a field `id`)                                                     |
+| `leyyo.server.route.param.repeated` | one parameter name twice (`/users/:id/orders/:id`)                                                                          |
+| `leyyo.server.route.param.partial`  | a `:param` that is not a whole part of the path (`/:name.pdf`, `/:from-:to`), which providers read otherwise                |
+| `leyyo.server.route.body.unsent`    | body fields in the input of a `GET` or `DELETE` (`fetch` sends no body with `GET`, proxies drop it)                         |
+| `leyyo.server.route.output.dropped` | `@Status(204)` with an `@Output` of a value (a 204 has no body); `@Output('undefined')` says it returns nothing and is fine |
+| `leyyo.server.route.unsecured`      | neither security nor `@Public`                                                                                              |
 
 A route has security when a middleware of its chain (the app's, the class's or the method's)
 carries the `security` tag, as those of `@leyyo/security` do; `@Public` (a decorator tagged

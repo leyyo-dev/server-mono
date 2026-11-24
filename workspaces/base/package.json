@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "The Leyyo server for Node.js: the HTTP contract (routes, sources, statuses), the http-server area and its providers' base, the router and function platforms",
   "keywords": [
     "leyyo",
@@ -12,13 +12,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/server-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/server-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/server-mono/issues"
+    "url": "https://github.com/leyyo-dev/server-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/server-mono.git",
+    "url": "git+https://github.com/leyyo-dev/server-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

@@ -325,6 +325,24 @@ describe('routes that cannot work', () => {
       { status: 200, body: 'gravel' },
     );
   });
+  test('[server-t332] a 204 route with an input declares that it returns nothing and stays open', async () => {
+    const warned = warnings();
+    const memory = MemoryHttpProvider.create().attach();
+    @Controller({ path: '/returns' })
+    class ReturnController {
+      @Post('/bikes/:bikeId')
+      @Input(BikeIdDto)
+      @Output('undefined')
+      @Status(204)
+      take(): void {
+        return undefined;
+      }
+    }
+    httpServer.mount({ controllers: [ReturnController] });
+    assert.ok(!keysOf(warned()).includes('leyyo.server.route.output.dropped'));
+    assert.equal((await memory.inject({ method: 'POST', path: '/returns/bikes/3' })).status, 204);
+  });
+
   test('[server-t323] a :param that is not a whole part of the path is warned of and its route closed', async () => {
     const warned = warnings();
     const memory = MemoryHttpProvider.create().attach();

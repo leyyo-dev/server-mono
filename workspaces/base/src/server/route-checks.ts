@@ -9,6 +9,7 @@ import {
   type ErrorParams,
   getFqn,
   type HandlerPlan,
+  type TypeNode,
   registry,
   settings,
   suppressions,
@@ -217,7 +218,7 @@ class RouteChecksImpl implements RouteChecks {
         });
       }
     }
-    if (route.status === 204 && route.output !== undefined) {
+    if (route.status === 204 && route.output !== undefined && !this._isNothing(route.output)) {
       problems.push({
         key: 'leyyo.server.route.output.dropped',
         code: 'leyyo.http.no-content-output',
@@ -226,7 +227,7 @@ class RouteChecksImpl implements RouteChecks {
           route: shown,
           target: where,
           hint: 'A 204 answer has no body, so the value the handler returns would be lost.',
-          fix: `Leave @Output out of ${where} (return nothing), or answer 200 (leave @Status(204) out).`,
+          fix: `Declare that ${where} returns nothing (@Output('undefined')), or answer 200 (leave @Status(204) out).`,
         },
       });
     }
@@ -313,6 +314,19 @@ class RouteChecksImpl implements RouteChecks {
       config.isLoaded &&
       CLOSING_ENVIRONMENTS.includes(config.get(CommonConfig).deployEnv) &&
       config.get(ServerConfig).shouldCloseUnsecuredRoutes
+    );
+  }
+
+  /**
+   * Whether an answer type says the handler returns nothing (`@Output('undefined')`, `void`), which a
+   * 204 answers without a body; core asks a handler with an input to declare its output, so a 204
+   * route with an input declares this one.
+   */
+  private _isNothing(output: TypeNode): boolean {
+    return (
+      output.kind === 'ref' &&
+      output.args.length === 0 &&
+      (output.name === 'undefined' || output.name === 'void')
     );
   }
 
