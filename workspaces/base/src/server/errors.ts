@@ -1,4 +1,11 @@
-import { asl, type BaseError, callLanguage, errorTexts, toErrorResult } from '@leyyo/core';
+import {
+  asl,
+  type BaseError,
+  callLanguage,
+  errorHeaders,
+  errorTexts,
+  toErrorResult,
+} from '@leyyo/core';
 import { httpErrorFilters, type HttpErrorCase, type HttpErrorFilter } from './error-filters.ts';
 import type { HttpReply, HttpRequest } from './provider.ts';
 import { varyHeader } from './vary.ts';
@@ -37,7 +44,8 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
   const standard = localizeErrorReply(
     {
       status: result.status,
-      headers: {},
+      // The headers the error asked its answer to carry (`WWW-Authenticate` of a 401, ...).
+      headers: { ...errorHeaders.of(thrown) },
       body: result.body,
       ...(STATUS_TEXT.test(result.body.name) ? { statusText: result.body.name } : {}),
     },

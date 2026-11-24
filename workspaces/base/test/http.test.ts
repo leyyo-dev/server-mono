@@ -33,6 +33,9 @@ import {
   Fqn,
   getFqn,
   Timeout,
+  errorHeaders,
+  NoInput,
+  UnauthorizedError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -2419,5 +2422,29 @@ describe('the origin of an upgrade', () => {
     assert.equal(originCheck.isAllowed('not a url', 'api.velo.example', undefined), false);
     assert.equal(originCheck.isAllowed(undefined, undefined, listed), true);
     assert.equal(originCheck.isAllowed('https://api.velo.example', undefined, undefined), false);
+  });
+});
+
+describe('headers of an error', () => {
+  test('[server-t340] the headers an error asks for reach its answer', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    @Controller({ path: '/guarded' })
+    class GuardedController {
+      @Get('/')
+      @NoInput()
+      @Output('string')
+      read(): string {
+        throw errorHeaders.set(new UnauthorizedError(), {
+          'WWW-Authenticate': 'Bearer realm="api"',
+        });
+      }
+    }
+    httpServer.mount({ controllers: [GuardedController] });
+    const reply = await memory.inject({ method: 'GET', path: '/guarded' });
+    assert.equal(reply.status, 401);
+    assert.equal(
+      reply.headers['www-authenticate'] ?? reply.headers['WWW-Authenticate'],
+      'Bearer realm="api"',
+    );
   });
 });

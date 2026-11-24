@@ -405,6 +405,8 @@ Every error answers the same body, `ErrorResponse` of `@leyyo/core`: `name` (the
 
 The name of the error is also the status text of the answer, `HTTP/1.1 404 leyyo.http.RouteNotFoundError`, so a log tells the error without the body; HTTP/2, HTTP/3 and the function platforms have no status text, so a client always reads the name from the body.
 
+An error answer carries the headers its error asked for with `errorHeaders.set` of `@leyyo/core`, and those of its causes: the `WWW-Authenticate` of a 401 of `@Authenticate` (`@leyyo/security`), a `Retry-After`. They are headers only, never part of the body, and they are in the standard answer that the error filters get.
+
 An application changes the error answer with error filters. A filter takes the error as it is and the standard answer, and gives an answer or `undefined` to let the next one answer; the standard answer is the last. It runs synchronously in the context of the call (`asl`, `callLanguage`); one that throws is logged and skipped. The route's filters are asked first, then its controller's, then the application's, which also see the errors outside a route (no route, a body that cannot be read):
 
 ```ts

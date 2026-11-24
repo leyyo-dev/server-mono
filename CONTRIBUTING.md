@@ -38,7 +38,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Every error answer goes through `errorReply` (`src/server/errors.ts`): the handlers' errors
   and the providers' own (no route, a body that cannot be read). It asks the error filters
   (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers
-  the standard body with the error's name as the status text. Error filters are HTTP only
+  the standard body with the error's name as the status text and the headers the error asked for
+  (`errorHeaders.of` of `@leyyo/core`: `WWW-Authenticate` of a 401, ...). Error filters are HTTP only
   (decided by the user, 2026-11-11); a broker reply, gRPC and GraphQL keep their own answers.
   They are synchronous, so a provider never waits for an error answer. The `error` event of a
   server-sent event stream asks them too (`HttpErrorCase.isStreamEvent`), but only the body of
