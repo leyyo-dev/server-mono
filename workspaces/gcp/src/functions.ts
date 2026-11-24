@@ -4,6 +4,7 @@ import {
   errorReply,
   HttpFunctionProvider,
   HttpServerSetup,
+  InvalidBodyError,
   parseQuery,
   readBody,
   requestTarget,
@@ -13,6 +14,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
+import { bodyParsers } from './body-parsers.ts';
 
 /** Options of `.functions(...)`. */
 export interface GoogleFunctionsOptions {
@@ -63,7 +65,10 @@ function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): str
  * GoogleFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
  * ```
  *
- * The framework reads the body; Leyyo reads it again from its raw bytes, within its own limits.
+ * The framework reads the body; Leyyo reads it again from its raw bytes, within its own limits. A
+ * body the framework refuses (broken JSON, a top-level value, an unknown charset or encoding)
+ * still reaches Leyyo (`bodyParsers`), so it is answered like on every other provider, never with
+ * the framework's HTML error page.
  * The first call starts the application (its cold start). A Cloud Run service (a container) needs
  * no provider of its own: `@leyyo/server-node` or any listening server runs there as it is.
  */
@@ -96,6 +101,8 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
 
   protected constructor(name: string | undefined, options: Readonly<GoogleFunctionsSetupOptions>) {
     super('google-functions', name, options.http);
+    // Before the framework builds its server: the entry module attaches first, then it starts.
+    bodyParsers.install();
     this._correlateTraceId = options.functions?.correlateTraceId ?? true;
   }
 
@@ -113,7 +120,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     }
     let reply: HttpReply;
     try {
-      const read = await readBody(new Uint8Array(req.rawBody ?? []), headers, this);
+      const read = await readBody(this._bodyOf(req), headers, this);
       // Before `new URL`, which resolves dot segments and backslashes.
       requestTarget.check(req.originalUrl);
       const url = new URL(req.originalUrl, 'http://localhost');
@@ -138,6 +145,21 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
       // carries Node's message.
       this.answerFailure(req, res, e);
     }
+  }
+
+  /**
+   * The body as the framework kept it (`rawBody`), else the request stream when no parser read it
+   * (an unknown charset or content encoding, no media type).
+   * @throws {InvalidBodyError} 400 when a parser read the body and lost it (broken compression).
+   */
+  private _bodyOf(req: Request): AsyncIterable<Uint8Array> | Uint8Array {
+    if (req.rawBody !== undefined) {
+      return new Uint8Array(req.rawBody);
+    }
+    if (bodyParsers.isLost(req)) {
+      throw new InvalidBodyError();
+    }
+    return req.readableEnded ? new Uint8Array() : req;
   }
 
   /** Writes an answer to the Functions Framework's response. */

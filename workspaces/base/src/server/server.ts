@@ -1,4 +1,5 @@
 import {
+  containerOf,
   type AnyClass,
   asl,
   BaseError,
@@ -977,10 +978,14 @@ testResets.register('leyyo.http-server.server', async () => {
  */
 @Injectable()
 export class HttpServerHost {
-  /** Mounts the routes and starts the HTTP server. */
+  /**
+   * Mounts the routes of the application this host runs in (its container and the controllers
+   * among its classes, not every controller of the process) and starts the HTTP server.
+   */
   @OnReady()
   async start(): Promise<void> {
-    httpServer.mount();
+    const container = containerOf(this);
+    httpServer.mount({ container, controllers: container.classesBy(controllerDef) });
     await httpServer.listen();
   }
 

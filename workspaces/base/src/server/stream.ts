@@ -249,7 +249,8 @@ export function pipeStream(stream: HttpReplyStream, target: Writable): void {
  * buffer full. Past the limit the stream is stopped (`stop`, the producer's `return()`), `target`
  * is destroyed with its socket, and one warning is logged. The time the stream waits for its own
  * next item never counts, and nothing is read ahead meanwhile: backpressure holds the producer.
- * Without a limit (`undefined` or `0`) the chunks are given as they are. Every provider writes its
+ * Without a limit (`undefined` or `0`) the chunks are given as they are. Whatever the limit, a
+ * `target` that closes before the end stops the stream (`stop`) at once. Every provider writes its
  * streams through it (`pipeStream` on `node:http`; Fastify pipes it itself).
  * @param stream - The stream of an answer, its limit set by the provider (`finish`).
  * @param target - The writable the chunks go to: the `ServerResponse` of the request.
@@ -258,6 +259,25 @@ export function guardStall(
   stream: HttpReplyStream,
   target: Writable,
 ): AsyncIterable<string | Uint8Array> {
+  // A client that goes away stops the handler's items at once: the writer notices a closed
+  // socket only when it writes, so a stream waiting for its next item (an SSE feed between
+  // events) would hold its handler until the next item or keep-alive.
+  let isStopped = false;
+  const stopOnce = (): void => {
+    if (!isStopped) {
+      isStopped = true;
+      stream.stop?.();
+    }
+  };
+  target.once('close', () => {
+    if (!target.writableFinished) {
+      try {
+        stopOnce();
+      } catch (e) {
+        log.warn('stopping the stream of a client gone failed', e);
+      }
+    }
+  });
   const stallMs = stream.writeStallMs ?? 0;
   if (stallMs <= 0) {
     return stream.chunks;
@@ -280,7 +300,7 @@ export function guardStall(
     // A `stop` that throws (an own stream, an iterator whose `return()` throws at once) runs in
     // a timer: logged, and the stream ended all the same, never the process.
     try {
-      stream.stop?.();
+      stopOnce();
     } catch (e) {
       log.warn('stopping a stalled stream failed', e);
     }

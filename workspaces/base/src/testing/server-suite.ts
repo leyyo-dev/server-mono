@@ -510,11 +510,6 @@ export type SuiteSender = (server: HttpServerProvider, request: Request) => Prom
 /** What a platform does on its own, before Leyyo sees the request. */
 export interface SuiteOptions {
   /**
-   * The platform parses JSON bodies itself and answers a malformed one with its own 400 (Cloud
-   * Run functions); the status is still checked, the body is not.
-   */
-  readonly isJsonRefusedByPlatform?: boolean;
-  /**
    * The platform decodes the path itself and answers one that is not valid percent-encoding with
    * its own 400 (Cloud Run functions); the status is still checked, the rest is not.
    */
@@ -695,9 +690,7 @@ export function serverSuite(
         });
       const broken = await post('{"title":');
       assert.equal(broken.status, 400);
-      if (options.isJsonRefusedByPlatform !== true) {
-        testMatch.like(await broken.json(), { name: 'leyyo.http.InvalidBodyError' });
-      }
+      testMatch.like(await broken.json(), { name: 'leyyo.http.InvalidBodyError' });
       const large = await post(JSON.stringify({ title: 'x'.repeat(500) }));
       assert.equal(large.status, 413);
       testMatch.like(await large.json(), {

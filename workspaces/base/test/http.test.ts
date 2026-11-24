@@ -406,13 +406,26 @@ describe('server', () => {
 
   test('[server-t155] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
     const memory = MemoryHttpProvider.create().attach();
-    const lifecycle = testTool.lifecycle([HttpServerHost]);
+    const lifecycle = testTool.lifecycle([HttpServerHost, OrderController]);
     onTestFinished(async () => {
       await lifecycle.stop();
     });
     await lifecycle.start();
     assert.ok(httpServer.routes.length > 0);
     assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
+  });
+
+  test('[server-t333] the lifecycle mounts only the controllers of its application, from its container', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    const lifecycle = testTool.lifecycle([HttpServerHost, OrderController]);
+    onTestFinished(async () => {
+      await lifecycle.stop();
+    });
+    await lifecycle.start();
+    // The other controllers of this file are defined in the process but not in the application.
+    assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
+    assert.equal((await memory.inject({ method: 'GET', path: '/rentals' })).status, 404);
+    assert.ok(httpServer.routes.every((r) => r.path.startsWith('/orders')));
   });
 
   test('[server-t156] no server stops the start; a route twice and an unknown path parameter are warned of and closed', async () => {
@@ -2204,6 +2217,32 @@ describe('streams written to a writable', () => {
     const isClosed = (): boolean => closed.isClosed;
     await vi.waitFor(() => {
       assert.equal(isClosed(), true);
+    });
+  });
+
+  test('[server-t334] a client that goes away stops a stream waiting for its next item at once', async () => {
+    const target = new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    });
+    const stop = vi.fn();
+    // The first item comes, then the stream waits (an SSE feed between events).
+    let count = 0;
+    const chunks: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () =>
+          count++ === 0
+            ? Promise.resolve({ done: false, value: 'x' })
+            : new Promise<IteratorResult<string>>(() => undefined),
+      }),
+    };
+    pipeStream({ format: 'sse', contentType: 'text/event-stream', chunks, stop }, target);
+    await testTool.settle(5);
+    assert.equal(stop.mock.calls.length, 0);
+    target.destroy();
+    await vi.waitFor(() => {
+      assert.equal(stop.mock.calls.length, 1);
     });
   });
 });

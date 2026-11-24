@@ -107,20 +107,6 @@ interface FuzzCase {
   readonly status: number;
   /** A partial match of the JSON answer (`testMatch.like`). */
   readonly answer?: unknown;
-  /**
-   * JSON that a strict JSON parser refuses (malformed, or a value that is not an object or an
-   * array): a platform that parses JSON itself (`isJsonRefusedByPlatform`) answers its own 400.
-   */
-  readonly isStrictJsonRefused?: boolean;
-}
-
-/** What a platform does on its own, before Leyyo sees the request. */
-export interface InputSuiteOptions {
-  /**
-   * The platform parses JSON bodies itself, strictly (objects and arrays only), and answers
-   * other JSON with its own 400 (Cloud Run functions); the status is checked, the body is not.
-   */
-  readonly isJsonRefusedByPlatform?: boolean;
 }
 
 const json = (body: string, type = 'application/json'): RequestInit => ({
@@ -228,7 +214,6 @@ const BODIES: readonly FuzzCase[] = [
     name: 'a JSON number is its value',
     path: '/fuzz/echo',
     init: json('42'),
-    isStrictJsonRefused: true,
     status: 201,
     answer: { body: { kind: 'value', value: 42 } },
   },
@@ -243,7 +228,6 @@ const BODIES: readonly FuzzCase[] = [
     name: 'malformed JSON is 400',
     path: '/fuzz/echo',
     init: json('{"a":'),
-    isStrictJsonRefused: true,
     status: 400,
     answer: { name: 'leyyo.http.InvalidBodyError' },
   },
@@ -398,7 +382,6 @@ const PATHS: readonly FuzzCase[] = [
 export function inputSuite(
   attach: (http: HttpServerOptions) => HttpServerProvider,
   send?: SuiteSender,
-  options: InputSuiteOptions = {},
 ): void {
   let origin = '';
   let server: HttpServerProvider;
@@ -410,10 +393,6 @@ export function inputSuite(
         ? await fetch(`${origin}/fuzz-suite${fuzz.path}`, fuzz.init)
         : await send(server, new Request(`http://function.test/fuzz-suite${fuzz.path}`, fuzz.init));
     const text = await res.text();
-    if (fuzz.isStrictJsonRefused === true && options.isJsonRefusedByPlatform === true) {
-      assert.equal(res.status, 400, fuzz.name);
-      return;
-    }
     assert.equal(res.status, fuzz.status, `${fuzz.name}: ${text}`);
     if (fuzz.answer !== undefined) {
       testMatch.like(JSON.parse(text), fuzz.answer, fuzz.name);

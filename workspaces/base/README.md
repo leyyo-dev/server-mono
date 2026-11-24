@@ -30,8 +30,8 @@ the remote client of leyyo/http-mono calls. This package holds `@Controller`, th
 provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
 Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
 run the shared tests of `@leyyo/server/testing` (`serverSuite`, and `inputSuite` for the odd
-inputs: inherited keys, `__proto__`, vendor media types, multipart edge cases, the case of a path);
-a platform that refuses malformed JSON itself says so with `{ isJsonRefusedByPlatform: true }`. The same entry has
+inputs: inherited keys, `__proto__`, vendor media types, multipart edge cases, the case of a path;
+`inputSuite(attach, send?)`). The same entry has
 `guardSuite(file, packageName, load, resets)` (the package guard tests) and
 `defineEchoController()` (`GET /echo?word=...`, defined when it is called) for the tests of a
 function platform's handler. A provider reads the headers of a Node.js request with the
@@ -167,7 +167,8 @@ server-sent events (`text/event-stream`, `data: <json>` per item) when the clien
 returns its items (the body of an `async *` method runs only when the stream is read). A failure
 ends an SSE stream with an `event: error` holding the public error, or the body an error filter
 gives for it (`HttpErrorCase.isStreamEvent`; its status and headers are gone already), and breaks an NDJSON answer;
-a client that goes away stops the handler's stream (`return()`). A route marked
+a client that goes away stops the handler's stream (`return()`) at once, also while the stream
+waits for its next item (an SSE feed between events). A route marked
 `@EventStream` of `@leyyo/common-http` always answers server-sent events: the id of each event
 from the field it names (`id:`, which a client sends back in `Last-Event-ID`), its event name
 (`event:`), `retry:` once at the start, and a `: keep-alive` comment after `keepAliveMs` (15
@@ -387,6 +388,12 @@ are the application's. The start fails with `DeveloperError` `leyyo.http.reserve
 route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`. A route added
 with `httpServer.addRoute`, or handed to the provider directly (`addRoute`, `addUpgrade`), is
 checked the same way by its `owner`, the class that serves it; without one it is never Leyyo's.
+
+In an application, `HttpServerHost` (`@Injectable`, in the container) mounts the routes when the
+application is ready (`@OnReady`) and starts the server. It mounts only the controllers of the
+application it runs in: the `@Controller` classes its container sees, never every controller
+defined in the process. An application that lists its own `classes` lists its controllers there
+too, and an override of the application's container (a test's) reaches the routes.
 
 `httpServer.dispatch(request)` answers a request through the mounted routes without a network
 (the full path, context path included), e.g. the entries of a bulk request.
