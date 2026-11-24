@@ -21,7 +21,10 @@ import { ServerConfig } from '../config/server.config.ts';
 
 /** A problem of a route found while the route table is built. */
 interface RouteProblem {
-  /** The dot-case key of its developer warning, e.g. `leyyo.server.route.param.unread`. */
+  /**
+   * The dot-case key of its developer warning, e.g. `leyyo.server.route.param.unread`; a literal
+   * where the problem is made, like `code`, `message` and the `hint` and `fix` of `params`.
+   */
   readonly key: string;
   /** The code of the developer error (500) a closed route answers with. */
   readonly code: string;
@@ -107,6 +110,11 @@ export interface RouteChecks {
   /**
    * Warns of a problem (`developerWarnings`, about `target` so `@Suppress` reaches it) and writes
    * it to `.TODO.md` on a developer machine.
+   * The key, the code, the message, the hint and the fix are passed through as they are: each is
+   * written as a literal in the problem object of `problemsOf`, `securityProblemOf` or
+   * `conflictOf`, where leyyo/site's catalog of developer errors reads them (`key` as the warning,
+   * `code` as the error of the same mistake). A new problem is written the same way, never with a
+   * key built at run time.
    * @returns The developer error the route is closed with; `undefined` when the warning is
    * silenced (`@Suppress`, `WarningSettings`) and the route stays open.
    */
@@ -300,6 +308,7 @@ class RouteChecksImpl implements RouteChecks {
   }
 
   report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined {
+    // Passed through: the literal keys are in the problem objects (see the interface).
     developerWarnings.warn(problem.key, problem.message, problem.params, target);
     if (this._isSuppressed(problem.key, target)) {
       return undefined;

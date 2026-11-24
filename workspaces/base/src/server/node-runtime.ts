@@ -42,6 +42,7 @@ class NodeRuntimeImpl implements NodeRuntime {
       return isEnough;
     }
     this._isChecked = true;
+    const advice = ADVICE[platform] ?? 'Use its newest runtime, or a container image of node:26.';
     developerWarnings.warn(
       'leyyo.server.platform.node',
       `${platform} runs the application on Node.js ${version}; Leyyo needs ${String(NODE_MAJOR)} or later`,
@@ -50,9 +51,7 @@ class NodeRuntimeImpl implements NodeRuntime {
         nodeVersion: version,
         required: `>=${String(NODE_MAJOR)}`,
         hint: 'Leyyo uses features of Node.js 26 (engines >=26); managed runtimes of function platforms add a new Node.js version months after its release, so an older one may fail in ways that are hard to trace.',
-        fix:
-          ADVICE[platform] ??
-          'Run the platform on Node.js 26 or later: its newest runtime, or a container image of node:26.',
+        fix: `Run the platform on Node.js 26 or later. ${advice}`,
       },
     );
     return isEnough;

@@ -28,6 +28,7 @@ import {
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
 import {
+  inputShapes,
   joinPath,
   mediaVersion,
   routesOf,
@@ -36,10 +37,10 @@ import {
   type HttpMethod,
   type HttpRoute,
   type HttpSource,
+  type InputShape,
 } from '@leyyo/common-http';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
 import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
-import { inputShapes, type InputShape } from './input-shape.ts';
 import { errorReply } from './errors.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
@@ -726,12 +727,16 @@ class HttpServerImpl implements HttpServer {
     if (result.stream !== undefined && write !== undefined) {
       return {
         ...inCall(
-          new DeveloperError('leyyo.http.writer-stream', {
-            target: mounted.route.member,
-            path: mounted.fullPath,
-            hint: 'A route whose answer is written in another form (@Render) gets the whole body at once; a stream has none.',
-            fix: 'Answer the items as a list, or leave the writer (@Render) out to stream them.',
-          }),
+          new DeveloperError(
+            'leyyo.http.writer-stream',
+            `${mounted.route.member} streams its answer, but the route writes it in another form (@Render)`,
+            {
+              target: mounted.route.member,
+              path: mounted.fullPath,
+              hint: 'A route whose answer is written in another form (@Render) gets the whole body at once; a stream has none.',
+              fix: 'Answer the items as a list, or leave the writer (@Render) out to stream them.',
+            },
+          ),
         ),
         headers: replyHeaders,
       };
@@ -740,12 +745,16 @@ class HttpServerImpl implements HttpServer {
     if (eventStream !== undefined && result.stream === undefined) {
       return {
         ...inCall(
-          new DeveloperError('leyyo.http.event-stream-not-iterable', {
-            target: mounted.route.member,
-            path: mounted.fullPath,
-            hint: 'An @EventStream route answers server-sent events, one per item of an async iterable.',
-            fix: 'Return an async iterable (an async * method), or leave @EventStream out to answer once.',
-          }),
+          new DeveloperError(
+            'leyyo.http.event-stream-not-iterable',
+            `${mounted.route.member} is an @EventStream route but did not return an async iterable`,
+            {
+              target: mounted.route.member,
+              path: mounted.fullPath,
+              hint: 'An @EventStream route answers server-sent events, one per item of an async iterable.',
+              fix: 'Return an async iterable (an async * method), or leave @EventStream out to answer once.',
+            },
+          ),
         ),
         headers: replyHeaders,
       };
@@ -770,13 +779,17 @@ class HttpServerImpl implements HttpServer {
       if (contentType !== undefined) {
         return {
           ...inCall(
-            new DeveloperError('leyyo.http.writer-content-type', {
-              target: mounted.route.member,
-              path: mounted.fullPath,
-              contentType,
-              hint: 'A route whose answer is written in another form (@Render) has the content type of that form; setContentType and @Download do not go with it.',
-              fix: 'Leave setContentType and @Download out of the route, or leave @Render out.',
-            }),
+            new DeveloperError(
+              'leyyo.http.writer-content-type',
+              `${mounted.route.member} sets the content type ${contentType}, but the route writes its answer in another form (@Render)`,
+              {
+                target: mounted.route.member,
+                path: mounted.fullPath,
+                contentType,
+                hint: 'A route whose answer is written in another form (@Render) has the content type of that form; setContentType and @Download do not go with it.',
+                fix: 'Leave setContentType and @Download out of the route, or leave @Render out.',
+              },
+            ),
           ),
           headers: replyHeaders,
         };
@@ -800,12 +813,16 @@ class HttpServerImpl implements HttpServer {
     if (contentType !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) {
       return {
         ...inCall(
-          new DeveloperError('leyyo.http.text-body', {
-            target: mounted.route.member,
-            path: mounted.fullPath,
-            hint: 'A handler that sets its own content type (setContentType, @Download) answers the bytes or the text of that type; an object has no form in it.',
-            fix: 'Return a string or bytes (Uint8Array, Buffer), e.g. return Buffer.from(csv); or leave the content type out to answer JSON.',
-          }),
+          new DeveloperError(
+            'leyyo.http.text-body',
+            `${mounted.route.member} sets its own content type but returned neither a string nor bytes`,
+            {
+              target: mounted.route.member,
+              path: mounted.fullPath,
+              hint: 'A handler that sets its own content type (setContentType, @Download) answers the bytes or the text of that type; an object has no form in it.',
+              fix: 'Return a string or bytes (Uint8Array, Buffer), e.g. return Buffer.from(csv); or leave the content type out to answer JSON.',
+            },
+          ),
         ),
         headers,
       };

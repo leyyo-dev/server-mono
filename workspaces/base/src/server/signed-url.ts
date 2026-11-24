@@ -167,9 +167,16 @@ class SignedRoutesImpl implements SignedRoutes {
     // The path of the link is the canonical one, so it is never decoded otherwise.
     const canonical = this._canonical(path, query);
     if (canonical === undefined) {
-      throw new DeveloperError('leyyo.http.signed-url.invalid-path', 'The path cannot be read', {
-        route: this._label(target),
-      });
+      throw new DeveloperError(
+        'leyyo.http.signed-url.invalid-path',
+        `The path of the signed link of ${this._label(target)} cannot be read`,
+        {
+          route: this._label(target),
+          path,
+          hint: 'The path is signed in its canonical form, which decodes every part of it; a % that does not start an escape (%20, %2F, ...) cannot be decoded.',
+          fix: 'Write a % of the route path or of a path parameter value as %25, e.g. encodeURIComponent(value), or leave it out of the path.',
+        },
+      );
     }
     const { ttlMs, expiresAt } = options;
     const signature = protector.sign(canonical.data, {
