@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",
@@ -36,7 +36,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",

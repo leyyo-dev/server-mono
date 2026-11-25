@@ -1,28 +1,25 @@
 import { developerWarnings, testResets } from '@leyyo/core';
 
-/** The lowest Node.js major version Leyyo runs on (`engines` of every package: `>=26`). */
-const NODE_MAJOR = 26;
+/** The lowest Node.js major version Leyyo runs on (`engines` of every package: `>=24`). */
+const NODE_MAJOR = 24;
 
 /**
- * What a function platform offers until its managed runtime runs Node.js 26 as generally
- * available, by the provider's `tech`; looked up on 2026-11-18 (see the READMEs of
- * `@leyyo/server-aws`, `-azure`, `-gcp`).
+ * Where a function platform runs Node.js 24, by the provider's `tech`; looked up on 2026-11-25
+ * (see the READMEs of `@leyyo/server-aws`, `-azure`, `-gcp`).
  */
 const ADVICE: Readonly<Record<string, string>> = {
-  'aws-lambda':
-    'Use the nodejs26.x runtime (public preview, GA planned for November 2026), or a container image or provided.al2023 function that brings its own Node.js 26 with the Lambda runtime interface client.',
+  'aws-lambda': 'Use the nodejs24.x runtime or a newer one.',
   'azure-functions':
-    'Run the function app on Linux (Flex Consumption, Premium or Dedicated) with Node.js 26 (preview), or as a custom container with Node.js 26; Linux Consumption stops at Node.js 22 and Windows offers 22 and 24.',
-  'google-functions':
-    'Deploy with --runtime nodejs26 (preview), or run the application as a Cloud Run service from a node:26 container image with @leyyo/server-node, Express or Fastify.',
+    'Run the function app with Node.js 24 on Linux (Flex Consumption, Premium or Dedicated) or on Windows as a 64-bit process; the Linux Consumption plan stops at Node.js 22.',
+  'google-functions': 'Deploy with --runtime nodejs24 or a newer one.',
 };
 
 /** Checks the Node.js version a function platform runs the application on. */
 export interface NodeRuntime {
   /**
-   * Warns once per process (`leyyo.server.platform.node`) when `version` is below Node.js 26,
-   * naming the platform and what it offers instead: managed runtimes of function platforms follow
-   * new Node.js versions months late, and Leyyo's code needs 26. Nothing is stopped.
+   * Warns once per process (`leyyo.server.platform.node`) when `version` is below Node.js 24,
+   * naming the platform and what it offers instead: an older runtime may fail in ways that are
+   * hard to trace, and Leyyo's code needs 24. Nothing is stopped.
    * @param platform - The provider's `tech` (`aws-lambda`, `azure-functions`, `google-functions`).
    * @param version - The running version, `process.versions.node` by default.
    * @returns Whether the version is new enough.
@@ -42,7 +39,7 @@ class NodeRuntimeImpl implements NodeRuntime {
       return isEnough;
     }
     this._isChecked = true;
-    const advice = ADVICE[platform] ?? 'Use its newest runtime, or a container image of node:26.';
+    const advice = ADVICE[platform] ?? 'Use its newest runtime, or a container image of node:24.';
     developerWarnings.warn(
       'leyyo.server.platform.node',
       `${platform} runs the application on Node.js ${version}; Leyyo needs ${String(NODE_MAJOR)} or later`,
@@ -50,8 +47,8 @@ class NodeRuntimeImpl implements NodeRuntime {
         platform,
         nodeVersion: version,
         required: `>=${String(NODE_MAJOR)}`,
-        hint: 'Leyyo uses features of Node.js 26 (engines >=26); managed runtimes of function platforms add a new Node.js version months after its release, so an older one may fail in ways that are hard to trace.',
-        fix: `Run the platform on Node.js 26 or later. ${advice}`,
+        hint: 'Leyyo uses features of Node.js 24 (engines >=24: Promise.try, the ES2025 target); an older runtime may fail in ways that are hard to trace.',
+        fix: `Run the platform on Node.js 24 or later. ${advice}`,
       },
     );
     return isEnough;

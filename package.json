@@ -32,7 +32,7 @@
     "workspaces/render"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "npm run build --workspaces",

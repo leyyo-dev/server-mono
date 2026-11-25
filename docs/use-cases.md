@@ -118,10 +118,9 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name
 read to its end within `requestTimeoutMs`; an endless `@EventStream` route answers 504
 `StreamBufferTimeoutError` there instead of hanging, and is warned of at mount
 (`leyyo.http.event.stream.buffered`). Lambda ends an environment without a signal, so shutdown
-hooks are not guaranteed there. Leyyo needs Node.js 26, which managed runtimes reach late: on
-2026-11-18 Lambda (`nodejs26.x`), Azure Functions (Linux) and Cloud Run functions (`nodejs26`)
-offer it in preview only, so the README of each provider names the way to run it until it is
-generally available (a container image, a custom runtime, a Cloud Run service). A function that
+hooks are not guaranteed there. Leyyo needs Node.js 24, which Lambda (`nodejs24.x`), Azure
+Functions (not on the Linux Consumption plan) and Cloud Run functions (`nodejs24`) run as
+generally available (2026-11-25); the README of each provider says how. A function that
 starts on an older Node.js warns `leyyo.server.platform.node` with the platform and its version
 (`nodeRuntime`), instead of failing later in a way that is hard to trace.
 
@@ -751,7 +750,7 @@ per platform.
 
 **What Leyyo would offer.** `@leyyo/server-fetch`: a provider that turns a `Request` into a Leyyo
 call and its answer into a `Response`, passing the same `serverSuite`; the platforms above become
-thin wrappers over it. Node.js 26 has `Request` and `Response` as globals, so it is useful on Node
+thin wrappers over it. Node.js 24 has `Request` and `Response` as globals, so it is useful on Node
 before any other runtime.
 
 **What it brings.**

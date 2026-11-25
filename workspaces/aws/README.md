@@ -53,19 +53,10 @@ export const handler = AwsLambdaProvider.handler();
 - Cookies set by a handler go out one header each: `cookies` for HTTP APIs and function URLs, multi-value headers for REST APIs and for ALB when they are on. ALB without multi-value headers sends only the last one.
 - Lambda ends the environment without a signal, so shutdown hooks are not guaranteed to run.
 
-## Node.js 26
+## Node.js 24
 
-Leyyo needs Node.js 26 (`engines: >=26`). Lambda's managed runtimes, as of 2026-11-18
-([Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html)):
-
-| Runtime      | State                                                                    |
-| ------------ | ------------------------------------------------------------------------ |
-| `nodejs26.x` | public preview: no SLA, not for production; GA planned for November 2026 |
-| `nodejs24.x` | GA, deprecated on 2028-04-30                                             |
-| `nodejs22.x` | GA, deprecated on 2027-05-30                                             |
-
-Until `nodejs26.x` is generally available, a production function runs Node.js 26 from a
-container image or from `provided.al2023` with its own Node.js and the Lambda runtime interface
-client (a customer-managed runtime). On an older runtime the first call warns
-`leyyo.server.platform.node` (`nodeRuntime` of `@leyyo/server`), naming the platform and its
-version; nothing is stopped.
+Leyyo needs Node.js 24 (`engines: >=24`). Lambda runs it as the managed runtime `nodejs24.x`, GA
+since November 2025 and deprecated on 2028-04-30, in every Region
+([Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html), as of
+2026-11-25). On an older runtime the first call warns `leyyo.server.platform.node` (`nodeRuntime`
+of `@leyyo/server`), naming the platform and its version; nothing is stopped.
