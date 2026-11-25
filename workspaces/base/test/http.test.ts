@@ -9,6 +9,7 @@ import { strict as assert } from 'node:assert';
 import {
   BaseError,
   asl,
+  callHandler,
   CALL_REQUEST,
   callLanguage,
   config,
@@ -842,6 +843,7 @@ class CallController {
     return Promise.resolve({
       method: httpCall.method,
       route: httpCall.route,
+      source: callHandler.source ?? null,
       path: httpCall.path,
       invocationId: faasCall.invocationId ?? null,
       isColdStart: faasCall.isColdStart ?? null,
@@ -852,6 +854,13 @@ class CallController {
       tenantId: callTenant.tenantId ?? null,
       ip: ctx.get(HTTP_REQUEST).ip ?? null,
     });
+  }
+
+  @Delete('/:callId')
+  @Output('unknown')
+  @Input('unknown')
+  drop(): Promise<Record<string, unknown>> {
+    return Promise.resolve({ source: callHandler.source ?? null });
   }
 }
 
@@ -872,6 +881,15 @@ describe('call fields', () => {
       invocationId: null,
       isColdStart: null,
     });
+  });
+
+  test('[server-t343] the route pattern names the call, with its method unless it is GET', async () => {
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [CallController] });
+    const read = await memory.inject({ method: 'GET', path: '/orders-api/calls/7' });
+    testMatch.like(read.body, { source: '/orders-api/calls/:callId' });
+    const drop = await memory.inject({ method: 'DELETE', path: '/orders-api/calls/7' });
+    testMatch.like(drop.body, { source: 'DELETE /orders-api/calls/:callId' });
   });
 
   test('[server-t179] the request and the answer are in the handler context only, not in the call scope', async () => {

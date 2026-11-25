@@ -5,6 +5,7 @@ import {
   BaseError,
   builtin,
   CALL_REQUEST,
+  callHandler,
   callEndpointTool,
   callLanguage,
   type CallEndpointInput,
@@ -687,6 +688,11 @@ class HttpServerImpl implements HttpServer {
       // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
       propagation.fromInbound(request.headers, { trusted: this._provider?.isBaggageTrusted });
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
+      // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
+      callHandler.set(
+        'source',
+        request.method === 'GET' ? mounted.fullPath : `${request.method} ${mounted.fullPath}`,
+      );
       if (request.faas !== undefined) {
         faasCall.setAll(request.faas);
       }
