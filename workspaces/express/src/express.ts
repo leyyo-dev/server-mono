@@ -13,6 +13,7 @@ import {
   pipeStream,
   replyPayload,
   type HttpAddress,
+  type HttpCloseOptions,
   type HttpProviderRoute,
   type HttpReply,
   type HttpRequest,
@@ -151,8 +152,11 @@ export class ExpressProvider extends HttpServerProvider<Express> {
     return { host: address.address, port: address.port };
   }
 
-  /** Stops taking requests and waits for the running ones. */
-  async close(): Promise<void> {
+  /**
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; a keep-alive
+   * connection closes as soon as its answer is sent.
+   */
+  async close(options?: HttpCloseOptions): Promise<void> {
     const server = this._server;
     if (server === undefined) {
       return;
@@ -163,9 +167,13 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       });
     });
     server.closeIdleConnections();
-    await this.drain(closing, () => {
-      server.closeAllConnections();
-    });
+    await this.drain(
+      closing,
+      () => {
+        server.closeAllConnections();
+      },
+      options,
+    );
     this._server = undefined;
   }
 

@@ -14,6 +14,7 @@ import {
   correlation,
   defineHost,
   DeveloperError,
+  type HookCall,
   Injectable,
   logger,
   OnDrain,
@@ -51,6 +52,7 @@ import { httpCall } from './http-call.ctx.ts';
 import type { FunctionRequest } from './function.ts';
 import {
   HttpServerProvider,
+  type HttpCloseOptions,
   type HttpProviderRoute,
   type HttpReply,
   type HttpRequest,
@@ -143,9 +145,6 @@ export const Controller = controllerDef.factory((options?: ControllerOptions) =>
 function shapeOf(method: HttpMethod, path: string): string {
   return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
 }
-
-/** Methods whose input comes from the query by default; the others read the body. */
-const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -243,9 +242,10 @@ export interface HttpServer {
   dispatch(request: FunctionRequest): Promise<HttpReply>;
   /**
    * Stops taking requests and waits for the running ones; a start still under way is waited for
-   * first, so the server it opens is closed too.
+   * first, so the server it opens is closed too. `options.timeoutMs` is the time the caller gives
+   * the close; the drain then ends within it (`HttpServerProvider.close`).
    */
-  close(): Promise<void>;
+  close(options?: HttpCloseOptions): Promise<void>;
   /** Forgets the mounted routes. Only for tests. */
   $testReset(): void;
 }
@@ -456,11 +456,15 @@ class HttpServerImpl implements HttpServer {
       );
   }
 
-  async close(): Promise<void> {
+  async close(options?: HttpCloseOptions): Promise<void> {
+    const started = performance.now();
     const listening = this._listening;
     this._listening = undefined;
     await listening?.catch(() => undefined);
-    await this._provider?.close();
+    const timeoutMs = options?.timeoutMs;
+    await this._provider?.close(
+      timeoutMs === undefined ? {} : { timeoutMs: timeoutMs - (performance.now() - started) },
+    );
   }
 
   $testReset(): void {
@@ -504,7 +508,7 @@ class HttpServerImpl implements HttpServer {
       target: fullPath,
     };
     callEndpointTool.declare(endpoint);
-    const defaultSource: HttpSource = QUERY_METHODS.includes(route.method) ? 'query' : 'body';
+    const defaultSource: HttpSource = inputShapes.defaultSourceOf(route.method);
     let shape: InputShape = { kind: 'fields', sources: [], name: undefined };
     let sourceError: DeveloperError | undefined;
     try {
@@ -1029,9 +1033,12 @@ export class HttpServerHost {
     await httpServer.listen();
   }
 
-  /** Closes the HTTP server. */
+  /**
+   * Closes the HTTP server within the hook's time limit: the drain waits for the running requests
+   * at most `drainTimeoutMs`, cut short so it never runs past the limit and fails the hook.
+   */
   @OnDrain()
-  async stop(): Promise<void> {
-    await httpServer.close();
+  async stop(call: HookCall): Promise<void> {
+    await httpServer.close({ timeoutMs: call.timeoutMs });
   }
 }

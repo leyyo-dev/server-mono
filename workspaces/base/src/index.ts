@@ -77,6 +77,7 @@ export {
   replyPayload,
   type FaasRequest,
   type HttpAddress,
+  type HttpCloseOptions,
   type HttpProviderRoute,
   type HttpReply,
   type HttpReplyPayload,

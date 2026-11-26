@@ -464,7 +464,7 @@ describe('server', () => {
     // A developer error is a hidden 5xx; the warning at start and the log explain it.
     testMatch.like(await memory.inject({ method: 'GET', path: '/bad/1' }), {
       status: 500,
-      body: { name: 'InternalError' },
+      body: { name: 'leyyo.core.InternalError' },
     });
   });
 
@@ -808,7 +808,7 @@ describe('error texts', () => {
     const reply = errorReply(new DeveloperError('test.broken'));
     assert.equal(reply.status, 500);
     assert.equal(reply.headers['Content-Language'], undefined);
-    testMatch.like(reply.body, { name: 'InternalError', message: 'Internal error' });
+    testMatch.like(reply.body, { name: 'leyyo.core.InternalError', message: 'Internal error' });
   });
 
   test('[server-t176] a locale accepted by a locale package is the Content-Language; texts of its base', async () => {

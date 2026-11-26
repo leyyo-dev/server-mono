@@ -295,7 +295,7 @@ describe('routes that cannot work', () => {
     ]) {
       testMatch.like(await memory.inject({ method: 'GET', path }), {
         status: 500,
-        body: { name: 'InternalError' },
+        body: { name: 'leyyo.core.InternalError' },
       });
     }
     assert.equal((await memory.inject({ method: 'POST', path: '/velo/bikes/3/sold' })).status, 500);
@@ -466,7 +466,7 @@ describe('routes without security', () => {
       const server = mount();
       testMatch.like(await server.inject({ method: 'GET', path: '/shop/open' }), {
         status: 500,
-        body: { name: 'InternalError' },
+        body: { name: 'leyyo.core.InternalError' },
       });
       for (const [path, body] of [
         ['/shop/secured', 'secured'] as const,

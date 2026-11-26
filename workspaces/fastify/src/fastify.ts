@@ -20,6 +20,7 @@ import {
   replyPayload,
   requestTarget,
   type HttpAddress,
+  type HttpCloseOptions,
   type HttpProviderRoute,
   type HttpReply,
   type HttpServerSetupOptions,
@@ -208,14 +209,22 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
   async listen(): Promise<HttpAddress> {
     await this.native.listen({ port: this.port, host: this.host });
     this.watchErrors(this.native.server);
+    this.watchAnswers(this.native.server);
     const address = this.native.server.address() as AddressInfo;
     return { host: address.address, port: address.port };
   }
 
-  /** Stops taking requests and waits for the running ones. */
-  async close(): Promise<void> {
-    await this.drain(this.native.close(), () => {
-      this.native.server.closeAllConnections();
-    });
+  /**
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; a keep-alive
+   * connection closes as soon as its answer is sent.
+   */
+  async close(options?: HttpCloseOptions): Promise<void> {
+    await this.drain(
+      this.native.close(),
+      () => {
+        this.native.server.closeAllConnections();
+      },
+      options,
+    );
   }
 }

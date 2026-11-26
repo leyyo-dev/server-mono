@@ -239,6 +239,8 @@ upgraded sockets included.
 
 **server-u49**
 
+**server-e374** server-t372, server-t373 — A request in flight on a keep-alive connection when the shutdown starts: it finishes, its answer carries `Connection: close` and the connection closes right after it, so the shutdown ends with the last answer instead of waiting the whole `drainTimeoutMs`. The drain hook gives `close` its time limit, and the drain ends a margin before it (a tenth, at most a second), so a drain that uses all its time never fails the hook.
+
 ## Streams with back pressure: NDJSON and server-sent events
 
 **Situation.** An export endpoint sends a million rows; a dashboard follows events live and must
@@ -301,7 +303,7 @@ class OrderController extends OrderApi { ... }
 
 **What it brings.**
 
-- A 5xx answers `InternalError` with no details; nothing internal leaks.
+- A 5xx answers `leyyo.core.InternalError` with no details; nothing internal leaks.
 - Messages in the call's language with `Content-Language` and `Vary: Accept-Language`, once the
   application sets its error texts (`errorTexts.use(...)`).
 - Filters are synchronous and run in the call's context; one that throws is logged and skipped,

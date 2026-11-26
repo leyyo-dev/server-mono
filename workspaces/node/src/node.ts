@@ -13,6 +13,7 @@ import {
   replyHeaders,
   replyPayload,
   type HttpAddress,
+  type HttpCloseOptions,
   type HttpProviderRoute,
   type HttpReply,
   type HttpServerSetupOptions,
@@ -116,10 +117,11 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
   }
 
   /**
-   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; then it stops
-   * the open streams and closes every connection.
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; a keep-alive
+   * connection closes as soon as its answer is sent. Then it stops the open streams and closes
+   * every connection.
    */
-  async close(): Promise<void> {
+  async close(options?: HttpCloseOptions): Promise<void> {
     if (!this.native.listening) {
       return;
     }
@@ -129,9 +131,13 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
       });
     });
     this.native.closeIdleConnections();
-    await this.drain(closing, () => {
-      this.native.closeAllConnections();
-    });
+    await this.drain(
+      closing,
+      () => {
+        this.native.closeAllConnections();
+      },
+      options,
+    );
   }
 
   private async _serve(req: IncomingMessage, res: ServerResponse): Promise<void> {

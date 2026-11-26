@@ -3,7 +3,7 @@ import { request as httpRequest, type Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   BaseError,
@@ -201,6 +201,17 @@ class SuiteLateApi {
   @Input(OrderIdDto)
   @Output(OrderDto)
   late(input: OrderIdDto): Promise<AsyncIterable<OrderDto>> {
+    return contract(input);
+  }
+}
+
+/** A slow answer, for the drain of a server that closes while it is written. */
+@HttpApi('/orders')
+class SuiteSlowApi {
+  @Get('/:orderId/slow')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  slow(input: OrderIdDto): Promise<OrderDto> {
     return contract(input);
   }
 }
@@ -403,6 +414,17 @@ class SuiteLateController extends SuiteLateApi {
   private async *_items(input: OrderIdDto): AsyncIterable<OrderDto> {
     await Promise.resolve();
     yield Object.assign(new OrderDto(), { id: input.orderId, title: 'late' });
+  }
+}
+
+/** How long a slow answer takes (`SuiteSlowController`), changed by each drain test. */
+const slow = { delayMs: 0 };
+
+@Controller()
+class SuiteSlowController extends SuiteSlowApi {
+  override async slow(input: OrderIdDto): Promise<OrderDto> {
+    await testTool.settle(slow.delayMs);
+    return Object.assign(new OrderDto(), { id: input.orderId, title: 'slow' });
   }
 }
 
@@ -1190,7 +1212,7 @@ export function serverSuite(
         assert.equal(tag.headers.get('order-tag'), null);
         assert.equal(tag.headers.get('injected'), null);
         // The standard error answer, never the framework's own with Node's message.
-        testMatch.like(await tag.json(), { name: 'InternalError' });
+        testMatch.like(await tag.json(), { name: 'leyyo.core.InternalError' });
       }
       assert.equal((await call('/orders/7')).status, 200);
     });
@@ -1436,7 +1458,7 @@ export function serverSuite(
         const tag = await call(`/orders/${String(orderId)}/tag`);
         assert.equal(tag.status, 500);
         assert.equal(tag.headers.get('order-tag'), null);
-        testMatch.like(await tag.json(), { name: 'InternalError' });
+        testMatch.like(await tag.json(), { name: 'leyyo.core.InternalError' });
       }
       assert.equal((await call('/orders/7')).status, 200);
     });
@@ -1550,6 +1572,105 @@ export function serverSuite(
       );
       await reader?.cancel().catch(() => undefined);
     });
+  });
+
+  // After [x.1] closed the shared server: each test here closes a server of its own.
+  describe(`drain on close`, () => {
+    const drainTimeoutMs = 5_000;
+    let drained = '';
+
+    beforeEach(async () => {
+      if (send !== undefined) {
+        return;
+      }
+      await httpServer.close();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      server = attach({ port: 0, host: '127.0.0.1', contextPath: 'suite', drainTimeoutMs });
+      httpServer.mount({ controllers: [SuiteSlowController] });
+      const address = await server.listen();
+      drained = `http://127.0.0.1:${String(address.port)}/suite`;
+    });
+
+    test(`[server-t372] close lets a request in flight on a keep-alive connection finish, then closes that connection at once instead of waiting drainTimeoutMs`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      slow.delayMs = 300;
+      const answering = keepAliveGet(`${drained}/orders/7/slow`);
+      await testTool.settle(50);
+      const startedAt = Date.now();
+      await httpServer.close();
+      const closedAfterMs = Date.now() - startedAt;
+      const answer = await answering;
+      assert.equal(answer.status, 200);
+      assert.equal((JSON.parse(answer.body) as { title: string }).title, 'slow');
+      // Told not to reuse the connection, and the server closed it right after the answer.
+      assert.equal(answer.connection, 'close');
+      assert.ok((await answer.closed) - answer.endedAt < 500);
+      assert.ok(closedAfterMs < drainTimeoutMs / 2, String(closedAfterMs));
+    });
+
+    test(`[server-t373] close given less time than drainTimeoutMs (a drain hook's limit) cuts the running requests within that time`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      slow.delayMs = 3_000;
+      const answering = keepAliveGet(`${drained}/orders/7/slow`).catch((e: unknown) => e);
+      await testTool.settle(50);
+      const startedAt = Date.now();
+      await httpServer.close({ timeoutMs: 1_000 });
+      const closedAfterMs = Date.now() - startedAt;
+      assert.ok(closedAfterMs < 1_000, String(closedAfterMs));
+      assert.ok(closedAfterMs >= 800, String(closedAfterMs));
+      // The request was cut: its connection closed without an answer.
+      assert.ok((await answering) instanceof Error);
+    });
+  });
+}
+
+/** An answer read over a socket of its own (`keepAliveGet`). */
+interface KeepAliveAnswer {
+  readonly status: number;
+  readonly connection: string | undefined;
+  readonly body: string;
+  /** When the answer ended, from `Date.now()`. */
+  readonly endedAt: number;
+  /** Settles when the server closed the connection (its socket closed). */
+  readonly closed: Promise<number>;
+}
+
+/**
+ * Sends a GET with `Connection: keep-alive` on a socket of its own, as a client that keeps its
+ * connection open does; resolves with the answer once it is read.
+ */
+function keepAliveGet(url: string): Promise<KeepAliveAnswer> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, { headers: { Connection: 'keep-alive' }, agent: false });
+    req.on('error', reject);
+    req.on('response', (res) => {
+      const socket = res.socket;
+      const closed = new Promise<number>((done) => {
+        socket.once('close', () => {
+          done(Date.now());
+        });
+      });
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode ?? 0,
+          connection: res.headers.connection,
+          body,
+          endedAt: Date.now(),
+          closed,
+        });
+      });
+    });
+    req.end();
   });
 }
 

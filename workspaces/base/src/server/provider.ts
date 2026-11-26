@@ -273,6 +273,21 @@ export interface HttpServerOptions {
   readonly keepAliveTimeoutMs?: number;
 }
 
+/** Options of `HttpServerProvider.close`. */
+export interface HttpCloseOptions {
+  /**
+   * The time the caller gives the whole close (the limit of the drain hook that runs it). The
+   * wait for the running requests stays enough below it, a tenth of it and at most a second, that
+   * the connections are cut and the close ends within it, also when `drainTimeoutMs` is longer.
+   */
+  readonly timeoutMs?: number;
+}
+
+/** The share of a close's time kept for cutting the connections after the drain (`close`). */
+const CLOSE_MARGIN_SHARE = 0.1;
+/** The most a close keeps for cutting the connections after the drain. */
+const CLOSE_MARGIN_MAX_MS = 1_000;
+
 /** The timeouts of a server on `node:http`, as every provider on it applies them. */
 export interface HttpServerTimeouts {
   readonly requestTimeoutMs: number;
@@ -343,6 +358,12 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   private readonly _paths = new HttpRouter();
   /** The servers with the permanent `'error'` listener of `watchErrors`. */
   private readonly _watched = new WeakSet<Server>();
+  /** The servers whose answers `watchAnswers` follows. */
+  private readonly _answered = new WeakSet<Server>();
+  /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
+  private readonly _answers = new Set<ServerResponse>();
+  /** Whether `drain` runs: an answer then closes its keep-alive connection. */
+  private _isDraining = false;
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
@@ -497,6 +518,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       });
     });
     this.watchErrors(server);
+    this.watchAnswers(server);
   }
 
   /**
@@ -511,6 +533,36 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     server.on('error', (e: unknown) => {
       log.error('the http server failed', e, {
         provider: this.label,
+      });
+    });
+  }
+
+  /**
+   * Follows the answers of a listening `node:http` server, once per server, so that a drain
+   * (`drain`) closes each keep-alive connection as soon as its answer is sent: an answer not yet
+   * started gets `Connection: close`, and a connection that goes idle when its answer ends is
+   * closed. Without it a client keeping its connection open would hold the close for the whole
+   * `drainTimeoutMs`. While the server runs, keep-alive is untouched. `listenOn` calls it; a
+   * provider whose framework listens itself (Fastify) calls it after the listen.
+   */
+  protected watchAnswers(server: Server): void {
+    if (this._answered.has(server)) {
+      return;
+    }
+    this._answered.add(server);
+    // Before the framework's listener, so the header is set before any answer starts.
+    server.prependListener('request', (_request: IncomingMessage, response: ServerResponse) => {
+      if (this._isDraining) {
+        response.setHeader('Connection', 'close');
+      }
+      this._answers.add(response);
+      response.once('finish', () => {
+        if (this._isDraining) {
+          server.closeIdleConnections();
+        }
+      });
+      response.once('close', () => {
+        this._answers.delete(response);
       });
     });
   }
@@ -802,23 +854,62 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   abstract listen(): Promise<HttpAddress>;
 
   /**
-   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs`; then the open
-   * streams are stopped and every connection is closed.
+   * Stops taking requests and waits for the running ones, at most `drainTimeoutMs` (less when
+   * `options.timeoutMs` leaves less); then the open streams are stopped and every connection is
+   * closed. A keep-alive connection closes as soon as its answer is sent.
    */
-  abstract close(): Promise<void>;
+  abstract close(options?: HttpCloseOptions): Promise<void>;
+
+  /**
+   * How long a close waits for the running requests: `drainTimeoutMs`, or less when the caller
+   * gives the close less time (`HttpCloseOptions.timeoutMs`), keeping a margin to cut the
+   * connections within it.
+   */
+  protected drainMsOf(options: HttpCloseOptions = {}): number {
+    const { timeoutMs } = options;
+    if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+      return this.drainTimeoutMs;
+    }
+    const margin = Math.min(CLOSE_MARGIN_MAX_MS, timeoutMs * CLOSE_MARGIN_SHARE);
+    return Math.max(0, Math.min(this.drainTimeoutMs, timeoutMs - margin));
+  }
 
   /**
    * Waits for `closing` (the server's close, which waits for the running requests and the
-   * upgraded sockets); after `drainTimeoutMs` stops the open streams, calls `closeAll` (to close
-   * every connection), cuts the upgraded sockets still open (a WebSocket server that has not
-   * closed them yet) and waits for `closing` again. A provider's `close` runs through it.
+   * upgraded sockets); meanwhile each keep-alive connection closes once its answer is sent
+   * (`watchAnswers`). After `drainMsOf(options)` it stops the open streams, calls `closeAll` (to
+   * close every connection), cuts the upgraded sockets still open (a WebSocket server that has
+   * not closed them yet) and waits for `closing` again. A provider's `close` runs through it.
    */
-  protected async drain(closing: Promise<void>, closeAll: () => void): Promise<void> {
+  protected async drain(
+    closing: Promise<void>,
+    closeAll: () => void,
+    options?: HttpCloseOptions,
+  ): Promise<void> {
+    this._isDraining = true;
+    for (const answer of this._answers) {
+      if (!answer.headersSent) {
+        answer.setHeader('Connection', 'close');
+      }
+    }
+    try {
+      await this._drainWithin(closing, closeAll, this.drainMsOf(options));
+    } finally {
+      this._isDraining = false;
+    }
+  }
+
+  /** `drain` after the answers were told to close their connections. */
+  private async _drainWithin(
+    closing: Promise<void>,
+    closeAll: () => void,
+    waitMs: number,
+  ): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<false>((resolve) => {
       timer = setTimeout(() => {
         resolve(false);
-      }, this.drainTimeoutMs);
+      }, waitMs);
     });
     try {
       if (await Promise.race([closing.then(() => true), deadline])) {

@@ -20,7 +20,7 @@ export interface HttpErrorCase {
   readonly standard: HttpReply;
   /**
    * The body of the standard answer (`ErrorResponse` of `@leyyo/core`): in the language of the
-   * call, hidden behind `InternalError` for 5xx.
+   * call, hidden behind `leyyo.core.InternalError` for 5xx.
    */
   readonly body: ErrorResponse;
   /** The request, when the error belongs to a route's call; a provider's own errors have none. */

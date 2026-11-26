@@ -4,6 +4,7 @@ import {
   callLanguage,
   errorHeaders,
   errorTexts,
+  HIDDEN_ERROR_NAME,
   toErrorResult,
 } from '@leyyo/core';
 import { httpErrorFilters, type HttpErrorCase, type HttpErrorFilter } from './error-filters.ts';
@@ -65,12 +66,12 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
  * message, and its items', in the language of the call (`toErrorResult`); `Vary` names
  * `Accept-Language`, so a cache keeps an answer per language. With `error`, the header names the
  * language its message is really in (`errorTexts.languageOf`): `en`, the language of the messages
- * in code, when the call's language has no text of it. A hidden 5xx (`InternalError`) has no text
+ * in code, when the call's language has no text of it. A hidden 5xx (`HIDDEN_ERROR_NAME`) has no text
  * of the call and stays as it is.
  */
 export function localizeErrorReply(reply: HttpReply, error?: BaseError): HttpReply {
   const name = (reply.body as { name?: unknown } | undefined)?.name;
-  if (name === 'InternalError' || errorTexts.source === undefined) {
+  if (name === HIDDEN_ERROR_NAME || errorTexts.source === undefined) {
     return reply;
   }
   return {
