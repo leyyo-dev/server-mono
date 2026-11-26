@@ -1,8 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { afterEach, beforeEach, describe, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import {
   config,
+  developerWarnings,
   Field,
   Fqn,
   Input,
@@ -21,9 +22,12 @@ import {
   Controller,
   httpServer,
   Signed,
+  signedLinks,
   signedRoutes,
   type MemoryHttpProvider,
 } from '@leyyo/server';
+import { memorySignedLinkStore } from '@leyyo/server/testing';
+import { signedLinkStoreSuite } from '@leyyo/server/testing/suite';
 import { memoryServer } from './fixtures.ts';
 
 const START = new Date('2026-11-18T10:00:00Z').getTime();
@@ -54,11 +58,32 @@ class NewsletterController {
   }
 }
 
+/** How many times the confirmation ran. */
+let confirmed = 0;
+
+/** The input of the confirmation link. */
+class ConfirmDto {
+  @Query() @Field('leyyo.core.PlainText') email!: string;
+}
+
+@Fqn('velo.account.AccountController')
+@Controller({ path: '/accounts' })
+class AccountController {
+  @Get('/confirm')
+  @Signed({ once: true })
+  @Input(ConfirmDto)
+  @Output('string')
+  confirm(input: ConfirmDto): string {
+    confirmed++;
+    return `${input.email} confirmed`;
+  }
+}
+
 /** A memory server with the newsletter routes under `notification-api`, the key ring loaded. */
 async function ready(): Promise<MemoryHttpProvider> {
   dataProtection.configure({ store: new MemoryKeyStore() });
   await keyRing.refresh();
-  return memoryServer([NewsletterController], 'notification-api');
+  return memoryServer([NewsletterController, AccountController], 'notification-api');
 }
 
 /** Follows a link (a path with its query) on the memory server. */
@@ -244,5 +269,91 @@ describe('signed links', () => {
     assert.equal(reply.status, 500);
     // A route without @Signed is not touched.
     assert.equal((await follow(memory, '/notification-api/newsletters/weekly')).status, 200);
+  });
+});
+
+signedLinkStoreSuite('memory', () => memorySignedLinkStore());
+
+describe('links made for one use', () => {
+  /** A link to the confirmation, made for one use, ending in an hour. */
+  const confirmLink = (): string =>
+    signedRoutes.url(
+      [AccountController, 'confirm'],
+      { email: EMAIL },
+      { once: true, ttlMs: 3_600_000 },
+    );
+
+  test('[server-t355] a link made for one use works once; again it is refused with UrlSignatureUsedError', async () => {
+    signedLinks.use(memorySignedLinkStore());
+    const memory = await ready();
+    confirmed = 0;
+    const link = confirmLink();
+    assert.match(link, /[?&]once=[0-9a-f-]{36}\.\d+&/);
+    const first = await follow(memory, link);
+    assert.equal(first.status, 200);
+    assert.equal(first.body, `${EMAIL} confirmed`);
+    const again = await follow(memory, link);
+    assert.equal(again.status, 403);
+    assert.equal((again.body as ErrorResponse).name, 'leyyo.http.UrlSignatureUsedError');
+    assert.equal(confirmed, 1);
+    assert.equal((await follow(memory, confirmLink())).status, 200);
+  });
+
+  test('[server-t356] a route for one use takes no other signed link; a changed once is a wrong signature', async () => {
+    signedLinks.use(memorySignedLinkStore());
+    const memory = await ready();
+    const plain = signedRoutes.url([AccountController, 'confirm'], { email: EMAIL });
+    assert.equal((await follow(memory, plain)).status, 403);
+    const changed = confirmLink().replace(/once=[0-9a-f]/, 'once=0');
+    const reply = await follow(memory, changed);
+    assert.equal(reply.status, 403);
+    assert.equal((reply.body as ErrorResponse).name, 'leyyo.http.UrlSignatureInvalidError');
+  });
+
+  test('[server-t357] a link made for one use is marked on a plain signed route too', async () => {
+    signedLinks.use(memorySignedLinkStore());
+    const memory = await ready();
+    const link = signedRoutes.url(
+      [NewsletterController, 'unsubscribe'],
+      { list: 'weekly', email: EMAIL },
+      { once: true, ttlMs: 3_600_000 },
+    );
+    assert.equal((await follow(memory, link)).status, 200);
+    assert.equal((await follow(memory, link)).status, 403);
+  });
+
+  test('[server-t358] a route for one use without a store is closed with a developer warning', async () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+    });
+    const memory = await ready();
+    assert.ok(warned.mock.calls.some((c) => c[0] === 'leyyo.server.route.signed.storeless'));
+    confirmed = 0;
+    assert.equal((await follow(memory, confirmLink())).status, 500);
+    assert.equal(confirmed, 0);
+  });
+
+  test('[server-t359] a link for one use needs an end and a parameter cannot be named once; a second store is refused', async () => {
+    signedLinks.use(memorySignedLinkStore());
+    await ready();
+    const codeOf = (run: () => unknown): string | undefined =>
+      (testTool.errorOf(run) as DeveloperError | undefined)?.code;
+    assert.equal(
+      codeOf(() =>
+        signedRoutes.url([AccountController, 'confirm'], { email: EMAIL }, { once: true }),
+      ),
+      'leyyo.http.signed-url.once-without-end',
+    );
+    assert.equal(
+      codeOf(() => signedRoutes.url([AccountController, 'confirm'], { email: EMAIL, once: 'x' })),
+      'leyyo.http.signed-url.reserved-param',
+    );
+    assert.equal(
+      codeOf(() => {
+        signedLinks.use(memorySignedLinkStore());
+      }),
+      'leyyo.http.signed-link.store-set',
+    );
   });
 });

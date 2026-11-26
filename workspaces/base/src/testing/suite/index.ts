@@ -3,3 +3,4 @@
 export { guardSuite } from './guard-suite.ts';
 export { inputSuite } from './input-suite.ts';
 export { serverSuite, type SuiteOptions, type SuiteSender } from './server-suite.ts';
+export { signedLinkStoreSuite } from './signed-link-store-suite.ts';

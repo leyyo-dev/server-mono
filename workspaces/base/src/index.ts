@@ -127,13 +127,17 @@ export {
   signedRoutes,
   type SignedRouteTarget,
   type SignedRoutes,
+  type SignedOptions,
   type SignedUrlOptions,
   type SignedUrlValue,
+  type VerifiedLink,
 } from './server/signed-url.ts';
+export { signedLinks, type SignedLinks, type SignedLinkStore } from './server/signed-links.ts';
 export { SignedUrlConfig } from './config/signed-url.config.ts';
 export { UrlSignatureExpiredError } from './server/errors/url-signature-expired.error.ts';
 export { UrlSignatureInvalidError } from './server/errors/url-signature-invalid.error.ts';
 export { UrlSignatureMissingError } from './server/errors/url-signature-missing.error.ts';
+export { UrlSignatureUsedError } from './server/errors/url-signature-used.error.ts';
 export {
   replyFinisher,
   type CompressionEncoding,

@@ -108,6 +108,16 @@ export interface RouteChecks {
    */
   conflictOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem;
   /**
+   * The problem of a route of `@Signed({ once: true })` while no store of signed links is attached
+   * (`hasStore`): it could not mark a link used, so it is closed rather than letting a link work
+   * twice; `undefined` otherwise.
+   */
+  signedLinkProblemOf(
+    checked: CheckedRoute,
+    plan: Pick<HandlerPlan, 'middleware'>,
+    hasStore: boolean,
+  ): RouteProblem | undefined;
+  /**
    * Warns of a problem (`developerWarnings`, about `target` so `@Suppress` reaches it) and writes
    * it to `.TODO.md` on a developer machine.
    * The key, the code, the message, the hint and the fix are passed through as they are: each is
@@ -269,6 +279,33 @@ class RouteChecksImpl implements RouteChecks {
         target: checked.where,
         hint: 'Every route says who may call it: a security middleware (@Authenticate, a permission rule, an app-wide one) or @Public for a route open to everyone. In production and staging, and while DEPLOY_ENV (or NODE_ENV) states no environment, a route that says nothing is closed (answered as a developer error, 500) unless SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false.',
         fix: `Put a security decorator of @leyyo/security on ${checked.where} or its class (or add one for the app), or @Public() when the route is open on purpose.`,
+      },
+    };
+  }
+
+  signedLinkProblemOf(
+    checked: CheckedRoute,
+    plan: Pick<HandlerPlan, 'middleware'>,
+    hasStore: boolean,
+  ): RouteProblem | undefined {
+    const isOnce = plan.middleware.some(
+      (m) =>
+        m.def.fqn === 'leyyo.http.Signed' &&
+        (m.options as { once?: boolean } | undefined)?.once === true,
+    );
+    if (!isOnce || hasStore) {
+      return undefined;
+    }
+    const shown = `${checked.route.method} ${checked.fullPath}`;
+    return {
+      key: 'leyyo.server.route.signed.storeless',
+      code: 'leyyo.http.signed-link.no-store',
+      message: `${shown} of ${checked.where} takes links made for one use, but no store of signed links is attached`,
+      params: {
+        route: shown,
+        target: checked.where,
+        hint: 'A link made for one use is marked used in a store before the handler runs; without a store it could be followed twice, so the route is closed.',
+        fix: "signedLinks.use(sqlSignedLinkStore('main')) of @leyyo/server-link-sql, or documentSignedLinkStore('main') of @leyyo/server-link-document, before the start.",
       },
     };
   }

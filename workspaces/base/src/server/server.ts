@@ -62,6 +62,7 @@ import { httpServerMetrics } from './metrics.ts';
 import { nestQuery } from './nested-query.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
+import { signedLinks } from './signed-links.ts';
 import { routeChecks, type ConflictingRoute } from './route-checks.ts';
 import { varyHeader } from './vary.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
@@ -563,6 +564,10 @@ class HttpServerImpl implements HttpServer {
       // Every problem is warned of; the first one not silenced closes the route.
       const error = routeChecks.report(problem, target);
       closed ??= error;
+    }
+    const linkProblem = routeChecks.signedLinkProblemOf(checked, plan, signedLinks.isConfigured);
+    if (linkProblem !== undefined) {
+      closed ??= routeChecks.report(linkProblem, target);
     }
     const unsecured = routeChecks.securityProblemOf(checked, cls, plan);
     if (unsecured !== undefined) {

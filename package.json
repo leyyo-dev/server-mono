@@ -29,7 +29,9 @@
     "workspaces/aws",
     "workspaces/azure",
     "workspaces/gcp",
-    "workspaces/render"
+    "workspaces/render",
+    "workspaces/link-sql",
+    "workspaces/link-document"
   ],
   "engines": {
     "node": ">=24"

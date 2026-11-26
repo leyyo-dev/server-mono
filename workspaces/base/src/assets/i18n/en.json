@@ -1,6 +1,7 @@
 {
   "leyyo.http.error": {
     "BodyTooLargeError": "The request body is larger than {{limitBytes}} bytes",
+    "ClientGoneError": "The client closed the connection before the answer",
     "FileRangeError": "The range {{range}} is outside the file of {{sizeBytes}} bytes",
     "InvalidBodyError": "The request body cannot be read",
     "InvalidPathError": "The request path cannot be read",
@@ -12,6 +13,7 @@
     "UploadTypeError": "The file of {{field}} must be one of {{types}}",
     "UrlSignatureExpiredError": "The link expired at {{expiredAt}}",
     "UrlSignatureInvalidError": "The signature of the link is wrong",
-    "UrlSignatureMissingError": "The link has no signature"
+    "UrlSignatureMissingError": "The link has no signature",
+    "UrlSignatureUsedError": "The link was used already"
   }
 }

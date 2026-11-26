@@ -7,15 +7,27 @@ import {
   getFqn,
   type HandlerContext,
 } from '@leyyo/core';
+import { randomUUID } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import { SignedUrlConfig } from '../config/signed-url.config.ts';
 import { UrlSignatureExpiredError } from './errors/url-signature-expired.error.ts';
 import { UrlSignatureInvalidError } from './errors/url-signature-invalid.error.ts';
 import { UrlSignatureMissingError } from './errors/url-signature-missing.error.ts';
+import { UrlSignatureUsedError } from './errors/url-signature-used.error.ts';
+import { signedLinks } from './signed-links.ts';
 import { HTTP_REQUEST, httpServer } from './server.ts';
 
 /** The query parameter that carries the signature of a link. */
 const SIGNATURE = 'signature';
+
+/**
+ * The query parameter of a link made for one use: its id and its end in epoch milliseconds,
+ * `{uuid}.{ms}`, inside the signature.
+ */
+const ONCE = 'once';
+
+/** The value of `once`: a UUID and the end of the link. */
+const ONCE_VALUE = /^([0-9a-f-]{36})\.(\d{1,15})$/;
 
 /** The purpose of the signatures of links, with the key ring of `@leyyo/protect`. */
 const PURPOSE = 'leyyo.http.signed-url';
@@ -60,6 +72,30 @@ export interface SignedUrlOptions {
    * `SERVER_SIGNED_URL_BASE_URL`. Never part of the signature.
    */
   readonly baseUrl?: string;
+  /**
+   * A link that works once (an e-mail confirmation, a password reset, a magic link): it carries an
+   * id inside its signature, and the route marks it used in the store of `signedLinks` before its
+   * handler runs. It needs an end (`ttlMs` or `expiresAt`), after which its mark may go.
+   */
+  readonly once?: boolean;
+}
+
+/** What a link that passed `signedRoutes.verify` carries. */
+export interface VerifiedLink {
+  /** The id of a link made for one use, `undefined` for another link. */
+  readonly onceId?: string;
+  /** The end of a link made for one use. */
+  readonly expiresAt?: Date;
+}
+
+/** The options of `@Signed`. */
+export interface SignedOptions {
+  /**
+   * Takes only links made for one use (`once: true` of `signedRoutes.url`), and each once: a link
+   * followed again is refused with `UrlSignatureUsedError` (403). Needs a store of `signedLinks`;
+   * without one the route is closed at the start (`leyyo.server.route.signed.storeless`).
+   */
+  readonly once?: boolean;
 }
 
 /** A request as the check of a signed link reads it: its full path and its parsed query. */
@@ -88,7 +124,8 @@ export interface SignedRoutes {
    * `leyyo.http.signed-url.unknown-route` for a route that is not mounted,
    * `leyyo.http.signed-url.ambiguous-route` for a name of several routes,
    * `leyyo.http.signed-url.missing-param` for a path parameter without a value,
-   * `leyyo.http.signed-url.reserved-param` for a parameter named `signature`, and those of
+   * `leyyo.http.signed-url.reserved-param` for a parameter named `signature` or `once`,
+   * `leyyo.http.signed-url.once-without-end` for a link made for one use without an end, and those of
    * `Protector.sign` (`leyyo.protect.invalid-expiry`, `leyyo.protect.not-ready`).
    * @see RFC 3986 2.1
    * @see RFC 2104
@@ -99,12 +136,13 @@ export interface SignedRoutes {
     options?: SignedUrlOptions,
   ): string;
   /**
-   * Checks the signature of a request (its full path and parsed query); `@Signed` calls it.
+   * Checks the signature of a request (its full path and parsed query) and gives the id of a link
+   * made for one use; `@Signed` calls it and marks that id used.
    * @throws {UrlSignatureMissingError} 403 without `signature`; {UrlSignatureInvalidError} 403
    * for a wrong one; {UrlSignatureExpiredError} 403 after its end; {DeveloperError}
    * `leyyo.http.signed-url.no-protection`.
    */
-  verify(request: SignedRequest): void;
+  verify(request: SignedRequest): VerifiedLink;
 }
 
 class SignedRoutesImpl implements SignedRoutes {
@@ -146,13 +184,13 @@ class SignedRoutesImpl implements SignedRoutes {
       .join('/');
     const query: Record<string, string[]> = {};
     for (const [name, value] of Object.entries(params)) {
-      if (name === SIGNATURE) {
+      if (name === SIGNATURE || name === ONCE) {
         throw new DeveloperError(
           'leyyo.http.signed-url.reserved-param',
-          `A signed link cannot have a parameter named ${SIGNATURE}`,
+          `A signed link cannot have a parameter named ${name}`,
           {
             route: this._label(target),
-            hint: `The query parameter ${SIGNATURE} carries the signature of the link.`,
+            hint: `The query parameters ${SIGNATURE} and ${ONCE} carry the signature of the link and the id of a link made for one use.`,
             fix: 'Give the parameter another name.',
           },
         );
@@ -163,6 +201,10 @@ class SignedRoutesImpl implements SignedRoutes {
       const values: readonly (string | number | boolean | bigint)[] =
         typeof value === 'object' ? value : [value];
       query[name] = values.map((v) => String(v));
+    }
+    const ends = this._endOf(options, this._label(target));
+    if (ends !== undefined) {
+      query[ONCE] = [`${randomUUID()}.${String(ends.getTime())}`];
     }
     // The path of the link is the canonical one, so it is never decoded otherwise.
     const canonical = this._canonical(path, query);
@@ -179,16 +221,22 @@ class SignedRoutesImpl implements SignedRoutes {
       );
     }
     const { ttlMs, expiresAt } = options;
-    const signature = protector.sign(canonical.data, {
-      ...(ttlMs === undefined ? {} : { ttlMs }),
-      ...(expiresAt === undefined ? {} : { expiresAt }),
-    });
+    // A link for one use ends at the moment its id carries, so its mark goes with it.
+    const signature = protector.sign(
+      canonical.data,
+      ends === undefined
+        ? {
+            ...(ttlMs === undefined ? {} : { ttlMs }),
+            ...(expiresAt === undefined ? {} : { expiresAt }),
+          }
+        : { expiresAt: ends },
+    );
     const base = options.baseUrl ?? this._baseUrl();
     const link = `${canonical.path}?${canonical.query === '' ? '' : `${canonical.query}&`}${SIGNATURE}=${signature}`;
     return base === undefined ? link : `${base.replace(/\/+$/, '')}${link}`;
   }
 
-  verify(request: SignedRequest): void {
+  verify(request: SignedRequest): VerifiedLink {
     const given = request.query[SIGNATURE];
     if (given === undefined) {
       throw new UrlSignatureMissingError({ path: request.path });
@@ -219,6 +267,42 @@ class SignedRoutesImpl implements SignedRoutes {
       }
       throw e;
     }
+    const once = request.query[ONCE];
+    if (once === undefined) {
+      return {};
+    }
+    // Signed, so made here; anything else would be a forged link that passed, so never taken.
+    const found = typeof once === 'string' ? ONCE_VALUE.exec(once) : null;
+    if (found?.[1] === undefined || found[2] === undefined) {
+      throw new UrlSignatureInvalidError({ path: request.path });
+    }
+    return { onceId: found[1], expiresAt: new Date(Number(found[2])) };
+  }
+
+  /**
+   * The end of a link made for one use; `undefined` for another link.
+   * @throws {DeveloperError} `leyyo.http.signed-url.once-without-end` without `ttlMs` or
+   * `expiresAt`; `leyyo.protect.invalid-expiry` comes from the signing for a wrong one.
+   */
+  private _endOf(options: SignedUrlOptions, route: string): Date | undefined {
+    if (options.once !== true) {
+      return undefined;
+    }
+    if (options.ttlMs !== undefined) {
+      return new Date(Date.now() + options.ttlMs);
+    }
+    if (options.expiresAt !== undefined) {
+      return new Date(options.expiresAt);
+    }
+    throw new DeveloperError(
+      'leyyo.http.signed-url.once-without-end',
+      `The link of ${route} made for one use has no end`,
+      {
+        route,
+        hint: 'The mark of a used link is kept until the link ends; a link without an end would keep its mark forever.',
+        fix: 'signedRoutes.url(route, params, { once: true, ttlMs: 3_600_000 })',
+      },
+    );
   }
 
   /**
@@ -344,18 +428,26 @@ class SignedRoutesImpl implements SignedRoutes {
 /** Signed links to the application's own routes: `signedRoutes.url([C, 'm'], params, options)`. */
 export const signedRoutes: SignedRoutes = new SignedRoutesImpl();
 
-const signedDef = defineCheck({
+const signedDef = defineCheck<SignedOptions | undefined>({
   fqn: 'leyyo.http.Signed',
   contexts: ['http'],
   // The signature is the call's credential: a signed route needs no other security.
   tags: ['security'],
   failure: UrlSignatureInvalidError,
-  callback: (ctx: HandlerContext): boolean => {
+  callback: async (ctx: HandlerContext, options: SignedOptions | undefined): Promise<boolean> => {
     const request = ctx.find(HTTP_REQUEST);
     if (request === undefined) {
       return false;
     }
-    signedRoutes.verify(request);
+    const link = signedRoutes.verify(request);
+    if (link.onceId === undefined || link.expiresAt === undefined) {
+      // A route for links of one use takes no other link: it could be followed again and again.
+      return options?.once !== true;
+    }
+    // Marked before the handler runs: the link never works twice, also when the handler fails.
+    if (!(await signedLinks.consume(link.onceId, link.expiresAt))) {
+      throw new UrlSignatureUsedError({ path: request.path });
+    }
     return true;
   },
 });
@@ -366,5 +458,12 @@ const signedDef = defineCheck({
  * with `UrlSignatureInvalidError`, an expired one with `UrlSignatureExpiredError` (all 403),
  * before the input is read. A call that did not come over HTTP is refused. It is the route's
  * security (tag `security`): a signed route needs no `@Public` or other security middleware.
+ *
+ * `@Signed({ once: true })` takes only links made for one use and marks each used in the store of
+ * `signedLinks` before the handler runs; a link followed again is refused with
+ * `UrlSignatureUsedError` (403). A link made for one use is marked on any signed route, so it never
+ * works twice wherever it points.
  */
-export const Signed = signedDef.factory(() => signedDef.decorate());
+export const Signed = signedDef.factory((options?: SignedOptions) =>
+  signedDef.decorate(options ?? {}),
+);
