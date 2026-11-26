@@ -17,6 +17,7 @@ import {
   testResets,
   type HandlerContext,
   Output,
+  defineNamespace,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
@@ -25,7 +26,10 @@ import { CallerLanguage } from '@leyyo/caller-language';
 import { locales } from '@leyyo/i18n-locale';
 import { Controller, HTTP_RESPONSE, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
-@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'velo.shop.OrderLockedError' })
+/** The FQN prefix of the errors of this test file. */
+const FQN = defineNamespace('velo.shop');
+
+@ErrorDef(FQN, { message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
 
 @HttpApi('/orders')

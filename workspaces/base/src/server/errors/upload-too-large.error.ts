@@ -1,9 +1,9 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** An uploaded file is larger than its field takes. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The file of {{field}} is larger than {{maxSizeBytes}} bytes',
   group: 'validation',
-  fqn: 'leyyo.http.UploadTooLargeError',
 })
 export class UploadTooLargeError extends ContentTooLargeError {}

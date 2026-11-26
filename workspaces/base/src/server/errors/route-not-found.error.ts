@@ -1,8 +1,8 @@
 import { ErrorDef, NotFoundError } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** No route has the method and the path. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'No route for {{method}} {{path}}',
-  fqn: 'leyyo.http.RouteNotFoundError',
 })
 export class RouteNotFoundError extends NotFoundError {}

@@ -1,9 +1,9 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** The request body is larger than the server takes. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The request body is larger than {{limitBytes}} bytes',
   group: 'validation',
-  fqn: 'leyyo.http.BodyTooLargeError',
 })
 export class BodyTooLargeError extends ContentTooLargeError {}

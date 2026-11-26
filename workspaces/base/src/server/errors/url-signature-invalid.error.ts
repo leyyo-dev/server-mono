@@ -1,4 +1,5 @@
 import { ErrorDef, ForbiddenError } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /**
  * The signature of a signed link (`@Signed`) does not hold: the path or the query was changed, the
@@ -6,8 +7,7 @@ import { ErrorDef, ForbiddenError } from '@leyyo/core';
  * revoked. These are one class on purpose, as `ProtectedPayloadInvalidError` of `@leyyo/protect`
  * is: telling them apart would help an attacker. 403.
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The signature of the link is wrong',
-  fqn: 'leyyo.http.UrlSignatureInvalidError',
 })
 export class UrlSignatureInvalidError extends ForbiddenError {}

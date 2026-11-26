@@ -1,9 +1,9 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** A multipart form has more parts (fields and files) than the server takes. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The form has more than {{limit}} parts',
   group: 'validation',
-  fqn: 'leyyo.http.TooManyPartsError',
 })
 export class TooManyPartsError extends ContentTooLargeError {}

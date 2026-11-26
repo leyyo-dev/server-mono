@@ -10,6 +10,7 @@ import {
   provider,
   type ErrorResponse,
   Output,
+  defineNamespace,
 } from '@leyyo/core';
 import { EventStream, Get } from '@leyyo/common-http';
 import {
@@ -25,7 +26,10 @@ import {
 import { testMatch } from '@leyyo/core/testing';
 import { OrderIdDto, memoryServer } from './fixtures.ts';
 
-@ErrorDef({ message: 'Order {{orderId}} is locked', fqn: 'test.filters.OrderLockedError' })
+/** The FQN prefix of the errors of this test file. */
+const FQN = defineNamespace('test.filters');
+
+@ErrorDef(FQN, { message: 'Order {{orderId}} is locked' })
 class OrderLockedError extends ConflictError {}
 
 /** Answers every error as plain text: `text:<name>`. */

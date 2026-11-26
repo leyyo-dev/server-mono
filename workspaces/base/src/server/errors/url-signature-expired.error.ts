@@ -1,4 +1,5 @@
 import { ErrorDef, ForbiddenError } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /**
  * A signed link with an end (`signedRoutes.url(..., { ttlMs })`) was followed after it, with
@@ -7,8 +8,7 @@ import { ErrorDef, ForbiddenError } from '@leyyo/core';
  * 15.1). A class of its own, so a page can offer a new link ("the link expired, send it again").
  * @see RFC 9110 15.5.4
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The link expired at {{expiredAt}}',
-  fqn: 'leyyo.http.UrlSignatureExpiredError',
 })
 export class UrlSignatureExpiredError extends ForbiddenError {}
