@@ -12,7 +12,17 @@ export interface InjectedRequest {
   readonly query?: Readonly<Record<string, string | readonly string[]>>;
   /** Header names in any case. */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The parsed body. Without `rawBody`, its bytes are made from it as a client would send them:
+   * a string or bytes as they are, any other value as JSON.
+   */
   readonly body?: unknown;
+  /**
+   * The body as the client sent it (`HttpRequest.rawBody`), for a check that signs the body
+   * (`@VerifyWebhook` of `@leyyo/webhook-receiver`): a string is taken as UTF-8. Without `body`,
+   * it is also the body: parsed as JSON when `content-type` names JSON, else the text.
+   */
+  readonly rawBody?: string | Uint8Array;
   readonly files?: Readonly<Record<string, readonly HttpFile[]>>;
   /** The address the connection comes from (`HttpRequest.ip`), e.g. a proxy's; none by default. */
   readonly ip?: string;
@@ -52,9 +62,45 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
       headers: Object.fromEntries(
         Object.entries(request.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]),
       ),
-      body: request.body,
+      body: request.body === undefined ? this._bodyOf(request) : request.body,
       files: request.files ?? {},
       ...(request.ip === undefined ? {} : { ip: request.ip }),
+      ...this._rawBodyOf(request),
     });
+  }
+
+  /**
+   * The bytes of an injected body: `rawBody` as given, else made from `body`; none for a multipart
+   * form (its parts are files) or without a body, like the real providers.
+   */
+  private _rawBodyOf(request: InjectedRequest): { rawBody?: Uint8Array } {
+    const raw = request.rawBody ?? request.body;
+    if (raw === undefined || request.files !== undefined) return {};
+    if (raw instanceof Uint8Array) return { rawBody: raw };
+    if (typeof raw === 'string') return { rawBody: new TextEncoder().encode(raw) };
+    try {
+      // A value JSON cannot write (a bigint, a cycle) has no bytes, like a body no client sends.
+      return { rawBody: new TextEncoder().encode(JSON.stringify(raw)) };
+    } catch {
+      return {};
+    }
+  }
+
+  /** The body read from `rawBody` when no `body` is given: JSON when `content-type` says so. */
+  private _bodyOf(request: InjectedRequest): unknown {
+    if (request.rawBody === undefined) return undefined;
+    const text =
+      typeof request.rawBody === 'string'
+        ? request.rawBody
+        : new TextDecoder().decode(request.rawBody);
+    const type = Object.entries(request.headers ?? {}).find(
+      ([key]) => key.toLowerCase() === 'content-type',
+    )?.[1];
+    if (type === undefined || !/[/+]json\b/i.test(type)) return text;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return text;
+    }
   }
 }
