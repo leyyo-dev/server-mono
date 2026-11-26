@@ -267,7 +267,7 @@ class RouteChecksImpl implements RouteChecks {
       params: {
         route: shown,
         target: checked.where,
-        hint: 'Every route says who may call it: a security middleware (@Authenticate, a permission rule, an app-wide one) or @Public for a route open to everyone. In production and staging a route that says nothing is closed unless SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false.',
+        hint: 'Every route says who may call it: a security middleware (@Authenticate, a permission rule, an app-wide one) or @Public for a route open to everyone. In production and staging, and while DEPLOY_ENV (or NODE_ENV) states no environment, a route that says nothing is closed (answered as a developer error, 500) unless SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false.',
         fix: `Put a security decorator of @leyyo/security on ${checked.where} or its class (or add one for the app), or @Public() when the route is open on purpose.`,
       },
     };
