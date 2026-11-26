@@ -220,7 +220,7 @@ describe('RFC 9457', () => {
     assert.equal(problem['status'], 409);
     assert.equal(problem['detail'], 'Order 7 is locked');
     assert.equal(problem['instance'], 'corr-9');
-    assert.deepEqual(problem['params'], { $status: 409, orderId: 7 });
+    assert.deepEqual(problem['params'], { orderId: 7 });
     assert.equal(typeof problem['time'], 'number');
     assert.equal(problem['name'], undefined);
     assert.equal(problem['message'], undefined);

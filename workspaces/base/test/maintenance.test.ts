@@ -64,7 +64,8 @@ describe('maintenance', () => {
     assert.equal(body.name, 'leyyo.http.RouteMaintenanceError');
     assert.equal(reply.statusText, 'leyyo.http.RouteMaintenanceError');
     assert.equal(body.message, 'The route is off for maintenance');
-    assert.deepEqual(body.params, { $status: 503, reason: 'migration', until });
+    assert.deepEqual(body.params, { reason: 'migration', until });
+    assert.equal(body.status, 503);
     const retry = Number(reply.headers['Retry-After']);
     assert.ok(retry > 55 && retry <= 60, String(retry));
     assert.equal((await memory.inject({ method: 'GET', path: '/orders-api/orders' })).status, 200);

@@ -106,6 +106,11 @@ class ScanReplyDto {
   @Field('boolean') isBytes!: boolean;
 }
 
+/** A search whose fields are all optional: any object passes, a body that is not one never. */
+class SearchDto {
+  @Field('leyyo.core.PlainText | undefined') text?: string;
+}
+
 class NoteDto {
   @Path() @Field('leyyo.core.Integer') orderId!: number;
   @Field('leyyo.core.PlainText') text!: string;
@@ -218,6 +223,14 @@ class SuiteMoreApi {
   @Output('string')
   @Status(200)
   raw(input: unknown): Promise<string> {
+    return contract(input);
+  }
+
+  @Post('/search')
+  @Input(SearchDto)
+  @Output('string')
+  @Status(200)
+  search(input: SearchDto): Promise<string> {
     return contract(input);
   }
 
@@ -404,6 +417,11 @@ class SuiteMoreController extends SuiteMoreApi {
   override raw(_input: unknown, ctx?: HandlerContext): Promise<string> {
     const raw = ctx?.find(HTTP_REQUEST)?.rawBody;
     return Promise.resolve(raw === undefined ? '<none>' : Buffer.from(raw).toString('utf8'));
+  }
+
+  /** The text searched for; `<none>` without one. */
+  override search(input: SearchDto): Promise<string> {
+    return Promise.resolve(input.text ?? '<none>');
   }
 
   /** Sends the browser to the order after paying; the order it answers is never sent. */
@@ -711,6 +729,56 @@ export function serverSuite(
       testMatch.like(await large.json(), {
         name: 'leyyo.http.BodyTooLargeError',
       });
+    });
+
+    test(`[server-t367] a JSON body that is not an object fails a DTO route with one 422 at $`, async () => {
+      const post = (path: string, body: string) =>
+        call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      // All-optional (`/orders/search`) and required fields (`/orders`): never read as `{}`.
+      for (const path of ['/orders/search', '/orders']) {
+        for (const body of ['null', '[]', '"x"', '42', 'true']) {
+          const res = await post(path, body);
+          assert.equal(res.status, 422, `${path} ${body}`);
+          const answer = (await res.json()) as { name: string; items: unknown[] };
+          assert.equal(answer.name, 'leyyo.core.ValidationError', `${path} ${body}`);
+          assert.equal(answer.items.length, 1, `${path} ${body}`);
+          testMatch.like(
+            answer.items[0],
+            { name: 'leyyo.core.TypeMismatchError', params: { path: '$' } },
+            `${path} ${body}`,
+          );
+        }
+      }
+      // A text body is not an object either.
+      const text = await call('/orders/search', {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: 'x',
+      });
+      assert.equal(text.status, 422);
+    });
+
+    test(`[server-t368] no body or an empty one is an empty object to a DTO route whose fields are all optional`, async () => {
+      const none = await call('/orders/search', { method: 'POST' });
+      assert.equal(none.status, 200);
+      assert.equal(await none.json(), '<none>');
+      const empty = await call('/orders/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '',
+      });
+      assert.equal(empty.status, 200);
+      assert.equal(await empty.json(), '<none>');
+      const given = await call('/orders/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"text":"bike"}',
+      });
+      assert.equal(given.status, 200);
+      assert.equal(await given.json(), 'bike');
+      // Required fields still fail one by one without a body.
+      const required = await call('/orders', { method: 'POST' });
+      assert.equal(required.status, 422);
     });
 
     test(`[server-t87] takes multipart uploads with their form fields; limits are checked`, async () => {

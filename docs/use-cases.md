@@ -212,6 +212,8 @@ most 1000 parts). A route without an `@Upload` field reads a form within `bodyLi
 
 **server-e292** server-t222, server-t223, server-t226
 
+**server-d369** server-t367, server-t368 — Posting `null`, an array, text, a number or a boolean to a route that takes a DTO: one 422 `ValidationError` at `$` (the body must be an object), never read as `{}` (which an all-optional DTO would take) and never one error per required field. No body at all is an empty object.
+
 ## Timeouts against slow clients, and a shutdown that drains
 
 **Situation.** A client sends one byte every few seconds (slowloris). A load balancer reuses idle

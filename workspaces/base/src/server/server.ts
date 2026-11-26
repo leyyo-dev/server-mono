@@ -150,6 +150,10 @@ const QUERY_METHODS: readonly HttpMethod[] = ['GET', 'DELETE'];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** Whether a body is an object of fields: a record, never bytes (`Uint8Array`). */
+const isObjectBody = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && !ArrayBuffer.isView(value);
+
 /** A route ready to answer, with what was worked out at startup. */
 interface MountedRoute {
   readonly route: HttpRoute;
@@ -898,6 +902,14 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
     return isRecord(defaults) && mounted.route.params.length > 0
       ? { ...defaults, ...request.params }
       : defaults;
+  }
+  // A body that is not an object (an array, text, a number, a boolean, `null`, bytes) is the
+  // input as it is, so the DTO type refuses it with one error at `$` (server-366): never read as
+  // `{}`, which would let it pass a DTO whose fields are all optional, or give one error per
+  // required field. No body at all (`undefined`) stays an empty object. A query, url-encoded or
+  // multipart form is always an object.
+  if (defaults !== undefined && !isObjectBody(defaults)) {
+    return defaults;
   }
   // A field of another source never takes a value from the default source's object.
   const elsewhere = new Set(
