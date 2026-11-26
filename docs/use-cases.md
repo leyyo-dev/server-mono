@@ -162,6 +162,8 @@ assert.equal(reply.status, 200);
 
 **server-d289** server-t165
 
+**server-d365** server-t349, server-t350 — Signing a webhook in a test over other bytes than the request carries: give `inject` the `rawBody` you signed, or sign the JSON of the `body`.
+
 ## Paths that cannot slip past a gateway rule
 
 **Situation.** A gateway in front denies `/orders-api/leyyo/metrics` to the outside. A client asks
