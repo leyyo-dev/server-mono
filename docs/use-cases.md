@@ -34,7 +34,7 @@ export const handler = AwsLambdaProvider.handler();
 
 **What it brings.**
 
-- Every provider runs the shared tests of `@leyyo/server/testing` (`serverSuite`), so "the same"
+- Every provider runs the shared tests of `@leyyo/server/testing/suite` (`serverSuite`), so "the same"
   is checked, not hoped for: bodies, limits, errors, CORS, streams, static files.
 - Routes match by specificity on every provider, a fixed part before a `:param`, never by the
   order they were added (see "Routes matched by specificity on every provider").

@@ -1,7 +1,7 @@
 import {
   type AnyClass,
-  CommonConfig,
   config,
+  deployment,
   DeveloperError,
   developerTodos,
   developerWarnings,
@@ -9,10 +9,10 @@ import {
   type ErrorParams,
   getFqn,
   type HandlerPlan,
-  type TypeNode,
   registry,
   settings,
   suppressions,
+  type TypeNode,
   WarningSettings,
   type WarningTarget,
 } from '@leyyo/core';
@@ -120,10 +120,10 @@ export interface RouteChecks {
    */
   report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined;
   /**
-   * Whether a route without security is closed: in production and staging (`deployEnv` of
-   * `CommonConfig`: `DEPLOY_ENV`, else `NODE_ENV`) unless `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false`;
-   * in every other environment (development, test, a developer machine) and before the config is
-   * loaded, it is a warning only.
+   * Whether a route without security is closed: in production and staging
+   * (`deployment.environment` of leyyo/core, `production` until `DEPLOY_ENV` or `NODE_ENV` states
+   * it) unless `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false`; in a stated development or test
+   * environment and before the config is loaded, it is a warning only.
    */
   readonly shouldCloseUnsecured: boolean;
 }
@@ -321,7 +321,7 @@ class RouteChecksImpl implements RouteChecks {
   get shouldCloseUnsecured(): boolean {
     return (
       config.isLoaded &&
-      CLOSING_ENVIRONMENTS.includes(config.get(CommonConfig).deployEnv) &&
+      CLOSING_ENVIRONMENTS.includes(deployment.environment) &&
       config.get(ServerConfig).shouldCloseUnsecuredRoutes
     );
   }

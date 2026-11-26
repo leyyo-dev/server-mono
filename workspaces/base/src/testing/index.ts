@@ -1,5 +1,3 @@
-// The shared tests of HTTP server providers and their fixtures; only for test files (needs Vitest).
+// The fixtures of the shared tests of HTTP server providers; the suites (they need Vitest) are in
+// `@leyyo/server/testing/suite`.
 export { defineEchoController, EchoDto, EchoQuery } from './echo.ts';
-export { guardSuite } from './guard-suite.ts';
-export { inputSuite } from './input-suite.ts';
-export { serverSuite, type SuiteOptions, type SuiteSender } from './server-suite.ts';
