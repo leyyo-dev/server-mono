@@ -212,6 +212,15 @@ class SuiteMoreApi {
     return contract(input);
   }
 
+  // The handler reads the bytes of the body as they came, e.g. to check a webhook signature.
+  @Post('/raw')
+  @Input('unknown')
+  @Output('string')
+  @Status(200)
+  raw(input: unknown): Promise<string> {
+    return contract(input);
+  }
+
   @Post('/:orderId/pay')
   @Input(OrderIdDto)
   @Output(OrderDto)
@@ -389,6 +398,12 @@ class SuiteMoreController extends SuiteMoreApi {
   override scan(input: unknown): Promise<{ size: number; isBytes: boolean }> {
     const isBytes = input instanceof Uint8Array;
     return Promise.resolve({ size: isBytes ? input.length : -1, isBytes });
+  }
+
+  /** The body as the client sent it, decoded as UTF-8; `<none>` without raw bytes. */
+  override raw(_input: unknown, ctx?: HandlerContext): Promise<string> {
+    const raw = ctx?.find(HTTP_REQUEST)?.rawBody;
+    return Promise.resolve(raw === undefined ? '<none>' : Buffer.from(raw).toString('utf8'));
   }
 
   /** Sends the browser to the order after paying; the order it answers is never sent. */
@@ -913,6 +928,23 @@ export function serverSuite(
       });
       assert.equal(scanned.status, 200);
       testMatch.same(await scanned.json(), { size: 8, isBytes: true });
+    });
+
+    test(`[server-t345] the handler sees the raw body byte for byte, as JSON, as a form and as text`, async () => {
+      const cases: [string, string][] = [
+        ['application/json', '{ "a" :1,\n  "b": "ğ" }'],
+        ['application/x-www-form-urlencoded', 'b=2&a=1&a=%20'],
+        ['text/plain; charset=utf-8', '  spaced  ğ '],
+      ];
+      for (const [type, body] of cases) {
+        const answer = await call('/orders/raw', {
+          method: 'POST',
+          headers: { 'content-type': type },
+          body,
+        });
+        assert.equal(answer.status, 200, type);
+        assert.equal(await answer.json(), body, type);
+      }
     });
 
     test(`[server-t99] picks the version of a route by the media types and names it in the answer`, async () => {

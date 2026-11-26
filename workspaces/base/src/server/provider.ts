@@ -57,6 +57,12 @@ export interface HttpRequest {
   readonly body: unknown;
   /** Files of a multipart form, by field. */
   readonly files: Readonly<Record<string, readonly HttpFile[]>>;
+  /**
+   * The bytes of the body as they came, for a body that is not a multipart form: what a signature
+   * of the body covers (a webhook, `@VerifyWebhook` of `@leyyo/webhook-receiver`). Never parse it
+   * again for the input; `body` is that.
+   */
+  readonly rawBody?: Uint8Array;
   /** The client's address, when the framework knows it. */
   readonly ip?: string;
   /** The invocation of a function platform; only its providers set it (`faasCall`). */

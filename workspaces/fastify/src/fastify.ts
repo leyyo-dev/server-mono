@@ -194,6 +194,7 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           query: parseQuery(queryAt < 0 ? '' : req.url.slice(queryAt)),
           headers,
           body: read.body,
+          ...(read.raw === undefined ? {} : { rawBody: read.raw }),
           files: read.files,
           ip: req.ip,
           signal: this.signalOf(reply.raw),

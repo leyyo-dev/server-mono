@@ -242,6 +242,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         query: queryOf(event),
         headers,
         body: read.body,
+        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         ...(ip === undefined ? {} : { ip }),
         faas: requestId === undefined ? {} : { invocationId: requestId },

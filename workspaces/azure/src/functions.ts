@@ -160,6 +160,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
         query: parseQuery(new URL(request.url).search),
         headers,
         body: read.body,
+        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         faas: invocationId === undefined ? {} : { invocationId },
       });

@@ -162,6 +162,7 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
         query: parseQuery(url.search),
         headers,
         body: read.body,
+        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         signal: this.signalOf(res),
         ...(req.socket.remoteAddress === undefined ? {} : { ip: req.socket.remoteAddress }),

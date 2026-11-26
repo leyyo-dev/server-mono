@@ -130,6 +130,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         query: parseQuery(url.search),
         headers,
         body: read.body,
+        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         ...(req.ip === undefined ? {} : { ip: req.ip }),
         faas: req.executionId === undefined ? {} : { invocationId: req.executionId },

@@ -212,6 +212,7 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       query: req.query as Record<string, string | readonly string[]>,
       headers,
       body: read.body,
+      ...(read.raw === undefined ? {} : { rawBody: read.raw }),
       files: read.files,
       signal: this.signalOf(res),
       ...(req.ip === undefined ? {} : { ip: req.ip }),

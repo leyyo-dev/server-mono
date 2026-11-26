@@ -11,6 +11,11 @@ import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
 export interface ReadBody {
   readonly body: unknown;
   readonly files: Readonly<Record<string, readonly HttpFile[]>>;
+  /**
+   * The bytes of a body that is not a multipart form, as they came: what a signature of the body
+   * covers (a webhook); `undefined` without a body and for a form.
+   */
+  readonly raw?: Uint8Array;
 }
 
 /** Limits of `readBody`. */
@@ -332,19 +337,21 @@ export async function readBody(
   if (bytes.length === 0) {
     return NO_BODY;
   }
+  // The bytes read are kept as they are (no copy): a check of a signature needs them unchanged.
+  const raw = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (!isTextType(type)) {
     // A file sent as the body (`application/octet-stream`, `application/pdf`): bytes as they are.
-    return { body: new Uint8Array(bytes), files: {} };
+    return { body: new Uint8Array(bytes), files: {}, raw };
   }
   const text = bytes.toString('utf8');
   if (type.startsWith('application/x-www-form-urlencoded')) {
-    return { body: parseForm(text), files: {} };
+    return { body: parseForm(text), files: {}, raw };
   }
   if (!type.includes('json')) {
-    return { body: text, files: {} };
+    return { body: text, files: {}, raw };
   }
   try {
-    return { body: JSON.parse(text) as unknown, files: {} };
+    return { body: JSON.parse(text) as unknown, files: {}, raw };
   } catch (e) {
     throw InvalidBodyError.from(e);
   }

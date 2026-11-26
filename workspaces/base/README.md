@@ -382,6 +382,11 @@ context: middleware and handlers read them through the handler context,
 `CALL_REQUEST` of `@leyyo/core`, the caller's request on any transport, which credential and
 caller middleware read.
 
+`HttpRequest.rawBody` holds the bytes of a JSON, url-encoded, text or binary body as the client
+sent them, on every provider, for checks that sign the body (`@VerifyWebhook` of
+`@leyyo/webhook-receiver`); it is a view of the bytes already read, never a copy. A multipart body
+has none: its parts are streamed.
+
 `/leyyo/` is reserved for the endpoints Leyyo defines (`/leyyo/scheduler/...`,
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,
 `/orders-api/leyyo/...` is Leyyo's, while `/leyyoish` and `/api/leyyo` (without that context path)
