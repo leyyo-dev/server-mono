@@ -1,5 +1,6 @@
+import type { IncomingMessage } from 'node:http';
 import { Readable, pipeline, type Writable } from 'node:stream';
-import { logger } from '@leyyo/core';
+import { DeveloperError, logger } from '@leyyo/core';
 import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
 import { StreamBufferTimeoutError } from './errors/stream-buffer-timeout.error.ts';
@@ -11,7 +12,7 @@ const log = logger.named('leyyo.http.ReplyStream');
  * How a stream goes out: server-sent events or newline-delimited JSON, which the server writes
  * from a handler's items, `multipart/mixed`, which a package writes itself (the parts of a
  * GraphQL answer with `@defer`), or `bytes`, the content of a file read as it is written (a static
- * file).
+ * file, or the chunks of a handler with its own media type: `byteStream`).
  */
 export type StreamFormat = 'sse' | 'ndjson' | 'multipart' | 'bytes';
 
@@ -24,7 +25,7 @@ export type StreamErrorAnswer = (thrown: unknown) => unknown;
 /** The answer of a handler that returned an async iterable, ready to be written. */
 export interface HttpReplyStream {
   readonly format: StreamFormat;
-  /** `text/event-stream` or `application/x-ndjson`, with the charset. */
+  /** `text/event-stream` or `application/x-ndjson`, with the charset; a file's own type. */
   readonly contentType: string;
   /**
    * The encoded text, one chunk per item. An SSE stream ends a failure with an `error` event; an
@@ -76,6 +77,90 @@ export function streamFormatOf(
   }
   const asked = (accept ?? '').split(',').map((part) => formatOfType(part));
   return asked.includes('sse') ? 'sse' : 'ndjson';
+}
+
+/**
+ * Whether a handler's own media type is one the server encodes items in (server-sent events,
+ * NDJSON); any other one (`text/csv`, `application/zip`, ...) answers the handler's bytes as they
+ * are (`byteStream`).
+ */
+export function isItemStreamType(contentType: string | undefined): boolean {
+  return formatOfType(contentType) !== undefined;
+}
+
+/**
+ * The chunks of a handler that answers bytes as they are read: a file, a zip, an export of rows,
+ * never held in memory as a whole. Its items are `Uint8Array`s (a `Buffer`, the chunks of a Node.js
+ * `Readable` or of a web `ReadableStream`) or strings, written as UTF-8; anything else ends the
+ * stream with the developer error `leyyo.http.byte-stream-item`, and the provider aborts the
+ * answer, as for a failing NDJSON stream. `stop` ends the handler's items at once (`return()`).
+ * @param items - The async iterable the handler returned.
+ * @param contentType - The handler's own media type (`setContentType`, `@Download`).
+ * @param where - The route, for the error of a wrong item.
+ */
+export function byteStream(
+  items: AsyncIterable<unknown>,
+  contentType: string,
+  where: string,
+): HttpReplyStream {
+  const iterator = items[Symbol.asyncIterator]();
+  return {
+    format: 'bytes',
+    contentType,
+    chunks: bytesOf(iterator, where),
+    stop: () => {
+      // Never awaited: an iterator waiting for an item finishes its return() only after it.
+      void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * The items of a byte stream, each checked; an empty chunk is skipped.
+ * @yields {string | Uint8Array} Each chunk as the handler gave it.
+ */
+async function* bytesOf(
+  iterator: AsyncIterator<unknown>,
+  where: string,
+): AsyncGenerator<string | Uint8Array> {
+  // Ended by the items themselves (their end or their error); otherwise they are stopped.
+  let isDone = false;
+  try {
+    for (;;) {
+      let step: IteratorResult<unknown>;
+      try {
+        step = await iterator.next();
+      } catch (e) {
+        isDone = true;
+        throw e;
+      }
+      if (step.done === true) {
+        isDone = true;
+        return;
+      }
+      const chunk = step.value;
+      if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
+        throw new DeveloperError(
+          'leyyo.http.byte-stream-item',
+          `${where} streams bytes, but one of its items is neither bytes nor text`,
+          {
+            target: where,
+            itemType: chunk === null ? 'null' : typeof chunk,
+            hint: 'A route with its own media type (setContentType, @Download) that returns an async iterable answers its items as the bytes of the body.',
+            fix: 'Yield Uint8Array (Buffer) or string chunks, or leave the media type out to stream the items as NDJSON.',
+          },
+        );
+      }
+      if (chunk.length > 0) {
+        yield chunk;
+      }
+    }
+  } finally {
+    if (!isDone) {
+      // The client went away, or an item was wrong: the handler's stream stops.
+      void Promise.resolve(iterator.return?.()).catch(() => undefined);
+    }
+  }
 }
 
 /**
@@ -229,6 +314,13 @@ export function pipeStream(stream: HttpReplyStream, target: Writable): void {
     abandon();
     return;
   }
+  // A HEAD request answered by a GET route: the head alone, the stream never read (a file, an
+  // export). The route's request names GET, so the method comes from the Node.js request.
+  if ((target as { readonly req?: IncomingMessage }).req?.method === 'HEAD') {
+    abandon();
+    target.end();
+    return;
+  }
   try {
     pipeline(source, target, (e) => {
       if (e !== null) {
@@ -337,6 +429,23 @@ function logFailure(error: unknown): void {
   } else {
     log.warn('a stream was not written to its end', error);
   }
+}
+
+/**
+ * The answer of a `HEAD` request without its stream: the stream is stopped before it is read (a
+ * file, an export, the items of a handler) and its media type goes into the headers; any other
+ * answer stays as it is. A route's `GET` answer of a `HEAD` request goes through it on the
+ * platforms that do not write to a Node.js response (`pipeStream` does the same there).
+ * @see RFC 9110 9.3.2
+ */
+export function withoutStream(reply: HttpReply): HttpReply {
+  const { stream, ...rest } = reply;
+  if (stream === undefined) {
+    return reply;
+  }
+  stream.stop?.();
+  void Promise.resolve(stream.chunks[Symbol.asyncIterator]().return?.()).catch(() => undefined);
+  return { ...rest, headers: { ...reply.headers, 'Content-Type': stream.contentType } };
 }
 
 /** Limits of `bufferReply`. */

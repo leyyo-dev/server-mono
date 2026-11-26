@@ -876,6 +876,34 @@ reports, for logs. `@leyyo/caller-ip` and the trusted gateways read only `peer`.
 
 **server-e391** server-t388, server-t389, server-t390 — Turning on `trust proxy` (Express) or `trustProxy` (Fastify), or running on the GCP Functions Framework, which turns it on: `HttpRequest.ip` becomes the client's left-most `X-Forwarded-For` entry, but `peer`, which every trust decision reads, stays the socket's address (or the platform front end's entry).
 
+## A download answered as a stream of bytes (2026-11-27)
+
+**Situation.** A file kept in a bucket, a zip made on the fly or a CSV/XLSX export of a large table
+does not fit in memory as one body, or should not: a few hundred calls of a few hundred megabytes
+each take the pod down. The route must still answer its status (200, 206 for a range, 304 when the
+client has it) and its headers (`Content-Length`, `Content-Range`, `ETag`, `Content-Disposition`).
+
+**In NestJS.** A handler returns a `StreamableFile` around a Node.js `Readable`, or takes the
+response object (`@Res()`) and pipes into it, which leaves the interceptors and the serializer out
+of the call and ties the handler to Express or Fastify.
+
+**What Leyyo offers.** A route with its own media type (`@Download`, `httpDownload.attach`,
+`setContentType`) that returns an async iterable of `Uint8Array` or string chunks (an `async *`
+method, a Node.js `Readable`, a web `ReadableStream`) answers them as the bytes of the body, with
+the handler's status and headers, on every provider. The provider writes them with backpressure
+(the next chunk is read when the socket has room), a client that leaves stops the handler's
+iterator and aborts `ctx.signal`, and a HEAD request never reads them. The core passes the chunks of
+such a route (`answers-result`) past the output pipeline. Server-sent events and NDJSON stay as they
+were: only another media type answers bytes.
+
+**What it brings.**
+
+- A download of any size holds one chunk in memory at a time, never the whole file.
+- Ranges and conditional requests are the handler's status and headers, as for any answer.
+- Function platforms read the chunks to the end and send one body, within their answer limits.
+
+**server-u405** server-t397, server-t398, server-t399, server-t400, server-t401, server-t402, server-t403, server-t404
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package:

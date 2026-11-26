@@ -3,6 +3,7 @@ import { request as httpRequest, type Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
@@ -15,6 +16,7 @@ import {
   Input,
   Output,
   Logger,
+  NoInput,
   packageAssets,
   pipeline,
   provider,
@@ -42,6 +44,8 @@ import {
 import {
   ClientGoneError,
   Controller,
+  Download,
+  FileRangeError,
   HTTP_REQUEST,
   HTTP_RESPONSE,
   httpRedirect,
@@ -540,6 +544,147 @@ class SuiteParamPartController {
   }
 }
 
+/** The bytes of the large download: 4 MiB, each byte its offset modulo 251. */
+const BIG_FILE = Buffer.from(Array.from({ length: 4 * 1024 * 1024 }, (_v, i) => i % 251));
+
+/** The size of each chunk of the large download: 64 KiB. */
+const BIG_CHUNK_BYTES = 64 * 1024;
+
+/** The small file of the range route, and its entity tag. */
+const SMALL_FILE = '0123456789';
+const SMALL_ETAG = '"small-1"';
+
+/** Whether the endless download was stopped after its client left, and whether HEAD read one. */
+const downloads = { isEndlessStopped: false, isSignalAborted: false, headReads: 0 };
+
+/** The conditions of the range route. */
+class RangeQuery {
+  @Header('Range') @Field('leyyo.core.PlainText | undefined') range?: string;
+  @Header('If-None-Match') @Field('leyyo.core.PlainText | undefined') ifNoneMatch?: string;
+}
+
+/** Downloads streamed as they are read: a large file, a range, an endless one, a HEAD. */
+@Controller({ path: '/downloads' })
+class SuiteDownloadController {
+  // The headers are set before the chunks are returned: the body of an `async *` method runs
+  // only when its first chunk is read, after the head of the answer was written.
+  @Get('/big')
+  @NoInput()
+  @Download({ fileName: 'big.bin' })
+  big(_input: undefined, ctx?: HandlerContext): AsyncIterable<Uint8Array> {
+    const res = ctx?.find(HTTP_RESPONSE);
+    res?.setHeader('Content-Length', String(BIG_FILE.length));
+    res?.setHeader('ETag', '"big-1"');
+    return this._chunks();
+  }
+
+  /**
+   * The large file in chunks of 64 KiB.
+   * @yields {Uint8Array} Each chunk.
+   */
+  private async *_chunks(): AsyncGenerator<Uint8Array> {
+    for (let start = 0; start < BIG_FILE.length; start += BIG_CHUNK_BYTES) {
+      await Promise.resolve();
+      yield BIG_FILE.subarray(start, start + BIG_CHUNK_BYTES);
+    }
+  }
+
+  /** 304 for the client's version, 206 for one range, 416 for a range outside the file. */
+  @Get('/small')
+  @Input(RangeQuery)
+  @Download({ fileName: 'small.txt', contentType: 'text/plain; charset=utf-8' })
+  small(input: RangeQuery, ctx?: HandlerContext): Readable | undefined {
+    const res = ctx?.find(HTTP_RESPONSE);
+    res?.setHeader('ETag', SMALL_ETAG);
+    res?.setHeader('Accept-Ranges', 'bytes');
+    if (input.ifNoneMatch === SMALL_ETAG) {
+      res?.setStatus(304);
+      return undefined;
+    }
+    const match = /^bytes=(\d+)-(\d+)$/.exec(input.range ?? '');
+    if (match === null) {
+      res?.setHeader('Content-Length', String(SMALL_FILE.length));
+      return Readable.from([Buffer.from(SMALL_FILE)]);
+    }
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (end >= SMALL_FILE.length || start > end) {
+      throw new FileRangeError({ range: input.range ?? '', sizeBytes: SMALL_FILE.length });
+    }
+    res?.setStatus(206);
+    res?.setHeader('Content-Range', `bytes ${String(start)}-${String(end)}/10`);
+    res?.setHeader('Content-Length', String(end - start + 1));
+    return Readable.from([Buffer.from(SMALL_FILE.slice(start, end + 1))]);
+  }
+
+  /**
+   * Never ends; notes its stop and whether the call's signal aborted.
+   * @yields {Uint8Array} A chunk of 1 KiB every 5 ms.
+   */
+  @Get('/endless')
+  @NoInput()
+  @Download({ fileName: 'endless.bin' })
+  async *endless(_input: undefined, ctx?: HandlerContext): AsyncGenerator<Uint8Array> {
+    downloads.isEndlessStopped = false;
+    downloads.isSignalAborted = false;
+    ctx?.signal.addEventListener('abort', () => {
+      downloads.isSignalAborted = true;
+    });
+    try {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        yield Buffer.alloc(1024, 1);
+      }
+    } finally {
+      downloads.isEndlessStopped = true;
+    }
+  }
+
+  /** Counts the reads of its bytes; a HEAD must read none. */
+  @Get('/head')
+  @NoInput()
+  @Download({ fileName: 'head.bin' })
+  head(_input: undefined, ctx?: HandlerContext): AsyncIterable<Uint8Array> {
+    ctx?.find(HTTP_RESPONSE)?.setHeader('Content-Length', '3');
+    return this._counted();
+  }
+
+  /**
+   * The three bytes of the HEAD route, counted when read.
+   * @yields {Uint8Array} The bytes.
+   */
+  private async *_counted(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve();
+    downloads.headReads++;
+    yield new Uint8Array([1, 2, 3]);
+  }
+
+  /**
+   * Its own NDJSON media type: the items are still encoded as JSON lines.
+   * @yields {OrderDto} One order.
+   */
+  @Get('/:orderId/lines')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  async *lines(_input: OrderIdDto, ctx?: HandlerContext): AsyncGenerator<OrderDto> {
+    ctx?.find(HTTP_RESPONSE)?.setContentType('application/x-ndjson');
+    await Promise.resolve();
+    yield Object.assign(new OrderDto(), { id: 1, title: 'line' });
+  }
+
+  /**
+   * No media type of its own: the items are NDJSON, or SSE when the client asks for it.
+   * @yields {OrderDto} The order after the input's.
+   */
+  @Get('/:orderId/events')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
+  async *events(input: OrderIdDto): AsyncGenerator<OrderDto> {
+    await Promise.resolve();
+    yield Object.assign(new OrderDto(), { id: input.orderId + 1, title: 'event' });
+  }
+}
+
 /** The fixed routes of the parts, mounted after the routes with a `:partId`. */
 @Controller({ path: '/parts' })
 class SuiteFixedPartController {
@@ -757,6 +902,7 @@ export function serverSuite(
         SuiteMoreController,
         SuiteFixedPartController,
         SuiteUploadController,
+        SuiteDownloadController,
       ],
     });
     const address = await server.listen();
@@ -1139,6 +1285,82 @@ export function serverSuite(
         },
         { timeout: 1000, interval: 10 },
       );
+    });
+
+    test(`[server-t397] streams the bytes of a download as they are read, with the handler's headers`, async () => {
+      const res = await call('/downloads/big');
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+      assert.equal(res.headers.get('content-length'), String(BIG_FILE.length));
+      assert.equal(res.headers.get('etag'), '"big-1"');
+      assert.equal(res.headers.get('content-disposition'), 'attachment; filename=big.bin');
+      const bytes = Buffer.from(await res.arrayBuffer());
+      assert.equal(bytes.length, BIG_FILE.length);
+      assert.equal(bytes.equals(BIG_FILE), true);
+    });
+
+    test(`[server-t398] a streamed download answers a range with 206 and Content-Range, from a Node.js Readable`, async () => {
+      const whole = await call('/downloads/small');
+      assert.equal(whole.status, 200);
+      assert.equal(await whole.text(), SMALL_FILE);
+      const part = await call('/downloads/small', { headers: { range: 'bytes=2-5' } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
+      assert.equal(part.headers.get('content-length'), '4');
+      assert.ok(part.headers.get('content-type')?.startsWith('text/plain'));
+      assert.equal(await part.text(), '2345');
+    });
+
+    test(`[server-t399] a download answers 304 by its status and no body, 416 by a thrown error`, async () => {
+      const fresh = await call('/downloads/small', { headers: { 'if-none-match': SMALL_ETAG } });
+      assert.equal(fresh.status, 304);
+      assert.equal(fresh.headers.get('etag'), SMALL_ETAG);
+      assert.equal(await fresh.text(), '');
+      const outside = await call('/downloads/small', { headers: { range: 'bytes=4-40' } });
+      assert.equal(outside.status, 416);
+      assert.ok(outside.headers.get('content-type')?.includes('application/json'));
+      testMatch.like(await outside.json(), { name: 'leyyo.http.FileRangeError' });
+    });
+
+    test(`[server-t400] a client that leaves a download stops its generator and aborts the call's signal`, async () => {
+      if (send !== undefined) {
+        // Buffering platforms read every chunk; an endless download has no place there.
+        return;
+      }
+      const abort = new AbortController();
+      const res = await fetch(`${origin}/suite/downloads/endless`, { signal: abort.signal });
+      const reader = res.body?.getReader();
+      assert.equal((await reader?.read())?.done, false);
+      abort.abort();
+      await vi.waitFor(
+        () => {
+          assert.equal(downloads.isEndlessStopped, true);
+          assert.equal(downloads.isSignalAborted, true);
+        },
+        { timeout: 2000, interval: 10 },
+      );
+    });
+
+    test(`[server-t401] item streams stay as they were: an own NDJSON type, NDJSON by default, SSE on Accept`, async () => {
+      const own = await call('/downloads/1/lines');
+      assert.ok(own.headers.get('content-type')?.includes('application/x-ndjson'));
+      assert.equal(await own.text(), '{"id":1,"title":"line"}\n');
+      const ndjson = await call('/downloads/1/events');
+      assert.ok(ndjson.headers.get('content-type')?.includes('application/x-ndjson'));
+      assert.equal(await ndjson.text(), '{"id":2,"title":"event"}\n');
+      const sse = await call('/downloads/1/events', { headers: { accept: 'text/event-stream' } });
+      assert.ok(sse.headers.get('content-type')?.includes('text/event-stream'));
+      assert.equal(await sse.text(), 'data: {"id":2,"title":"event"}\n\n');
+    });
+
+    test(`[server-t402] HEAD of a streamed download answers its headers and never reads its bytes`, async () => {
+      const reads = downloads.headReads;
+      const res = await call('/downloads/head', { method: 'HEAD' });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-length'), '3');
+      assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+      assert.equal(await res.text(), '');
+      assert.equal(downloads.headReads, reads);
     });
 
     test(`[server-t96] hands upgrades on by path when it can; other paths get 404`, async () => {

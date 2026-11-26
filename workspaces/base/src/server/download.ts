@@ -22,16 +22,22 @@ export interface DownloadDecoratorOptions<R = never> {
   readonly isInline?: boolean;
   /**
    * The bytes or the text to send, taken from the result; the result itself when left out (a
-   * handler that answers a `Uint8Array`, a `Buffer` or a string).
+   * handler that answers a `Uint8Array`, a `Buffer` or a string). An async iterable of them (a
+   * file read in chunks, a Node.js `Readable`, a web `ReadableStream`) is sent as it is read.
    */
-  readonly content?: (result: R, input: unknown) => Uint8Array | string;
+  readonly content?: (
+    result: R,
+    input: unknown,
+  ) => Uint8Array | string | AsyncIterable<Uint8Array | string>;
 }
 
 /** Sends a file from a handler of the HTTP server. */
 export interface HttpDownload {
   /**
    * Makes the answer of `ctx` a file: `Content-Disposition` (`attachment` or `inline`, with the
-   * name) and the media type. The handler answers the bytes (`Uint8Array`, `Buffer`) or the text.
+   * name) and the media type. The handler answers the bytes (`Uint8Array`, `Buffer`) or the text,
+   * whole or as an async iterable of chunks that is sent as it is read (a large file, a zip, an
+   * export); its status and headers (`Content-Length`, `Content-Range`, `ETag`) go with it.
    * @see RFC 6266
    * @throws {DeveloperError} `leyyo.http.download.no-answer` outside an HTTP call,
    * `leyyo.http.download.no-file-name` for an empty name.

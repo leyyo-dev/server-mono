@@ -304,7 +304,11 @@ describe('links made for one use', () => {
     const memory = await ready();
     const plain = signedRoutes.url([AccountController, 'confirm'], { email: EMAIL });
     assert.equal((await follow(memory, plain)).status, 403);
-    const changed = confirmLink().replace(/once=[0-9a-f]/, 'once=0');
+    const changed = confirmLink().replace(
+      /once=([0-9a-f])/,
+      (_, c: string) => `once=${c === '0' ? '1' : '0'}`,
+    );
+    assert.notEqual(changed, confirmLink());
     const reply = await follow(memory, changed);
     assert.equal(reply.status, 403);
     assert.equal((reply.body as ErrorResponse).name, 'leyyo.http.UrlSignatureInvalidError');

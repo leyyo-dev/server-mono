@@ -11,7 +11,7 @@ import {
 } from './provider.ts';
 import { requestTarget } from './request-target.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
-import { bufferReply } from './stream.ts';
+import { bufferReply, withoutStream } from './stream.ts';
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
 export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };
@@ -104,7 +104,12 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
         params: found.params,
         ...(faas === undefined ? {} : { faas }),
       })
-      .then((r) => bufferReply(r, { timeoutMs: this.requestTimeoutMs }));
+      .then((r) =>
+        // A HEAD request never reads the stream of its GET route: the head alone.
+        request.method === 'HEAD'
+          ? withoutStream(r)
+          : bufferReply(r, { timeoutMs: this.requestTimeoutMs }),
+      );
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }
 }

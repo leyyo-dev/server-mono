@@ -343,6 +343,52 @@ Inside a handler, `httpDownload.attach(ctx, { fileName, contentType, isInline })
 The name goes into `Content-Disposition` by `content-disposition` (non-ASCII names as `filename*`);
 bytes without a media type are `application/octet-stream`.
 
+Answering bytes as a stream: a large file, a zip or an export is never held in memory as a whole; a route with its own media
+type (`@Download`, `httpDownload.attach` or `setContentType` with a type other than
+`text/event-stream` and `application/x-ndjson`) that returns an async iterable answers its chunks
+as the bytes of the body, as they are read. A chunk is a `Uint8Array` (a `Buffer`) or a string
+(written as UTF-8); a Node.js `Readable` and a web `ReadableStream` are async iterables of them.
+
+```ts
+@Get('/exports/:id')
+@Input(ExportIdDto)
+@Download({ fileName: 'orders.csv', contentType: 'text/csv; charset=utf-8' })
+async export(input: ExportIdDto, ctx: HandlerContext): Promise<AsyncIterable<Uint8Array> | undefined> {
+  const res = ctx.find(HTTP_RESPONSE);
+  const file = await this.files.stat(input.id);
+  res?.setHeader('ETag', file.etag);
+  if (ctx.find(HTTP_REQUEST)?.headers['if-none-match'] === file.etag) {
+    res?.setStatus(304);
+    return undefined; // no body
+  }
+  res?.setHeader('Content-Length', String(file.sizeBytes));
+  return this.files.read(input.id, { signal: ctx.signal }); // chunks, read as they are sent
+}
+```
+
+- The answer has the handler's status (`setStatus(206)` with `Content-Range` for a range, 200 by
+  default) and headers. Set them before the chunks are returned: the body of an `async *` method
+  runs only when its first chunk is read, after the head of the answer was written; return the
+  chunks of a private `async *` method from a plain one, as above.
+- A 304 is `setStatus(304)` and `undefined`; a range outside the file is a thrown error (a
+  `RangeNotSatisfiableError` such as `FileRangeError`, 416), which answers the error's JSON.
+- The provider writes the chunks with backpressure (`pipeStream`, Fastify through `guardStall`):
+  the next chunk is read only when the socket has room, and a client that reads nothing for
+  `streamWriteStallMs` is cut. A client that goes away stops the iterator (`return()`, a `Readable`
+  is destroyed) and aborts `ctx.signal` with `StreamStoppedError`; a source waiting on its own I/O
+  should take the signal.
+- A HEAD request, answered by the GET route, sends the head only; the chunks are never read.
+- The core passes the `Uint8Array` chunks of a route tagged `answers-result` (`@Download`) past the
+  output pipeline; any other item of such a route takes it. An item that is neither bytes nor text
+  ends the stream with `leyyo.http.byte-stream-item`, and the provider aborts the answer (the
+  status is gone already).
+- Without a media type of its own, or with an SSE or NDJSON one, a stream answers its items as
+  server-sent events or NDJSON, as before.
+- Function platforms (AWS, Azure, Google Cloud) and `dispatch` cannot send an answer in parts: they
+  read the chunks to the end, within `requestTimeoutMs`, and send one body, so a download there is
+  bounded by the platform's answer size (6 MB on AWS Lambda, 32 MiB on Cloud Run functions) and
+  held in memory; serve large files from a listening server or with a signed link to the storage.
+
 `@Redirect(...)` sends the call elsewhere after the handler: the status and `Location`, never a
 body (a page of `@Render` is not rendered either). The address is fixed or made from the result;
 `undefined` answers as usual:

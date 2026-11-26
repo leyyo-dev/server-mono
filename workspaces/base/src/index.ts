@@ -23,6 +23,7 @@ export { compareRoutePaths, HttpRouter, parseQuery, type RouteMatch } from './se
 export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
   bufferReply,
+  byteStream,
   encodeStream,
   streamFormatOf,
   type BufferLimits,

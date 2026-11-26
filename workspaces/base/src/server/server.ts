@@ -69,7 +69,13 @@ import { routeChecks, type ConflictingRoute } from './route-checks.ts';
 import { varyHeader } from './vary.ts';
 import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
-import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
+import {
+  bufferReply,
+  byteStream,
+  encodeStream,
+  isItemStreamType,
+  streamFormatOf,
+} from './stream.ts';
 
 const log = logger.named('leyyo.http.HttpServer');
 
@@ -876,6 +882,20 @@ class HttpServerImpl implements HttpServer {
         headers: replyHeaders,
       };
     }
+    if (
+      result.stream !== undefined &&
+      eventStream === undefined &&
+      contentType !== undefined &&
+      !isItemStreamType(contentType)
+    ) {
+      // A handler with its own media type (a file, a zip, an export) answers its chunks as they
+      // come, with its status (200, 206) and headers (Content-Length, Content-Range, ETag).
+      const stream = byteStream(result.stream, contentType, mounted.route.member);
+      // A HEAD request (answered by this GET route) never reads the chunks: the provider stops
+      // the stream and sends the head alone (`withoutStream`, `pipeStream`).
+      const success = status ?? mounted.route.status ?? 200;
+      return { status: success, headers: answerHeaders, body: undefined, stream };
+    }
     if (result.stream !== undefined) {
       const encoded = encodeStream(
         result.stream,
@@ -927,7 +947,13 @@ class HttpServerImpl implements HttpServer {
     }
     // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
     const body = result.body;
-    if (contentType !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) {
+    // A handler with its own media type may answer no body: a 304, or a 416 it set itself.
+    if (
+      contentType !== undefined &&
+      body !== undefined &&
+      typeof body !== 'string' &&
+      !(body instanceof Uint8Array)
+    ) {
       return {
         ...inCall(
           new DeveloperError(
@@ -949,6 +975,9 @@ class HttpServerImpl implements HttpServer {
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
     // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
+    if (contentType !== undefined && body === undefined) {
+      return { status: success, headers: answerHeaders, body };
+    }
     return contentType === undefined
       ? { status: success, headers: answerHeaders, body, version: mounted.route.version }
       : { status: success, headers: answerHeaders, body, contentType };

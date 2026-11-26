@@ -49,6 +49,16 @@ function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   if (answer.statusText !== undefined) {
     reply.raw.statusMessage = answer.statusText;
   }
+  if (answer.stream !== undefined && reply.request.method === 'HEAD') {
+    // A HEAD request answered by a GET route: the head alone, the stream never read.
+    answer.stream.stop?.();
+    void Promise.resolve(answer.stream.chunks[Symbol.asyncIterator]().return?.()).catch(
+      () => undefined,
+    );
+    // An empty stream, not `send()`: Fastify's HEAD route keeps the Content-Length of a stream
+    // but writes `0` for no payload.
+    return reply.type(answer.stream.contentType).send(Readable.from([]));
+  }
   if (answer.stream !== undefined) {
     // Fastify pipes the stream and destroys it when the client goes away (`return()`); a client
     // that reads nothing for `streamWriteStallMs` is cut, as on the other providers.

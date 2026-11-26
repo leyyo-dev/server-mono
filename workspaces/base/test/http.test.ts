@@ -62,6 +62,7 @@ import {
 } from '@leyyo/common-http';
 import {
   BodyTooLargeError,
+  byteStream,
   Controller,
   Download,
   errorReply,
@@ -1250,6 +1251,81 @@ describe('downloads', () => {
     testMatch.same(reply.body, new Uint8Array([1, 2, 3]));
     assert.equal(reply.contentType, 'application/octet-stream');
     assert.equal(reply.headers['Content-Disposition'], 'attachment; filename=export-3.bin');
+  });
+});
+
+/** Streamed downloads from other sources: a web ReadableStream, text chunks, a wrong item. */
+@Controller({ path: '/streamed' })
+class StreamedFileController {
+  @Get('/web')
+  @NoInput()
+  @Download({ fileName: 'web.bin' })
+  web(): ReadableStream<Uint8Array> {
+    const parts = [new Uint8Array([1, 2]), new Uint8Array([3])];
+    return new ReadableStream({
+      pull(controller) {
+        const part = parts.shift();
+        if (part === undefined) {
+          controller.close();
+        } else {
+          controller.enqueue(part);
+        }
+      },
+    });
+  }
+
+  @Get('/csv')
+  @NoInput()
+  @Download({ fileName: 'rows.csv', contentType: 'text/csv; charset=utf-8' })
+  async *csv(): AsyncGenerator<string> {
+    await Promise.resolve();
+    yield 'id,name\n';
+    yield '1,şule\n';
+  }
+
+  @Get('/wrong')
+  @NoInput()
+  @Download({ fileName: 'wrong.bin' })
+  async *wrong(): AsyncGenerator {
+    await Promise.resolve();
+    yield new Uint8Array([1]);
+    yield { not: 'bytes' };
+  }
+}
+
+describe('streamed downloads where the answer is buffered', () => {
+  function streamed(): MemoryHttpProvider {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [StreamedFileController] });
+    return memory;
+  }
+
+  test('[server-t403] a web ReadableStream and text chunks are answered as bytes, read to their end', async () => {
+    const memory = streamed();
+    const web = await memory.inject({ method: 'GET', path: '/streamed/web' });
+    assert.equal(web.status, 200);
+    assert.equal(web.contentType, 'application/octet-stream');
+    testMatch.same(web.body, new Uint8Array([1, 2, 3]));
+    const csv = await memory.inject({ method: 'GET', path: '/streamed/csv' });
+    assert.equal(csv.contentType, 'text/csv; charset=utf-8');
+    assert.equal(csv.headers['Content-Disposition'], 'attachment; filename=rows.csv');
+    assert.equal(Buffer.from(csv.body as Uint8Array).toString('utf8'), 'id,name\n1,şule\n');
+  });
+
+  test('[server-t404] an item that is neither bytes nor text fails a streamed download', async () => {
+    const reply = await streamed().inject({ method: 'GET', path: '/streamed/wrong' });
+    assert.equal(reply.status, 500);
+    async function* items(): AsyncGenerator {
+      await Promise.resolve();
+      yield 7;
+    }
+    const stream = byteStream(items(), 'application/octet-stream', 'Files.wrong');
+    const code = await testTool.rejectionCodeOf(async () => {
+      for await (const chunk of stream.chunks) {
+        assert.fail(`no chunk expected: ${String(chunk)}`);
+      }
+    });
+    assert.equal(code, 'leyyo.http.byte-stream-item');
   });
 });
 
