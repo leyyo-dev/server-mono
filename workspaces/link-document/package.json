@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-document",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The marks of signed links made for one use on a store of @leyyo/document, for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -55,12 +55,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.104",
+    "@leyyo/core": "^2.0.105",
     "@leyyo/server": "^2.0.34",
     "@leyyo/document": "^2.0.20"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.104",
+    "@leyyo/core": "^2.0.105",
     "@leyyo/server": "*",
     "@leyyo/document": "^2.0.20",
     "@leyyo/document-mongodb": "^2.0.9",
