@@ -100,7 +100,7 @@ class HttpMaintenanceImpl implements HttpMaintenance {
     }
     if (
       (command.service !== undefined && command.service !== systemInfo.serviceName) ||
-      (command.pod !== undefined && command.pod !== systemInfo.hostname)
+      (command.pod !== undefined && command.pod !== systemInfo.instance)
     ) {
       return;
     }
@@ -208,7 +208,7 @@ hub.area({
     isOn,
     request: () => ({
       ...(systemInfo.serviceName === undefined ? {} : { service: systemInfo.serviceName }),
-      pod: systemInfo.hostname,
+      pod: systemInfo.instance,
     }),
     apply: (answer) => {
       httpMaintenanceImpl.applyAll(answer);

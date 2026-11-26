@@ -95,7 +95,7 @@ describe('maintenance', () => {
 
   test('[server-t244] a command for another service or pod, or with a wrong shape, is skipped', () => {
     off({ service: `${systemInfo.serviceName ?? 'x'}-other` });
-    off({ pod: `${systemInfo.hostname}-other` });
+    off({ pod: `${systemInfo.instance}-other` });
     httpMaintenance.$testApply('on', { until: 'not a time' });
     httpMaintenance.$testApply('on', { path: 7 } as unknown as HttpMaintenanceCommand);
     assert.equal(httpMaintenance.commands.length, 0);
