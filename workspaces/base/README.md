@@ -148,10 +148,11 @@ other routes run.
 A route has security when a middleware of its chain (the app's, the class's or the method's)
 carries the `security` tag, as those of `@leyyo/security` do; `@Public` (a decorator tagged
 `opens-security`) on the method or the class says it is open on purpose. A route without either is
-closed in production and staging (`deployEnv` of `CommonConfig` from `@leyyo/core`: `DEPLOY_ENV`,
-else `NODE_ENV`), so a forgotten `@Authenticate` never ships an open route; in every other
-environment (development, test, a developer machine, and before the config is loaded) it is the
-warning only. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
+closed in production and staging, and while no environment is stated (`deployment.environment`
+of `@leyyo/core`: `DEPLOY_ENV`, else `NODE_ENV`, of the config or the process; `production`
+without them), so a forgotten `@Authenticate` never ships an open route; a closed route answers
+with its developer error (500). In a stated development or test environment, and before the config
+is loaded, it is the warning only; `npm run dev` of `leyyo new` states `development`. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
 staging too, with the warning, for a service that is open on purpose and has not marked its routes
 yet. Leyyo's own controllers (an FQN under `leyyo.`: health, metrics, hooks) are not checked:
 their packages do not depend on `@leyyo/security`, and each decides how its endpoints are opened. `@Suppress(key, reason)` of
