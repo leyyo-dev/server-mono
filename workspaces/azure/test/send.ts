@@ -4,14 +4,21 @@ import type { AzureFunctionsProvider } from '@leyyo/server-azure';
 import { azureFunctions } from '@leyyo/server-azure';
 import { stringifySetCookie } from 'cookie';
 
+/** The address Azure's front end saw the suite's client come from. */
+export const PEER = '10.0.0.1';
+
 /** A web request as Azure hands it over, and Azure's response init as a web response. */
 export async function send(server: HttpServerProvider, request: Request): Promise<Response> {
   const url = new URL(request.url);
   const bytes = new Uint8Array(await request.arrayBuffer());
+  // Azure's front end appends the address it saw, with its port, after what the client sent.
+  const sent = Object.fromEntries(request.headers);
+  const forwarded = sent['x-forwarded-for'];
+  sent['x-forwarded-for'] = `${forwarded === undefined ? '' : `${forwarded}, `}${PEER}:52311`;
   const azureRequest = new azureFunctions.HttpRequest({
     method: request.method,
     url: request.url,
-    headers: Object.fromEntries(request.headers),
+    headers: sent,
     params: { path: url.pathname.slice(1) },
     ...(bytes.length === 0 ? {} : { body: { bytes } }),
   });

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } f
 import { strict as assert } from 'node:assert';
 import {
   BaseError,
+  CALL_REQUEST,
   ConflictError,
   correlation,
   ErrorDef,
@@ -44,9 +45,13 @@ import {
   HTTP_REQUEST,
   HTTP_RESPONSE,
   httpRedirect,
+  httpErrorFilters,
   httpServer,
   httpStatic,
+  UPLOAD_FILE_PREFIX,
+  UploadStorage,
   type HttpServerOptions,
+  type UploadedFile,
   type HttpServerProvider,
 } from '@leyyo/server';
 import type { HandlerContext } from '@leyyo/core';
@@ -225,6 +230,14 @@ class SuiteMoreApi {
   @Output(ScanReplyDto)
   @Status(200)
   scan(input: unknown): Promise<{ size: number; isBytes: boolean }> {
+    return contract(input);
+  }
+
+  // The peer of the call (`CALL_REQUEST.peer`), whatever the client sends in X-Forwarded-For.
+  @Get('/:orderId/peer')
+  @Input(OrderIdDto)
+  @Output('string')
+  peer(input: OrderIdDto): Promise<string> {
     return contract(input);
   }
 
@@ -435,6 +448,11 @@ class SuiteMoreController extends SuiteMoreApi {
     return Promise.resolve({ size: isBytes ? input.length : -1, isBytes });
   }
 
+  /** The peer of the call; `<none>` without one. */
+  override peer(_input: OrderIdDto, ctx?: HandlerContext): Promise<string> {
+    return Promise.resolve(ctx?.find(CALL_REQUEST)?.peer ?? '<none>');
+  }
+
   /** The body as the client sent it, decoded as UTF-8; `<none>` without raw bytes. */
   override raw(_input: unknown, ctx?: HandlerContext): Promise<string> {
     const raw = ctx?.find(HTTP_REQUEST)?.rawBody;
@@ -538,6 +556,61 @@ class SuiteFixedPartController {
   }
 }
 
+/** A form with one file, and where the handler keeps it (`moveTo`), if anywhere. */
+class StoredFileDto {
+  @Body() @Field('leyyo.core.PlainText | undefined') keepAs?: string;
+  @Upload() @Field('leyyo.http.HttpFile') file!: HttpFile;
+}
+
+/** A form with a small file and a large one. */
+class SpilledFilesDto {
+  @Upload() @Field('leyyo.http.HttpFile') small!: HttpFile;
+  @Upload() @Field('leyyo.http.HttpFile') large!: HttpFile;
+}
+
+/** What a file of an upload route looks like to its handler. */
+async function seenFile(file: UploadedFile): Promise<Record<string, unknown>> {
+  let streamed = '';
+  for await (const chunk of file.stream()) {
+    streamed += new TextDecoder().decode(chunk);
+  }
+  return {
+    path: file.path,
+    mode: file.path === undefined ? undefined : fs.statSync(file.path).mode & 0o777,
+    text: new TextDecoder().decode(await file.arrayBuffer()),
+    streamed,
+    size: file.size,
+  };
+}
+
+/** Upload routes whose files go to temp files (server-375). */
+@Controller({ path: '/uploads' })
+@UploadStorage('temp')
+class SuiteUploadController {
+  @Post('/temp')
+  @Input(StoredFileDto)
+  @Output('unknown')
+  async temp(input: StoredFileDto): Promise<Record<string, unknown>> {
+    const file = input.file as UploadedFile;
+    const seen = await seenFile(file);
+    if (input.keepAs !== undefined) {
+      await file.moveTo(input.keepAs);
+    }
+    return { ...seen, kept: file.path };
+  }
+
+  @Post('/spill')
+  @UploadStorage({ spillBytes: 8 })
+  @Input(SpilledFilesDto)
+  @Output('unknown')
+  spill(input: SpilledFilesDto): Record<string, unknown> {
+    return {
+      small: (input.small as UploadedFile).path ?? null,
+      large: (input.large as UploadedFile).path ?? null,
+    };
+  }
+}
+
 /**
  * Which handler answers a path, the same on every provider (todo [21]): a fixed part wins over a
  * `:param` at the same place, compared from the left, whichever was mounted first; a trailing `/`
@@ -577,6 +650,11 @@ export interface SuiteOptions {
   readonly isHeaderWrittenByProvider?: boolean;
   /** The `node:http` server of a provider on a port, once it listens; for its timeouts. */
   readonly nodeServer?: (server: HttpServerProvider) => Server | undefined;
+  /**
+   * The peer (`HttpRequest.peer`) every request of the suite comes from: the client's socket,
+   * `127.0.0.1`, by default; on a function platform the address its front end gives (`send`).
+   */
+  readonly peer?: string;
 }
 
 /**
@@ -610,6 +688,28 @@ export function serverSuite(
   let origin = '';
   let server: HttpServerProvider;
   let assets = '';
+  /** The folder of the temp files of the uploads, inside `assets`. */
+  let uploads = '';
+  /** The temp files of uploads left in `uploads`. */
+  const leftUploads = (): string[] =>
+    fs.existsSync(uploads)
+      ? fs.readdirSync(uploads).filter((n) => n.startsWith(UPLOAD_FILE_PREFIX))
+      : [];
+  /** Posts a form with the given files (field, text) and fields. */
+  const postForm = (
+    path: string,
+    files: readonly (readonly [string, string])[],
+    fields: Readonly<Record<string, string>> = {},
+  ): Promise<Response> => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) {
+      form.append(name, value);
+    }
+    for (const [name, text] of files) {
+      form.append(name, new Blob([text], { type: 'text/plain' }), `${name}.txt`);
+    }
+    return call(path, { method: 'POST', body: form });
+  };
   const call = async (path: string, init?: RequestInit): Promise<Response> =>
     send === undefined
       ? read(await fetch(`${origin}/suite${path}`, init))
@@ -633,6 +733,7 @@ export function serverSuite(
     // A file that is found but cannot be read.
     fs.writeFileSync(path.join(assets, 'public/locked.txt'), 'locked');
     fs.chmodSync(path.join(assets, 'public/locked.txt'), 0o000);
+    uploads = path.join(assets, 'uploads');
     packageAssets.useAppDir(assets);
     httpStatic.serve('/static');
     server = attach({
@@ -646,6 +747,7 @@ export function serverSuite(
       securityHeaders: true,
       drainTimeoutMs: 300,
       streamWriteStallMs: 1_000,
+      uploadTempDir: uploads,
     });
     httpServer.mount({
       controllers: [
@@ -654,6 +756,7 @@ export function serverSuite(
         SuiteLateController,
         SuiteMoreController,
         SuiteFixedPartController,
+        SuiteUploadController,
       ],
     });
     const address = await server.listen();
@@ -753,6 +856,22 @@ export function serverSuite(
       });
     });
 
+    test(`[server-t376] an error filter that changes the status changes the status of the body too`, async () => {
+      httpErrorFilters.add(({ error, standard }) =>
+        error instanceof OrderLockedError ? { ...standard, status: 423 } : undefined,
+      );
+      onTestFinished(() => {
+        httpErrorFilters.$testReset();
+      });
+      const locked = await call('/orders/13');
+      assert.equal(locked.status, 423);
+      testMatch.like(await locked.json(), { name: 'OrderLockedError', status: 423 });
+      // An error the filter leaves to the standard answer keeps its own status in both.
+      const missing = await call('/nothing');
+      assert.equal(missing.status, 404);
+      testMatch.like(await missing.json(), { status: 404 });
+    });
+
     test(`[server-t367] a JSON body that is not an object fails a DTO route with one 422 at $`, async () => {
       const post = (path: string, body: string) =>
         call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
@@ -815,6 +934,61 @@ export function serverSuite(
       testMatch.same(await ok.json(), { size: 4, caption: 'front', text: 'png!' });
       assert.equal((await send('x'.repeat(40), 'image/png')).status, 413);
       assert.equal((await send('txt', 'text/plain')).status, 422);
+    });
+
+    test(`[server-t379] uploads kept in temp files: mode 0600 and a random name in the folder, the same HttpFile shape, removed when the call ends`, async () => {
+      const res = await postForm('/uploads/temp', [['file', 'on disk']]);
+      assert.equal(res.status, 201);
+      const seen = (await res.json()) as Record<string, unknown>;
+      const kept = String(seen['path']);
+      assert.equal(path.dirname(kept), uploads);
+      assert.ok(path.basename(kept).startsWith(`${UPLOAD_FILE_PREFIX}${String(process.pid)}-`));
+      assert.ok(!kept.includes('file.txt'), 'never the name the client sent');
+      testMatch.like(seen, { mode: 0o600, text: 'on disk', streamed: 'on disk', size: 7 });
+      await vi.waitFor(() => {
+        assert.equal(fs.existsSync(kept), false);
+      });
+    });
+
+    test(`[server-t380] moveTo keeps a temp file after the call, by a rename`, async () => {
+      const keepAs = path.join(assets, 'kept.txt');
+      onTestFinished(() => {
+        fs.rmSync(keepAs, { force: true });
+      });
+      const res = await postForm('/uploads/temp', [['file', 'keep me']], { keepAs });
+      assert.equal(res.status, 201);
+      const seen = (await res.json()) as Record<string, unknown>;
+      assert.equal(seen['kept'], keepAs);
+      assert.equal(fs.readFileSync(keepAs, 'utf8'), 'keep me');
+      assert.equal(fs.existsSync(String(seen['path'])), false);
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+    });
+
+    test(`[server-t381] a spill threshold keeps a small file in memory and puts a larger one in a temp file`, async () => {
+      const res = await postForm('/uploads/spill', [
+        ['small', 'tiny'],
+        ['large', 'larger than eight bytes'],
+      ]);
+      assert.equal(res.status, 201);
+      const seen = (await res.json()) as { small: string | null; large: string | null };
+      assert.equal(seen.small, null);
+      assert.equal(path.dirname(seen.large ?? ''), uploads);
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+    });
+
+    test(`[server-t382] a form refused past uploadLimitBytes leaves no temp file`, async () => {
+      const res = await postForm('/uploads/temp', [
+        ['file', 'x'.repeat(3000)],
+        ['other', 'y'.repeat(3000)],
+      ]);
+      assert.equal(res.status, 413);
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
     });
 
     test(`[server-t88] answers text as it is when the handler sets its media type`, async () => {
@@ -1034,6 +1208,25 @@ export function serverSuite(
         });
         assert.equal(answer.status, 200, type);
         assert.equal(await answer.json(), body, type);
+      }
+    });
+
+    test(`[server-t388] the peer is the socket's address, whatever the client writes in X-Forwarded-For or Forwarded`, async () => {
+      const expected = options.peer ?? '127.0.0.1';
+      const plain = await call('/orders/7/peer');
+      assert.equal(plain.status, 200);
+      assert.equal(await plain.json(), expected);
+      // A new address on every request would get around a rate limit keyed on it.
+      for (const forwarded of ['6.6.6.6', '6.6.6.6, 7.7.7.7', expected]) {
+        const answer = await call('/orders/7/peer', {
+          headers: {
+            'x-forwarded-for': forwarded,
+            forwarded: `for=${forwarded.split(',')[0] ?? ''}`,
+            'x-real-ip': '6.6.6.6',
+          },
+        });
+        assert.equal(answer.status, 200, forwarded);
+        assert.equal(await answer.json(), expected, forwarded);
       }
     });
 

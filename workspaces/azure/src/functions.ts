@@ -12,6 +12,7 @@ import {
   HttpFunctionProvider,
   HttpServerSetup,
   parseQuery,
+  platformPeer,
   readBody,
   replyPayload,
   startFunction,
@@ -154,6 +155,8 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     try {
       // Read as a stream, so the limits stop a large body as it comes, never after it was read.
       const read = await readBody(this._bodyOf(request), headers, this);
+      // Azure hands over no socket; its front end appends the address it saw (with a port).
+      const peer = platformPeer.lastForwarded(headers);
       reply = await this.dispatch({
         method: request.method.toUpperCase(),
         path: `/${request.params[PATH_PARAM] ?? ''}`,
@@ -162,6 +165,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
         body: read.body,
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
+        ...(peer === undefined ? {} : { peer }),
         faas: invocationId === undefined ? {} : { invocationId },
       });
     } catch (e) {

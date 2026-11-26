@@ -24,8 +24,6 @@ export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
   bufferReply,
   encodeStream,
-  guardStall,
-  pipeStream,
   streamFormatOf,
   type BufferLimits,
   type HttpReplyStream,
@@ -40,6 +38,15 @@ export {
   type HttpErrorFilter,
   type HttpErrorFilters,
 } from './server/error-filters.ts';
+export {
+  UPLOAD_FILE_PREFIX,
+  UploadStorage,
+  uploadFiles,
+  type UploadedFile,
+  type UploadFiles,
+  type UploadPlacement,
+  type UploadStorageMode,
+} from './server/upload-files.ts';
 export {
   httpBodyWriters,
   type HttpBodyWriter,
@@ -85,10 +92,11 @@ export {
   type HttpQueryMode,
   type HttpServerOptions,
   type HttpServerSetupOptions,
-  type HttpServerTimeouts,
   type HttpUpgrade,
+  type NodeHttpUpgrade,
 } from './server/provider.ts';
 export { requestTarget, type RequestTarget } from './server/request-target.ts';
+export { platformPeer, type PlatformPeer } from './server/platform-peer.ts';
 export { originCheck, type OriginCheck } from './server/origin-check.ts';
 export {
   Controller,

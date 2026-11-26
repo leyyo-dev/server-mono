@@ -5,6 +5,7 @@ import {
   HttpServerSetup,
   InvalidPathError,
   parseQuery,
+  platformPeer,
   readBody,
   startFunction,
   replyPayload,
@@ -236,6 +237,13 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
       const ip =
         http?.sourceIp ??
         (isHttpEvent(event) ? undefined : event.requestContext?.identity?.sourceIp);
+      // API Gateway's `sourceIp` is the address that connected to it, its own; an Application
+      // Load Balancer has none in the event and appends that address to X-Forwarded-For.
+      const peer =
+        ip ??
+        (!isHttpEvent(event) && event.requestContext?.elb !== undefined
+          ? platformPeer.lastForwarded(headers)
+          : undefined);
       reply = await this.dispatch({
         method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase(),
         path: isHttpEvent(event) ? event.rawPath : event.path,
@@ -245,6 +253,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         ...(ip === undefined ? {} : { ip }),
+        ...(peer === undefined ? {} : { peer }),
         faas: requestId === undefined ? {} : { invocationId: requestId },
       });
     } catch (e) {

@@ -6,6 +6,7 @@ import {
   HttpServerSetup,
   InvalidBodyError,
   parseQuery,
+  platformPeer,
   readBody,
   requestTarget,
   replyHeaders,
@@ -107,6 +108,20 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
   }
 
   /** Answers one request; the application must have started. */
+  /**
+   * The peer of a call: the entry Google's front end appends to `X-Forwarded-For` (the function's
+   * socket is the front end's), never `req.ip`, which the Functions Framework's `trust proxy`
+   * takes from the left-most entry, chosen by the client. Without the header (a local run of the
+   * Functions Framework) the socket's address.
+   */
+  private _peerOf(req: Request, headers: Readonly<Record<string, string>>): { peer?: string } {
+    const peer = platformPeer.lastForwarded(headers) ?? req.socket.remoteAddress;
+    return peer === undefined ? {} : { peer };
+  }
+
+  /**
+   *
+   */
   async invoke(req: Request, res: Response): Promise<void> {
     const headers = this.headersOf(req.headers);
     const header = correlation.header;
@@ -133,6 +148,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         ...(req.ip === undefined ? {} : { ip: req.ip }),
+        ...this._peerOf(req, headers),
         faas: req.executionId === undefined ? {} : { invocationId: req.executionId },
       });
     } catch (e) {

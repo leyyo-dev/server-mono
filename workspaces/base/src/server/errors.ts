@@ -59,7 +59,31 @@ export function errorReply(thrown: unknown, options: ErrorReplyOptions = {}): Ht
     ...(options.request === undefined ? {} : { request: options.request }),
     ...(options.isStreamEvent === true ? { isStreamEvent: true } : {}),
   };
-  return httpErrorFilters.answer(errorCase, options.filters) ?? standard;
+  const reply = httpErrorFilters.answer(errorCase, options.filters);
+  return reply === undefined || options.isStreamEvent === true
+    ? (reply ?? standard)
+    : alignedStatus(reply, standard);
+}
+
+/**
+ * A filter's reply whose body still says the standard status, with the status of the reply: a
+ * filter that answers `{ ...standard, status: 423 }` keeps the standard body, written with 409 by
+ * the core (`toErrorResult`), and `status` of the body must equal the HTTP status (server-371).
+ * A body of the filter's own (text, problem JSON, an object with another `status`) stays as it is.
+ */
+function alignedStatus(reply: HttpReply, standard: HttpReply): HttpReply {
+  const body = reply.body;
+  if (
+    reply.status === standard.status ||
+    typeof body !== 'object' ||
+    body === null ||
+    body instanceof Uint8Array ||
+    Array.isArray(body) ||
+    (body as { status?: unknown }).status !== standard.status
+  ) {
+    return reply;
+  }
+  return { ...reply, body: { ...body, status: reply.status } };
 }
 /**
  * An error reply with `Content-Language` when the process has error texts: the core wrote its

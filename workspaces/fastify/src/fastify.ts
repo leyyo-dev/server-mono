@@ -7,10 +7,8 @@ import Fastify, {
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
 import {
-  guardStall,
   BodyTooLargeError,
   errorReply,
-  HttpServerProvider,
   HttpServerSetup,
   InvalidBodyError,
   InvalidPathError,
@@ -26,6 +24,7 @@ import {
   type HttpServerSetupOptions,
   type ReadBody,
 } from '@leyyo/server';
+import { NodeHttpServerProvider, guardStall } from '@leyyo/server/node';
 
 const log = logger.named('leyyo.http.FastifyProvider');
 
@@ -89,7 +88,7 @@ function codeOf(error: unknown): unknown {
  * key, text and XML as text, other media types as bytes, url-encoded and multipart forms within
  * `bodyLimitBytes` and `uploadLimitBytes`.
  */
-export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
+export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
   readonly native: FastifyInstance;
   override readonly canUpgrade = true;
 
@@ -120,6 +119,16 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
         void write(reply, this.finish(errorReply(mapped), req.headers.origin));
       },
       ...options.fastify,
+      // A case-insensitive route (server-26) is found by its own spelling: find-my-way has no
+      // case option per route. A `rewriteUrl` of the setup runs first; `originalUrl` keeps the
+      // path as it came.
+      rewriteUrl: (req) => {
+        const given = options.fastify?.rewriteUrl;
+        const url = (given === undefined ? req.url : given.call(this.native, req)) ?? '/';
+        const queryAt = url.indexOf('?');
+        const path = queryAt < 0 ? url : url.slice(0, queryAt);
+        return this.casedPath(req.method ?? 'GET', path) + (queryAt < 0 ? '' : url.slice(queryAt));
+      },
       // `/orders/` finds `/orders`, as on the own router and Express.
       routerOptions: { ignoreTrailingSlash: true, ...options.fastify?.routerOptions },
       bodyLimit: this.bodyLimitBytes,
@@ -188,9 +197,11 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           return write(reply, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
         }
         const queryAt = req.url.indexOf('?');
+        const pathEnd = req.originalUrl.indexOf('?');
         const answer = await route.handle({
           method: route.method,
-          path: queryAt < 0 ? req.url : req.url.slice(0, queryAt),
+          // As it came, also when a case-insensitive route rewrote the URL.
+          path: pathEnd < 0 ? req.originalUrl : req.originalUrl.slice(0, pathEnd),
           params: req.params as Record<string, string>,
           query: parseQuery(queryAt < 0 ? '' : req.url.slice(queryAt)),
           headers,
@@ -198,6 +209,10 @@ export class FastifyProvider extends HttpServerProvider<FastifyInstance> {
           ...(read.raw === undefined ? {} : { rawBody: read.raw }),
           files: read.files,
           ip: req.ip,
+          // The socket's, never `req.ip`: Fastify's `trustProxy` takes that from X-Forwarded-For.
+          ...(req.raw.socket.remoteAddress === undefined
+            ? {}
+            : { peer: req.raw.socket.remoteAddress }),
           signal: this.signalOf(reply.raw),
         });
         return write(reply, this.finish(answer, req.headers.origin));

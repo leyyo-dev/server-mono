@@ -3,6 +3,9 @@ import type { HttpServerProvider } from '@leyyo/server';
 import type { AwsLambdaProvider } from '@leyyo/server-aws';
 import type { AwsHttpEvent } from '@leyyo/server-aws';
 
+/** The address API Gateway saw the suite's client come from (`sourceIp`). */
+export const PEER = '10.0.0.1';
+
 /** A web request as an HTTP API (payload 2.0) event, and the Lambda result as a response. */
 export async function send(server: HttpServerProvider, request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -14,7 +17,7 @@ export async function send(server: HttpServerProvider, request: Request): Promis
     headers: Object.fromEntries(request.headers),
     ...(bytes.length === 0 ? {} : { body: Buffer.from(bytes).toString('base64') }),
     isBase64Encoded: true,
-    requestContext: { requestId: 'api-1', http: { method: request.method, sourceIp: '10.0.0.1' } },
+    requestContext: { requestId: 'api-1', http: { method: request.method, sourceIp: PEER } },
   };
   const result = await (server as AwsLambdaProvider).invoke(event, { awsRequestId: 'aws-1' });
   const headers = new Headers(result.headers ?? {});

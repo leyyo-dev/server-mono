@@ -47,6 +47,13 @@ export class ServerConfig {
    * (`leyyo.server.route.unsecured`), as in every other environment.
    */
   @Field('boolean') shouldCloseUnsecuredRoutes = true;
+  /**
+   * `SERVER_UPLOAD_TEMP_DIR`: the folder of the temp files of uploads (`uploadStorage` `'temp'`
+   * or a spill threshold); `os.tmpdir()` when unset. On Kubernetes an `emptyDir` volume mounted
+   * there, counted in the pod's `ephemeral-storage` limit; on Lambda it is `/tmp`. Files are named
+   * `leyyo-upload-<pid>-<random>` with mode 0600; what a crash left is removed at start.
+   */
+  @Field('string | undefined') uploadTempDir: string | undefined;
 }
 
 /**

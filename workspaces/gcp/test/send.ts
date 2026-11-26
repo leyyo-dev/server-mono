@@ -25,13 +25,20 @@ function originOf(server: HttpServerProvider): Promise<string> {
   return listening;
 }
 
+/** The address Google's front end saw the suite's client come from. */
+export const PEER = '10.0.0.1';
+
 /** A web request through the Functions Framework, as Cloud Run functions runs it. */
 export async function send(server: HttpServerProvider, request: Request): Promise<Response> {
   const url = new URL(request.url);
   const bytes = new Uint8Array(await request.arrayBuffer());
+  // Google's front end appends the address it saw after what the client sent.
+  const headers = new Headers(request.headers);
+  const forwarded = headers.get('x-forwarded-for');
+  headers.set('x-forwarded-for', `${forwarded === null ? '' : `${forwarded}, `}${PEER}`);
   return fetch(`${await originOf(server)}${url.pathname}${url.search}`, {
     method: request.method,
-    headers: request.headers,
+    headers,
     redirect: request.redirect,
     ...(bytes.length === 0 ? {} : { body: bytes }),
   });

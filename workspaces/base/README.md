@@ -118,7 +118,14 @@ router (`HttpRouter`, for `node:http` and the function platforms) keeps its rout
 (`compareRoutePaths`), the Express provider adds them to Express in it, and Fastify's router does
 it on its own; a trailing `/` is ignored everywhere. A fixed part is never a value of the parameter
 at its place: through that route no category can be named `all`. Paths match case-sensitively on
-every provider (`/Orders` is not `/orders`; Express is given `case sensitive routing`). A path with
+every provider (`/Orders` is not `/orders`; Express is given `case sensitive routing`). To imitate a
+legacy API, `@Controller({ isCaseInsensitive: true })` lets the fixed parts of a controller's routes
+match in any case (`/API/Users` finds `/api/users`), or `.http({ isCaseInsensitive: true })` does it
+for every controller (a controller's `isCaseInsensitive: false` keeps its own case); path
+parameters and the query keep the case they came in, the handler sees the path as it came, and a
+fixed part still wins over a `:param`. The own router matches such a route in any case; Express and
+Fastify, which have no case option per route, are handed the path with the route's own spelling
+(`casedPath` of the provider) before they route. A path with
 routes of other methods answers 405 `MethodNotAllowedError` with `Allow`, and `OPTIONS` (outside a
 CORS preflight) 204 with `Allow`; `HEAD` is answered by the `GET` route without the body; a path
 without any route is 404. Queries and bodies read the same everywhere (`parseQuery`, `readBody`;
@@ -189,6 +196,40 @@ keep the server reading. Function platforms get the body whole and are not conce
 only, so no large form is buffered before its checks run; a route a package adds
 (`httpServer.addRoute`) takes uploads unless it says `acceptsUploads: false`. Form fields are always
 own properties of the body: a field named `__proto__` or `toString` never reaches its prototype.
+
+The files of a form are kept in memory by default. `.http({ uploadStorage })` keeps them elsewhere
+for every controller, `@UploadStorage(...)` (of `@leyyo/server`) for a controller or a route:
+`'temp'` writes each file to a temp file as it is read, `{ spillBytes: 1_048_576 }` keeps a file in
+memory up to that size and then moves it to a temp file (as Python's `SpooledTemporaryFile` and
+formidable do). The limits run on the stream either way. The temp files are in
+`SERVER_UPLOAD_TEMP_DIR` (`.http({ uploadTempDir })` wins), else `os.tmpdir()`: on Kubernetes an
+`emptyDir` volume mounted there and counted in the pod's `ephemeral-storage` limit, on Lambda
+`/tmp` (Cloud Run functions keep `/tmp` in memory). A temp file has a random name of its own
+(`leyyo-upload-<pid>-<random>`, never the client's) and mode 0600; it is removed when the call ends
+(once its answer is sent, a stream's when it ends or is stopped, also after an error), and a form
+refused midway leaves none. A handler gets the same shape either way, `UploadedFile`: the `HttpFile`
+of `@leyyo/common-http` (`stream()`, `arrayBuffer()`) with `path` when the file is on disk and
+`moveTo(destination)` to keep it after the call (a rename, a copy across devices; a file in memory
+is written, mode 0600):
+
+```ts
+import { UploadStorage, type UploadedFile } from '@leyyo/server';
+
+@Post('/:orderId/scan')
+@UploadStorage('temp')
+async scan(input: ScanDto): Promise<void> {
+  const file = input.document as UploadedFile; // @Upload() @Field('leyyo.http.HttpFile')
+  await file.moveTo(`/data/scans/${String(input.orderId)}.pdf`);
+}
+```
+
+What a crash leaves behind is removed at start, once the routes are mounted: the files of a process
+that no longer runs, and those of this process id from before it started (a restarted container);
+those of another process still running stay. On a function platform the form arrives whole in the
+event, so its files are written to their storage when the call starts. A server without a disk (an
+edge runtime, `canWriteTempFiles: false`) refuses temp storage at mount for every route that takes
+files (`leyyo.http.upload-storage-unsupported`). A route a package adds keeps its files in memory
+unless it sets `uploadStorage` on its route, and then removes them itself (`uploadFiles.release`).
 `@Cookie('SessionId')` reads a field
 from the `Cookie` header; a handler sets cookies with
 `ctx.find(HTTP_RESPONSE)?.setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`,
@@ -246,6 +287,15 @@ The target of a request is checked the same way on every provider before its rou
 also as `%2e`) is answered with 400 (`leyyo.http.InvalidPathError`), protocol upgrades too.
 `node:http` would resolve such a path (`/x/%2e%2e/leyyo/metrics` is `/leyyo/metrics` there) and
 Express and Fastify would not, so a rule of a gateway in front could be passed around.
+
+The Node.js parts of the server are named as such (`docs/edge.md` E7 and E8 of leyyo/common-mono),
+so a fetch runtime can later take the rest: the servers on `node:http` (node, express, fastify)
+extend `NodeHttpServerProvider` of `@leyyo/server/node`, which holds their timeouts (`timeouts`,
+`applyTimeouts`), `listenOn`, `serveGuarded`, the hand-over of upgrades and `drain`; that entry
+also has `pipeStream` and `guardStall` (writing a stream into a Node.js `Writable`). An upgrade of
+`addUpgrade` is a `NodeHttpUpgrade` (`handle(request, socket, head)`); `HttpUpgrade` is the union
+a fetch variant joins later. Every server keeps `requestTimeoutMs`, with which the function
+platforms bound a buffered stream.
 
 The servers on `node:http` (node, express, fastify) share their timeouts, options of `.http(...)`:
 `requestTimeoutMs` (300 seconds by default; the whole request, a slow upload included),
@@ -386,6 +436,19 @@ context: middleware and handlers read them through the handler context,
 `CALL_REQUEST` of `@leyyo/core`, the caller's request on any transport, which credential and
 caller middleware read.
 
+A request has two addresses. `HttpRequest.peer` is the one no header changes: every provider takes
+it from the socket (`remoteAddress`), never from a framework's trust-proxy result; a function
+platform has no socket of the client and takes what its own front end saw (API Gateway's
+`sourceIp`; the right-most `X-Forwarded-For` entry that Azure's and Google's front ends and an AWS
+ALB append, `platformPeer.lastForwarded`). Everything that trusts an address reads it:
+`@leyyo/caller-ip` (the rate limit, the address lists, the geo lookup), which walks the forwarded
+headers itself and only from its trusted proxies, and the trusted gateways of
+`@leyyo/caller-gateway`. `HttpRequest.ip` is what the framework reports (with Express's
+`trust proxy`, which the GCP Functions Framework turns on, or Fastify's `trustProxy`, the
+left-most `X-Forwarded-For` entry, chosen by the client): it is for logs only. Keep the
+frameworks' trust-proxy settings off. `MemoryHttpProvider.inject({ ip })` sets both. The shared
+suite checks every provider: a client's `X-Forwarded-For` never becomes the peer.
+
 `HttpRequest.rawBody` holds the bytes of a JSON, url-encoded, text or binary body as the client
 sent them, on every provider, for checks that sign the body (`@VerifyWebhook` of
 `@leyyo/webhook-receiver`); it is a view of the bytes already read, never a copy. A multipart body
@@ -436,6 +499,11 @@ const lockedAs423: HttpErrorFilter = ({ error, standard }) =>
 class OrderController extends OrderApi { ... }
 ```
 
+A filter that changes the status of the standard answer and keeps its body (`{ ...standard,
+status: 423 }`) gets the body's `status` changed with it, so the body never says another status
+than the HTTP one; a body of the filter's own (text, problem JSON, an object with another `status`)
+is sent as it is.
+
 The central application may turn routes off for maintenance through the hub (leyyo/common-mono `docs/hooks.md`, section 8), when `SERVER_MAINTENANCE_CAN_SWITCH_FROM_HUB=true` (off by default; the older key `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` is still read when the new one is not set). A command names routes by `controller` (FQN), `method` and `path` (the template, context path included); a field left out matches every route, and `service` and `pod` narrow it. A route that is off answers 503 `leyyo.http.RouteMaintenanceError` with `reason` and `until` in its params (shown, not hidden like other 5xx) and `Retry-After` when the end is known; it is on again at `until` or with `http.maintenance-off`. Leyyo's own routes (the probes, the metrics) are never turned off. `httpMaintenance.find(route)` tells whether a route is off. Commands come from outside, so they are bounded: those whose `until` passed are dropped when the next one comes, at most 1,000 are kept (the oldest go, with a warning), and a command whose `page` is longer than 64 KiB is refused.
 
 Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/hooks.md`, section 9): `http.endpoint-declared` when it is mounted, `http.endpoint-observed` at its first call, with its method and path template; metadata only.
@@ -451,7 +519,7 @@ a client outside cannot set them unless the service says so. The trace context (
 read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
@@ -524,4 +592,4 @@ A function platform that runs an older Node.js than Leyyo's 26 is warned of at i
 (`leyyo.server.platform.node`, `nodeRuntime`), with the platform, its version and what it offers
 instead; the READMEs of `@leyyo/server-aws`, `-azure` and `-gcp` list their runtimes.
 
-Writing a provider: extend `HttpServerProvider` and `HttpServerSetup` for a framework that listens, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.unmatchedReply(method, path, headers)`: a static file, 405 or `OPTIONS` with `Allow`, else 404), so CORS and the security headers work the same everywhere. `this.finish` adds only those two: the ETag, the compression and `Server-Timing` (`replyFinisher.finish`), the access log and the metrics are done by the server (`httpServer`) before the answer reaches the provider, so a provider adds none of them itself; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (a Node.js writable; a writable gone already stops the stream instead; the write stall limit `streamWriteStallMs` that `finish` sets on the stream applies), or its chunks are taken through `guardStall(reply.stream, res)` by a framework that pipes them itself, or the stream is read with `bufferReply(reply, { timeoutMs })`. A function platform reads a stream answer to its end, within the server's `requestTimeoutMs` (300 seconds by default): an endless `@EventStream` route is stopped there and answers 504 `leyyo.http.StreamBufferTimeoutError` instead of hanging, and every `@EventStream` route is warned of at mount (`leyyo.http.event.stream.buffered`); serve event streams from a listening server. `httpServer.dispatch` (the bulk of the service) reads streams within the same limit. A provider on `node:http` calls `this.applyTimeouts(server)` once, listens through `this.listenOn(server)` (or calls `this.watchErrors(server)` after its framework listened), so the listening server keeps its `'error'` listener, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; it gives every request `signal: this.signalOf(res)`, aborted with `ClientGoneError` when the client leaves before the answer (the handler's `ctx.signal` follows it); a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).
+Writing a provider: extend `NodeHttpServerProvider` (of `@leyyo/server/node`) and `HttpServerSetup` for a framework that listens on `node:http`, or `HttpFunctionProvider` for a function platform (no port; `dispatch` answers one request, with `faas: { invocationId }` for the context, `startFunction()` starts the application on the first call). Every answer goes through `this.finish(reply, origin)` and every request first asks `this.preflight(method, headers)` (and, without a route, `this.unmatchedReply(method, path, headers)`: a static file, 405 or `OPTIONS` with `Allow`, else 404), so CORS and the security headers work the same everywhere. `this.finish` adds only those two: the ETag, the compression and `Server-Timing` (`replyFinisher.finish`), the access log and the metrics are done by the server (`httpServer`) before the answer reaches the provider, so a provider adds none of them itself; a provider of a Node.js server writes `reply.statusText` when it is set; `replyHeaders(reply)` gives the headers with lists (`Set-Cookie`) as arrays. A reply with a `stream` is written with `pipeStream(reply.stream, res)` (of `@leyyo/server/node`, with `guardStall`) (a Node.js writable; a writable gone already stops the stream instead; the write stall limit `streamWriteStallMs` that `finish` sets on the stream applies), or its chunks are taken through `guardStall(reply.stream, res)` by a framework that pipes them itself, or the stream is read with `bufferReply(reply, { timeoutMs })`. A function platform reads a stream answer to its end, within the server's `requestTimeoutMs` (300 seconds by default): an endless `@EventStream` route is stopped there and answers 504 `leyyo.http.StreamBufferTimeoutError` instead of hanging, and every `@EventStream` route is warned of at mount (`leyyo.http.event.stream.buffered`); serve event streams from a listening server. `httpServer.dispatch` (the bulk of the service) reads streams within the same limit. A provider on `node:http` calls `this.applyTimeouts(server)` once, listens through `this.listenOn(server)` (or calls `this.watchErrors(server)` after its framework listened), so the listening server keeps its `'error'` listener, `requestTarget.check(req.url)` before it routes, reads bodies within `this.bodyLimitsOf(route)`, and answers an error its framework raises itself with `this.answerFailure(req, res, error)`; it gives every request `signal: this.signalOf(res)`, aborted with `ClientGoneError` when the client leaves before the answer (the handler's `ctx.signal` follows it); a framework with its own multipart parser collects the form through `MultipartForm`, so the limits are the same. `readBody` reads JSON, url-encoded and multipart bodies within the limits (`parseForm` for a framework that parses url-encoded bodies itself), `HttpRouter` finds routes for providers without a router, a provider on `node:http` serves every request through `this.serveGuarded(req, res, serve)`, which answers whatever `serve` throws (400 for a malformed request, else 500, logged once) so the client never hangs and the process never sees an unhandled rejection, and `errorReply` gives the answer of errors that happen before a handler runs, through the application's error filters (`localizeErrorReply` adds `Content-Language` to an error reply built another way).

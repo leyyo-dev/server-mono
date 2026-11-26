@@ -24,7 +24,10 @@ export interface InjectedRequest {
    */
   readonly rawBody?: string | Uint8Array;
   readonly files?: Readonly<Record<string, readonly HttpFile[]>>;
-  /** The address the connection comes from (`HttpRequest.ip`), e.g. a proxy's; none by default. */
+  /**
+   * The address the connection comes from, e.g. a proxy's: `HttpRequest.peer` and `ip` alike; none
+   * by default.
+   */
   readonly ip?: string;
 }
 
@@ -64,7 +67,7 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
       ),
       body: request.body === undefined ? this._bodyOf(request) : request.body,
       files: request.files ?? {},
-      ...(request.ip === undefined ? {} : { ip: request.ip }),
+      ...(request.ip === undefined ? {} : { ip: request.ip, peer: request.ip }),
       ...this._rawBodyOf(request),
     });
   }

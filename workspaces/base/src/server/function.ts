@@ -104,7 +104,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
         params: found.params,
         ...(faas === undefined ? {} : { faas }),
       })
-      .then((r) => bufferReply(r, { timeoutMs: this.timeouts.requestTimeoutMs }));
+      .then((r) => bufferReply(r, { timeoutMs: this.requestTimeoutMs }));
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }
 }

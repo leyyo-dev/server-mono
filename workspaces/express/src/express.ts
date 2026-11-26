@@ -5,12 +5,10 @@ import { BaseError, type ProviderFactory } from '@leyyo/core';
 import {
   compareRoutePaths,
   errorReply,
-  HttpServerProvider,
   HttpServerSetup,
   parseQuery,
   readBody,
   requestTarget,
-  pipeStream,
   replyPayload,
   type HttpAddress,
   type HttpCloseOptions,
@@ -20,10 +18,14 @@ import {
   type HttpServerSetupOptions,
   type ReadBody,
 } from '@leyyo/server';
+import { NodeHttpServerProvider, pipeStream } from '@leyyo/server/node';
 
 /** Options of `.express(...)`. */
 export interface ExpressOptions {
-  /** Express settings, e.g. `{ 'trust proxy': true }`; `query parser` stays Leyyo's. */
+  /**
+   * Express settings, e.g. `{ 'x-powered-by': false }`; `query parser` stays Leyyo's. `trust proxy`
+   * changes only `HttpRequest.ip`, never `peer`; the client behind proxies is `@leyyo/caller-ip`'s.
+   */
   readonly settings?: Readonly<Record<string, unknown>>;
 }
 
@@ -70,7 +72,7 @@ function write(res: Response, reply: HttpReply): void {
  * `bodyLimitBytes`, multipart forms with busboy up to `uploadLimitBytes`), so no Express body
  * parser is needed; `native` is the Express application.
  */
-export class ExpressProvider extends HttpServerProvider<Express> {
+export class ExpressProvider extends NodeHttpServerProvider<Express> {
   readonly native: Express;
   override readonly canUpgrade = true;
   private _server: Server | undefined;
@@ -106,6 +108,14 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       } catch (e) {
         next(e);
         return;
+      }
+      // A case-insensitive route (server-26) is found by its own spelling; Express matches
+      // case-sensitively. `originalUrl` keeps the path as it came.
+      const queryAt = req.url.indexOf('?');
+      const path = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
+      const cased = this.casedPath(req.method, path);
+      if (cased !== path) {
+        req.url = cased + (queryAt < 0 ? '' : req.url.slice(queryAt));
       }
       next();
     });
@@ -213,9 +223,11 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       write(res, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
       return;
     }
+    const queryAt = req.originalUrl.indexOf('?');
     const request: HttpRequest = {
       method: route.method,
-      path: req.path,
+      // As it came, also when a case-insensitive route rewrote `req.url`.
+      path: queryAt < 0 ? req.originalUrl : req.originalUrl.slice(0, queryAt),
       params: req.params as Record<string, string>,
       query: req.query as Record<string, string | readonly string[]>,
       headers,
@@ -224,6 +236,8 @@ export class ExpressProvider extends HttpServerProvider<Express> {
       files: read.files,
       signal: this.signalOf(res),
       ...(req.ip === undefined ? {} : { ip: req.ip }),
+      // The socket's, never `req.ip`: Express's `trust proxy` takes that from X-Forwarded-For.
+      ...(req.socket.remoteAddress === undefined ? {} : { peer: req.socket.remoteAddress }),
     };
     write(res, this.finish(await route.handle(request), req.headers.origin));
   }

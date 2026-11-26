@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { lifecycle } from '@leyyo/core';
 import { routesOf } from '@leyyo/common-http';
+import type { HttpReply, HttpRequest } from '@leyyo/server';
 import { AwsLambdaProvider, type AwsRestEvent } from '@leyyo/server-aws';
 import { defineEchoController } from '@leyyo/server/testing';
 
@@ -94,5 +95,30 @@ describe('the Lambda handler', () => {
     );
     testMatch.like(result, { statusCode: 400 });
     testMatch.like(JSON.parse(result.body), { name: 'leyyo.http.InvalidPathError' });
+  });
+
+  test("[server-t390] the peer is API Gateway's sourceIp, or the address an ALB appends, never a client's X-Forwarded-For", async () => {
+    const proto = AwsLambdaProvider.prototype as unknown as {
+      dispatch(request: HttpRequest): Promise<HttpReply>;
+    };
+    const dispatch = vi.spyOn(proto, 'dispatch');
+    const headers = { 'x-forwarded-for': '6.6.6.6, 198.51.100.7' };
+    await handler(
+      rest({
+        queryStringParameters: { word: 'a' },
+        headers,
+        requestContext: { identity: { sourceIp: '203.0.113.9' } },
+      }),
+    );
+    await handler(
+      rest({
+        queryStringParameters: { word: 'a' },
+        headers,
+        requestContext: { elb: { targetGroupArn: 'x' } },
+      }),
+    );
+    const peers = dispatch.mock.calls.map(([request]) => request.peer);
+    dispatch.mockRestore();
+    assert.deepEqual(peers, ['203.0.113.9', '198.51.100.7']);
   });
 });

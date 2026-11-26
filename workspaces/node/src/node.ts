@@ -4,12 +4,10 @@ import { BaseError, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
   HttpRouter,
-  HttpServerProvider,
   HttpServerSetup,
   parseQuery,
   readBody,
   requestTarget,
-  pipeStream,
   replyHeaders,
   replyPayload,
   type HttpAddress,
@@ -18,6 +16,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
+import { NodeHttpServerProvider, pipeStream } from '@leyyo/server/node';
 
 /** Options of `.node(...)`. */
 export interface NodeHttpOptions {
@@ -74,7 +73,7 @@ function write(res: ServerResponse, reply: HttpReply): void {
  * `NodeHttpProvider.create().http({ port, contextPath }).attach()`; `native` is the `node:http`
  * server once it listens.
  */
-export class NodeHttpProvider extends HttpServerProvider<Server> {
+export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
   readonly native: Server;
   override readonly canUpgrade = true;
   private readonly _router = new HttpRouter();
@@ -171,7 +170,9 @@ export class NodeHttpProvider extends HttpServerProvider<Server> {
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         signal: this.signalOf(res),
-        ...(req.socket.remoteAddress === undefined ? {} : { ip: req.socket.remoteAddress }),
+        ...(req.socket.remoteAddress === undefined
+          ? {}
+          : { ip: req.socket.remoteAddress, peer: req.socket.remoteAddress }),
       });
     } catch (e) {
       answer = errorReply(BaseError.cast(e));

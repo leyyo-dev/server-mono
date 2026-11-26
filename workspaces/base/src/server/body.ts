@@ -6,6 +6,7 @@ import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
 import { TooManyPartsError } from './errors/too-many-parts.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
+import { type UploadedFile, type UploadPlacement, UploadSpool } from './upload-files.ts';
 
 /** A request body as `HttpRequest` takes it: JSON (or form fields) and the files of a form. */
 export interface ReadBody {
@@ -24,6 +25,11 @@ export interface BodyLimits {
   readonly bodyLimitBytes: number;
   /** The largest multipart form, all its files and fields together. */
   readonly uploadLimitBytes: number;
+  /**
+   * Where the files of a multipart form are kept (server-375): in memory without it, else in
+   * temp files as its `storage` says. The limits run on the stream either way.
+   */
+  readonly uploads?: UploadPlacement;
 }
 
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
@@ -245,11 +251,18 @@ function readMultipart(
       return;
     }
     const input = streamOf(source);
+    // The files in the order they came, each written to its storage as it is read.
+    const spools: { readonly field: string; readonly spool: UploadSpool }[] = [];
+    const finishing: { readonly field: string; readonly file: Promise<UploadedFile> }[] = [];
     const fail = (error: BaseError, isSourceFailed = false): void => {
       if (isDone) {
         return;
       }
       isDone = true;
+      // What was written goes: a refused form leaves no temp file behind.
+      void Promise.allSettled(finishing.map((f) => f.file)).then(() =>
+        Promise.all(spools.map(({ spool }) => spool.abort())),
+      );
       input.unpipe(parser);
       if (isSourceFailed || source instanceof Uint8Array) {
         input.destroy();
@@ -271,13 +284,24 @@ function readMultipart(
       }
     });
     parser.on('file', (name, stream, info) => {
-      const chunks: Buffer[] = [];
+      const spool = new UploadSpool(limits.uploads, info.filename ?? name, info.mimeType);
+      spools.push({ field: name, spool });
       stream.on('data', (chunk: Buffer) => {
+        if (isDone) {
+          return;
+        }
+        let isWritten: boolean;
         try {
           form.countFile(name, chunk.length);
-          chunks.push(chunk);
+          isWritten = spool.write(chunk);
         } catch (e) {
           fail(BaseError.cast(e));
+          return;
+        }
+        if (!isWritten) {
+          // The temp file is behind: the form waits for it, so memory never fills.
+          stream.pause();
+          spool.onDrain(() => stream.resume());
         }
       });
       stream.on('limit', () => {
@@ -289,9 +313,9 @@ function readMultipart(
         fail(InvalidBodyError.from(e));
       });
       stream.on('end', () => {
-        // A copy into a plain ArrayBuffer, as `File` takes.
-        const content = new Uint8Array(Buffer.concat(chunks));
-        form.addFile(name, new File([content], info.filename ?? name, { type: info.mimeType }));
+        if (!isDone) {
+          finishing.push({ field: name, file: spool.finish() });
+        }
       });
     });
     parser.on('fieldsLimit', tooMany);
@@ -303,10 +327,24 @@ function readMultipart(
       fail(InvalidBodyError.from(e), true);
     });
     parser.on('close', () => {
-      if (!isDone) {
-        isDone = true;
-        resolve(form.read);
+      if (isDone) {
+        return;
       }
+      Promise.all(finishing.map((f) => f.file)).then(
+        (files) => {
+          if (isDone) {
+            return;
+          }
+          isDone = true;
+          files.forEach((file, index) => {
+            form.addFile(finishing[index]?.field ?? '', file);
+          });
+          resolve(form.read);
+        },
+        (e: unknown) => {
+          fail(BaseError.cast(e), true);
+        },
+      );
     });
     input.pipe(parser);
   });

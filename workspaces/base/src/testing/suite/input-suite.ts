@@ -28,6 +28,8 @@ import type { SuiteSender } from './server-suite.ts';
 
 /** What the echo routes answer about the request they got. */
 interface Seen {
+  /** The path as the handler sees it: as it came, context path included. */
+  readonly path: string;
   readonly params: readonly (readonly [string, string])[];
   readonly query: readonly (readonly [string, unknown])[];
   readonly headers: readonly (readonly [string, string])[];
@@ -41,6 +43,7 @@ interface Seen {
 function seenOf(request: HttpRequest | undefined): Seen {
   assert.ok(request !== undefined);
   return {
+    path: request.path,
     params: Object.entries(request.params),
     query: Object.entries(request.query),
     // Only the headers the tests send, so the client's own ones never differ between providers.
@@ -95,6 +98,25 @@ class FuzzController {
   @Input('unknown')
   @Output('unknown')
   item(_input: unknown, ctx: HandlerContext): Seen {
+    return seenOf(ctx.find(HTTP_REQUEST));
+  }
+}
+
+/** Routes of a legacy API, matched in any case (server-26). */
+@Controller({ path: '/legacy', isCaseInsensitive: true })
+@Fqn('leyyo.server.testing.LegacyFuzzController')
+class LegacyFuzzController {
+  @Get('/items/:itemId')
+  @Input('unknown')
+  @Output('unknown')
+  item(_input: unknown, ctx: HandlerContext): Seen {
+    return seenOf(ctx.find(HTTP_REQUEST));
+  }
+
+  @Get('/items/all')
+  @Input('unknown')
+  @Output('unknown')
+  all(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
   }
 }
@@ -375,6 +397,33 @@ const PATHS: readonly FuzzCase[] = [
   },
 ];
 
+const LEGACY_PATHS: readonly FuzzCase[] = [
+  {
+    name: 'a fixed part matches in any case; a parameter and the query keep theirs',
+    path: '/LEGACY/Items/AbC.PDF?Mode=X',
+    status: 200,
+    answer: {
+      path: '/fuzz-suite/LEGACY/Items/AbC.PDF',
+      params: [['itemId', 'AbC.PDF']],
+      query: [['Mode', 'X']],
+    },
+  },
+  {
+    name: 'a fixed part still wins over a parameter in any case',
+    path: '/legacy/ITEMS/ALL',
+    status: 200,
+    answer: { path: '/fuzz-suite/legacy/ITEMS/ALL', params: [] },
+  },
+  { name: 'a trailing slash is ignored', path: '/Legacy/items/7/', status: 200 },
+  {
+    name: 'another method of the path is 405',
+    path: '/LEGACY/items/7',
+    init: { method: 'DELETE' },
+    status: 405,
+  },
+  { name: 'a route of another controller stays case-sensitive', path: '/fuzz/ECHO', status: 404 },
+];
+
 /**
  * Runs the input fuzz tests against a provider: over the network with `fetch`, or through `send`
  * for providers without a port (`serverSuite`'s sender).
@@ -401,7 +450,7 @@ export function inputSuite(
 
   beforeAll(async () => {
     server = attach({ port: 0, host: '127.0.0.1', contextPath: 'fuzz-suite' });
-    httpServer.mount({ controllers: [FuzzController] });
+    httpServer.mount({ controllers: [FuzzController, LegacyFuzzController] });
     const address = await server.listen();
     origin = `http://127.0.0.1:${String(address.port)}`;
   });
@@ -439,6 +488,12 @@ export function inputSuite(
 
     test('[server-t322] paths are case-sensitive, a trailing slash is ignored, parameters are decoded once', async () => {
       for (const fuzz of PATHS) {
+        await check(fuzz);
+      }
+    });
+
+    test('[server-t377] a case-insensitive controller matches its fixed parts in any case; the handler sees the path as it came', async () => {
+      for (const fuzz of LEGACY_PATHS) {
         await check(fuzz);
       }
     });

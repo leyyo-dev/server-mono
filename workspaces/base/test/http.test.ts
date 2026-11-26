@@ -86,8 +86,6 @@ import {
   Redirect,
   parseForm,
   parseQuery,
-  guardStall,
-  pipeStream,
   readBody,
   requestTarget,
   replyFinisher,
@@ -98,6 +96,7 @@ import {
   type HttpReply,
   originCheck,
 } from '@leyyo/server';
+import { guardStall, pipeStream } from '@leyyo/server/node';
 import { OrderIdDto, memoryServer } from './fixtures.ts';
 
 @ErrorDef({ message: 'Order {{orderId}} is locked' })

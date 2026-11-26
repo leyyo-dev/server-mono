@@ -2,7 +2,6 @@ import {
   STATUS_CODES,
   type IncomingHttpHeaders,
   type IncomingMessage,
-  type Server,
   type ServerResponse,
 } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -23,7 +22,6 @@ import { MAX_TIMER_MS, ServerConfig } from '../config/server.config.ts';
 import type { BodyLimits } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
-import { requestTarget } from './request-target.ts';
 import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
@@ -31,6 +29,7 @@ import { SecurityHeaders, type SecurityHeadersOptions } from './security-headers
 import { ClientGoneError } from './errors/client-gone.error.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { HttpRouter } from './router.ts';
+import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
@@ -63,8 +62,18 @@ export interface HttpRequest {
    * again for the input; `body` is that.
    */
   readonly rawBody?: Uint8Array;
-  /** The client's address, when the framework knows it. */
+  /**
+   * The client's address as the framework reports it; it follows the framework's trust-proxy
+   * setting (the left-most `X-Forwarded-For`, chosen by the client, when that is on). For logs
+   * only (`CallRequest.ip` of `@leyyo/core`).
+   */
   readonly ip?: string;
+  /**
+   * The address no header can change (`CallRequest.peer` of `@leyyo/core`): the socket's
+   * `remoteAddress` on a server, never a framework's trust-proxy result; on a function platform
+   * the address its front end saw, as each provider documents. What every trust decision reads.
+   */
+  readonly peer?: string;
   /** The invocation of a function platform; only its providers set it (`faasCall`). */
   readonly faas?: FaasRequest;
   /**
@@ -177,15 +186,28 @@ export interface HttpProviderRoute {
    * answer in parts warns of it at mount. Unset: no.
    */
   readonly isEventStream?: boolean;
+  /**
+   * Whether the fixed parts of the path match in any case (`/Orders/All` finds `/orders/all`), to
+   * imitate a legacy API (server-26); path parameters keep the case they came in. Unset: the
+   * path matches case-sensitively, as on every provider.
+   */
+  readonly isCaseInsensitive?: boolean;
+  /**
+   * Where the files of its multipart forms are kept while the call runs (server-375). Unset: in
+   * memory; a route a package adds keeps them there unless it says otherwise and removes its temp
+   * files itself (`uploadFiles.release`).
+   */
+  readonly uploadStorage?: UploadStorageMode;
   handle(request: HttpRequest): Promise<HttpReply>;
 }
 
 /**
- * A protocol upgrade on one path (a WebSocket server), handed on from Node's `upgrade` event of
- * the HTTP server, so the protocol shares the server's port.
+ * A protocol upgrade on one path (a WebSocket server) on Node.js, handed on from Node's `upgrade`
+ * event of the HTTP server, so the protocol shares the server's port
+ * (`NodeHttpServerProvider`).
  * @see RFC 6455
  */
-export interface HttpUpgrade {
+export interface NodeHttpUpgrade {
   /** The full path, context path included: `/orders-api/ws`. */
   readonly path: string;
   /** The class that serves it, as `HttpProviderRoute.owner`. */
@@ -193,6 +215,13 @@ export interface HttpUpgrade {
   /** Takes over the socket; `head` is the first packet of the upgraded stream. */
   handle(request: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
+
+/**
+ * A protocol upgrade a server takes (`addUpgrade`): on Node.js the socket of `node:http`
+ * (`NodeHttpUpgrade`); a fetch runtime's variant (a `WebSocketPair` of an edge runtime) joins
+ * this union when such a provider exists (`docs/edge.md` E8 of leyyo/common-mono).
+ */
+export type HttpUpgrade = NodeHttpUpgrade;
 
 /** Where the server listens once it started. */
 export interface HttpAddress {
@@ -218,6 +247,26 @@ export interface HttpServerOptions {
    * together stay within `bodyLimitBytes`.
    */
   readonly uploadLimitBytes?: number;
+  /**
+   * Where the files of multipart forms are kept while a call runs: `'memory'` (default), `'temp'`
+   * (a temp file each, in `SERVER_UPLOAD_TEMP_DIR`, else `os.tmpdir()`), or `{ spillBytes }`
+   * (memory up to that size, then a temp file). `@UploadStorage(...)` changes it for a controller
+   * or a route. Temp files are removed when the call ends unless the handler moved them
+   * (`UploadedFile.moveTo`); a server without a disk (`canWriteTempFiles`) refuses it at mount.
+   */
+  readonly uploadStorage?: UploadStorageMode;
+  /**
+   * The folder of the temp files of uploads; `SERVER_UPLOAD_TEMP_DIR` otherwise, else
+   * `os.tmpdir()` (`uploadFiles.dir`).
+   */
+  readonly uploadTempDir?: string;
+  /**
+   * Whether the routes of every controller match their fixed parts in any case, to imitate a
+   * legacy API (`/api/Users` and `/api/users` alike); `@Controller({ isCaseInsensitive })` changes
+   * it for one controller. Off by default: paths match case-sensitively (RFC 3986), the same on
+   * every provider.
+   */
+  readonly isCaseInsensitive?: boolean;
   /** Cross-origin requests from browsers; off by default (a gateway in front answers them). */
   readonly cors?: CorsOptions;
   /** Security headers on every answer, by helmet; off by default. */
@@ -283,18 +332,6 @@ export interface HttpCloseOptions {
   readonly timeoutMs?: number;
 }
 
-/** The share of a close's time kept for cutting the connections after the drain (`close`). */
-const CLOSE_MARGIN_SHARE = 0.1;
-/** The most a close keeps for cutting the connections after the drain. */
-const CLOSE_MARGIN_MAX_MS = 1_000;
-
-/** The timeouts of a server on `node:http`, as every provider on it applies them. */
-export interface HttpServerTimeouts {
-  readonly requestTimeoutMs: number;
-  readonly headersTimeoutMs: number;
-  readonly keepAliveTimeoutMs: number;
-}
-
 /** How the query of a request is read: as flat keys, or nested by `qs`. */
 export type HttpQueryMode = 'flat' | 'nested';
 
@@ -331,10 +368,25 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly uploadLimitBytes: number;
   /** How long `close` waits for the running requests before it closes their connections. */
   readonly drainTimeoutMs: number;
-  /** The timeouts of the `node:http` server (`applyTimeouts`); function platforms have their own. */
-  readonly timeouts: HttpServerTimeouts;
+  /**
+   * How long a request may take, 300 seconds by default (`HttpServerOptions.requestTimeoutMs`):
+   * the servers on `node:http` give it to Node (`NodeHttpServerProvider.timeouts`), the function
+   * platforms bound a buffered stream with it.
+   */
+  readonly requestTimeoutMs: number;
   /** How the query is read (`HttpServerOptions.query`). */
   readonly queryMode: HttpQueryMode;
+  /** Whether the controllers' routes match in any case by default (`HttpServerOptions`). */
+  readonly isCaseInsensitive: boolean;
+  /** Where the files of multipart forms are kept by default (`HttpServerOptions.uploadStorage`). */
+  readonly uploadStorage: UploadStorageMode;
+  /**
+   * Whether the server can keep uploads in temp files (`uploadStorage` other than `'memory'`):
+   * the servers on Node.js and the function platforms with a `/tmp` can; an edge runtime without
+   * a disk cannot, and its routes refuse it at mount (`leyyo.http.upload-storage-unsupported`).
+   */
+  readonly canWriteTempFiles: boolean = true;
+  private readonly _uploadTempDir: string | undefined;
   /** What the server does to an answer after the handler: compression, ETag, Server-Timing. */
   readonly finishSettings: ReplyFinishSettings;
   /**
@@ -349,27 +401,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
   private readonly _streams = new Set<HttpReplyStream>();
-  /**
-   * The sockets of upgrades still open, cut when `close` runs out of time: Node's
-   * `closeAllConnections` does not reach them, and the server's close waits for them.
-   */
-  private readonly _upgraded = new Set<Duplex>();
   /** Every route added, for the methods a path has (`unmatchedReply`), whatever the framework. */
   private readonly _paths = new HttpRouter();
-  /** The servers with the permanent `'error'` listener of `watchErrors`. */
-  private readonly _watched = new WeakSet<Server>();
-  /** The servers whose answers `watchAnswers` follows. */
-  private readonly _answered = new WeakSet<Server>();
-  /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
-  private readonly _answers = new Set<ServerResponse>();
-  /** Whether `drain` runs: an answer then closes its keep-alive connection. */
-  private _isDraining = false;
 
   /**
    * Takes the technology, the name and the options every HTTP server shares.
    * @throws {DeveloperError} `leyyo.http.invalid-context-path`,
-   * `leyyo.http.cors-credentials-any-origin`, `leyyo.http.security-headers`,
-   * `leyyo.http.headers-timeout`.
+   * `leyyo.http.cors-credentials-any-origin`, `leyyo.http.security-headers`.
    */
   protected constructor(tech: string, name: string | undefined, options: HttpServerOptions = {}) {
     super(tech, name);
@@ -391,25 +429,11 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;
     this.uploadLimitBytes = options.uploadLimitBytes ?? 10_485_760;
     this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
-    this.timeouts = {
-      requestTimeoutMs: options.requestTimeoutMs ?? 300_000,
-      headersTimeoutMs: options.headersTimeoutMs ?? 60_000,
-      keepAliveTimeoutMs: options.keepAliveTimeoutMs ?? 72_000,
-    };
-    const { requestTimeoutMs, headersTimeoutMs } = this.timeouts;
-    if (requestTimeoutMs > 0 && headersTimeoutMs > requestTimeoutMs) {
-      throw new DeveloperError(
-        'leyyo.http.headers-timeout',
-        `headersTimeoutMs (${String(headersTimeoutMs)}) is longer than requestTimeoutMs (${String(requestTimeoutMs)})`,
-        {
-          headersTimeoutMs,
-          requestTimeoutMs,
-          hint: 'The headers are a part of the request; Node.js refuses a headers timeout longer than the request timeout.',
-          fix: 'Give headersTimeoutMs a value up to requestTimeoutMs in .http({ ... }), or leave it out (60 seconds).',
-        },
-      );
-    }
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 300_000;
     this.queryMode = options.query ?? 'flat';
+    this.isCaseInsensitive = options.isCaseInsensitive === true;
+    this.uploadStorage = options.uploadStorage ?? 'memory';
+    this._uploadTempDir = options.uploadTempDir;
     this._isBaggageTrusted = options.isBaggageTrusted;
     const stallMs = options.streamWriteStallMs;
     if (
@@ -457,6 +481,14 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * The folder of the temp files of uploads: the setup's `uploadTempDir`, else
+   * `SERVER_UPLOAD_TEMP_DIR`, else `os.tmpdir()`.
+   */
+  get uploadTempDir(): string {
+    return this._uploadTempDir ?? uploadFiles.dir;
+  }
+
+  /**
    * How long a streamed answer waits for its client to take more bytes before it is stopped and
    * its socket destroyed: the setup's `streamWriteStallMs`, else `SERVER_STREAM_WRITE_STALL_MS`,
    * else 60 seconds; `0` is off.
@@ -485,86 +517,14 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * (`acceptsUploads: false`) reads a multipart form within `bodyLimitBytes` too.
    */
   protected bodyLimitsOf(route?: HttpProviderRoute): BodyLimits {
+    const storage = route?.uploadStorage ?? 'memory';
     return {
       bodyLimitBytes: this.bodyLimitBytes,
       uploadLimitBytes:
         route?.acceptsUploads === false ? this.bodyLimitBytes : this.uploadLimitBytes,
+      // The files go to their storage as they are read (server-375).
+      ...(storage === 'memory' ? {} : { uploads: { storage, dir: this.uploadTempDir } }),
     };
-  }
-
-  /**
-   * Sets the timeouts (`timeouts`) on the `node:http` server of a provider, so a slow client
-   * (slowloris) cannot hold a connection; the providers on `node:http` call it once.
-   */
-  protected applyTimeouts(server: Server): void {
-    server.requestTimeout = this.timeouts.requestTimeoutMs;
-    server.headersTimeout = this.timeouts.headersTimeoutMs;
-    server.keepAliveTimeout = this.timeouts.keepAliveTimeoutMs;
-  }
-
-  /**
-   * Starts a `node:http` server on the provider's port and host and keeps a permanent `'error'`
-   * listener on it once it listens: a failure of the listening server (an `accept` that runs out
-   * of file descriptors, `EMFILE`) is logged, never an uncaught error that ends the process. A
-   * failure to listen (a port in use) rejects instead. The providers on `node:http` listen
-   * through it.
-   */
-  protected async listenOn(server: Server): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(this.port, this.host, () => {
-        server.off('error', reject);
-        resolve();
-      });
-    });
-    this.watchErrors(server);
-    this.watchAnswers(server);
-  }
-
-  /**
-   * Adds the permanent `'error'` listener of a listening `node:http` server (see `listenOn`), once
-   * per server; a provider whose framework listens itself (Fastify) calls it after the listen.
-   */
-  protected watchErrors(server: Server): void {
-    if (this._watched.has(server)) {
-      return;
-    }
-    this._watched.add(server);
-    server.on('error', (e: unknown) => {
-      log.error('the http server failed', e, {
-        provider: this.label,
-      });
-    });
-  }
-
-  /**
-   * Follows the answers of a listening `node:http` server, once per server, so that a drain
-   * (`drain`) closes each keep-alive connection as soon as its answer is sent: an answer not yet
-   * started gets `Connection: close`, and a connection that goes idle when its answer ends is
-   * closed. Without it a client keeping its connection open would hold the close for the whole
-   * `drainTimeoutMs`. While the server runs, keep-alive is untouched. `listenOn` calls it; a
-   * provider whose framework listens itself (Fastify) calls it after the listen.
-   */
-  protected watchAnswers(server: Server): void {
-    if (this._answered.has(server)) {
-      return;
-    }
-    this._answered.add(server);
-    // Before the framework's listener, so the header is set before any answer starts.
-    server.prependListener('request', (_request: IncomingMessage, response: ServerResponse) => {
-      if (this._isDraining) {
-        response.setHeader('Connection', 'close');
-      }
-      this._answers.add(response);
-      response.once('finish', () => {
-        if (this._isDraining) {
-          server.closeIdleConnections();
-        }
-      });
-      response.once('close', () => {
-        this._answers.delete(response);
-      });
-    });
   }
 
   /**
@@ -662,69 +622,6 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       );
     }
     this._upgrades.set(upgrade.path, upgrade);
-  }
-
-  /**
-   * Passes an upgrade to the handler of its path; another path is answered with 404 and closed,
-   * a target that is not a URL, or one `requestTarget` refuses, with 400. Providers on `node:http` call it from the server's
-   * `upgrade` event.
-   */
-  protected upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
-    // Node adds no 'error' listener to the socket of an upgrade: a client that resets the
-    // connection (ECONNRESET) would end the process. It stays when the socket is handed on; the
-    // WebSocket libraries add their own.
-    socket.on('error', () => {
-      socket.destroy();
-    });
-    this._upgraded.add(socket);
-    socket.once('close', () => {
-      this._upgraded.delete(socket);
-    });
-    let path: string;
-    try {
-      requestTarget.check(request.url ?? '/');
-      path = new URL(request.url ?? '/', 'http://localhost').pathname;
-    } catch {
-      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
-    const found = this._upgrades.get(path);
-    if (found === undefined) {
-      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
-    // A handler that throws (a WebSocket library refusing the request, a bug of the area) fails
-    // this upgrade only: logged, and the connection closed, never the process.
-    try {
-      found.handle(request, socket, head);
-    } catch (e) {
-      log.error('an upgrade failed', e, { path });
-      if (!socket.destroyed) {
-        socket.end(
-          'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
-        );
-      }
-    }
-  }
-
-  /**
-   * Serves one request of a server on `node:http` so that the client always gets an answer and
-   * the process never sees an unhandled rejection: whatever `serve` throws (a target that is not
-   * a URL, a header Node refuses to write, a file that cannot be read) is answered with its error
-   * reply, 400 for the client's mistakes and 500 otherwise, with the security and CORS headers;
-   * a 5xx is logged once here. An answer that had started already cannot change, so its
-   * connection is closed. The providers on `node:http` serve every request through it.
-   */
-  protected async serveGuarded(
-    request: IncomingMessage,
-    response: ServerResponse,
-    serve: () => Promise<void>,
-  ): Promise<void> {
-    try {
-      await serve();
-    } catch (e) {
-      this.answerFailure(request, response, e);
-    }
   }
 
   /**
@@ -836,6 +733,30 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   /** Registers a route with the framework, after `addRoute` checked it. */
   protected abstract mountRoute(route: HttpProviderRoute): void;
 
+  /** The upgrade added for a path (`addUpgrade`), for a server that hands upgrades on. */
+  protected upgradeOf(path: string): HttpUpgrade | undefined {
+    return this._upgrades.get(path);
+  }
+
+  /** Stops the streams being written (`finish`): a close that ran out of time cuts them. */
+  protected stopStreams(): void {
+    for (const stream of this._streams) {
+      stream.stop?.();
+    }
+    this._streams.clear();
+  }
+
+  /**
+   * The path of a request with the fixed parts of its case-insensitive route written as the route
+   * has them (`HttpRouter.casedPath`), so a framework that matches case-sensitively (Express,
+   * Fastify) finds the route; the path as it is when no such route takes it.
+   * @param method - The method of the request.
+   * @param path - The path without the query, as it came.
+   */
+  protected casedPath(method: string, path: string): string {
+    return this._paths.casedPath(method, path);
+  }
+
   /**
    * The abort signal of a request (`HttpRequest.signal`): aborted with a `ClientGoneError` when
    * the connection closes before `res` finished, never after a written answer.
@@ -860,76 +781,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   abstract close(options?: HttpCloseOptions): Promise<void>;
 
-  /**
-   * How long a close waits for the running requests: `drainTimeoutMs`, or less when the caller
-   * gives the close less time (`HttpCloseOptions.timeoutMs`), keeping a margin to cut the
-   * connections within it.
-   */
-  protected drainMsOf(options: HttpCloseOptions = {}): number {
-    const { timeoutMs } = options;
-    if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
-      return this.drainTimeoutMs;
-    }
-    const margin = Math.min(CLOSE_MARGIN_MAX_MS, timeoutMs * CLOSE_MARGIN_SHARE);
-    return Math.max(0, Math.min(this.drainTimeoutMs, timeoutMs - margin));
-  }
-
-  /**
-   * Waits for `closing` (the server's close, which waits for the running requests and the
-   * upgraded sockets); meanwhile each keep-alive connection closes once its answer is sent
-   * (`watchAnswers`). After `drainMsOf(options)` it stops the open streams, calls `closeAll` (to
-   * close every connection), cuts the upgraded sockets still open (a WebSocket server that has
-   * not closed them yet) and waits for `closing` again. A provider's `close` runs through it.
-   */
-  protected async drain(
-    closing: Promise<void>,
-    closeAll: () => void,
-    options?: HttpCloseOptions,
-  ): Promise<void> {
-    this._isDraining = true;
-    for (const answer of this._answers) {
-      if (!answer.headersSent) {
-        answer.setHeader('Connection', 'close');
-      }
-    }
-    try {
-      await this._drainWithin(closing, closeAll, this.drainMsOf(options));
-    } finally {
-      this._isDraining = false;
-    }
-  }
-
   /** `drain` after the answers were told to close their connections. */
-  private async _drainWithin(
-    closing: Promise<void>,
-    closeAll: () => void,
-    waitMs: number,
-  ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<false>((resolve) => {
-      timer = setTimeout(() => {
-        resolve(false);
-      }, waitMs);
-    });
-    try {
-      if (await Promise.race([closing.then(() => true), deadline])) {
-        return;
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-    for (const stream of this._streams) {
-      stream.stop?.();
-    }
-    this._streams.clear();
-    closeAll();
-    for (const socket of this._upgraded) {
-      socket.destroy();
-    }
-    this._upgraded.clear();
-    await closing;
-  }
-
   /**
    * A stream that stays in `_streams` while it is written, for `drain`. It leaves them when it
    * ends, fails or is stopped, also when it is stopped before its first chunk (a client gone before

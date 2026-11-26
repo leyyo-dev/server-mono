@@ -318,6 +318,8 @@ the stream's status and headers are gone already.
 
 **server-e295** server-t137, server-t142, server-t324
 
+**server-d394** server-t376 — An error filter that answers `{ ...standard, status: 423 }` for a 409 error: the body keeps the standard answer, and its `status` is changed to 423 with the HTTP status (it said 409 before, 2026-11-27); a filter that writes a body of its own (text, problem JSON, an object with another `status`) sends it as it is, so such a filter writes the status it answers into that body itself.
+
 ## Redirects that never lead away, and downloads
 
 **Situation.** After a form is posted the browser should go to the new order; a login page takes
@@ -584,26 +586,79 @@ check cannot know.
 
 **server-d307** server-t156
 
-## Route style warnings and legacy APIs (planned, todo [24]-[26])
+## Route style warnings and legacy APIs (legacy paths 2026-11-27; style warnings planned, todo [24])
 
-**Situation.** A team rewrites an old .NET API and must keep its paths (`/api/Users`), while new
-routes should follow the house style.
+**Situation.** A team rewrites an old .NET API and must keep its paths (`/api/Users`, called as
+`/api/users` and `/API/USERS` by old clients), while new routes should follow the house style.
 
-**In NestJS.** Express matches case-insensitively by default, Fastify does not; nothing warns
-about style.
+**In NestJS.** Express matches case-insensitively by default, Fastify does not; the same
+application answers otherwise on each, and nothing warns about style.
 
-**What Leyyo plans.** Warnings for a handler answering an entity instead of a DTO, a `GET`
-answering a plain array, paths against the naming rules and a prefix written twice ([24]); 405
-with `Allow`, automatic `HEAD` and `OPTIONS` ([25]); case-sensitive matching everywhere, with
-`caseInsensitive` per controller to imitate a legacy API, and every warning silenced on purpose
-with `@Suppress(key, reason)` of the core ([26]). Not available yet; `@Suppress` already silences
-the route warnings of [21]-[23].
+**What Leyyo offers.** Paths match case-sensitively on every provider; a controller that imitates
+a legacy API says so, `@Controller({ isCaseInsensitive: true })`, or the whole server,
+`.http({ isCaseInsensitive: true })`, with `isCaseInsensitive: false` keeping one controller
+strict. Only the fixed parts ignore the case: a path parameter and the query keep theirs, the
+handler sees the path as it came, and a fixed part still wins over a `:param`. 405 with `Allow`,
+automatic `HEAD` and `OPTIONS` answer the same way. Planned: warnings for a handler answering an
+entity instead of a DTO, a `GET` answering a plain array, paths against the naming rules and a
+prefix written twice ([24]), each silenced on purpose with `@Suppress(key, reason)` of the core.
 
-**What it will bring.**
+```ts
+@Controller({ path: '/api/Users', isCaseInsensitive: true })
+class LegacyUserController { ... }
+```
 
-- Leyyo forbids nothing here: it warns, and every warning has a documented way out.
+**What it brings.**
 
-**server-u62**
+- One answer on every provider: Express and Fastify, whose routers have no case option per route,
+  are handed the path with the route's own spelling, and the shared `inputSuite` checks it.
+- Leyyo forbids nothing here: the legacy case is a documented switch, not a framework default.
+
+**server-u62** server-t377, server-t378
+
+## Uploads in temp files instead of memory (2026-11-27)
+
+**Situation.** A service takes scanned contracts of up to 200 MB; ten at once would hold 2 GB of
+memory in a pod with a 1 GB limit. Most uploads are small avatars that are fine in memory.
+
+**In NestJS.** multer keeps files in memory by default; `dest` or `diskStorage` on
+`FileInterceptor` writes them to disk, and removing them after the request is the application's
+job. The file's type is the client's word.
+
+**What Leyyo offers.** `uploadStorage` of the server, or `@UploadStorage(...)` on a controller or
+a route: `'memory'` (the default), `'temp'`, or a spill threshold `{ spillBytes }` (memory up to
+that size, then a temp file, as Python's `SpooledTemporaryFile` and formidable). The folder is
+`SERVER_UPLOAD_TEMP_DIR`, else `os.tmpdir()` (an `emptyDir` on Kubernetes, `/tmp` on Lambda). A
+temp file has a random name and mode 0600, never the client's name; it is removed when the call
+ends (also after an error, or when a streamed answer is stopped) unless the handler kept it with
+`moveTo(path)`, a rename. The handler gets one shape, `UploadedFile`: `stream()`, `arrayBuffer()`,
+`path` when on disk, `moveTo`.
+
+```ts
+@Post('/:contractId/scan')
+@UploadStorage({ spillBytes: 1_048_576 })
+async scan(input: ScanDto): Promise<void> {
+  const file = input.document as UploadedFile;
+  await file.moveTo(`/data/contracts/${input.contractId}.pdf`);
+}
+```
+
+**What it brings.**
+
+- Memory bounded by the threshold, whatever the size of the upload; the size limits still run on
+  the stream, before anything is kept.
+- No temp file outlives its call; what a crash left is removed at start (the files of a process
+  that no longer runs, never those of a running one).
+- A handler does not change when the storage does.
+
+**Why it is shaped this way.** The storage is the server's concern, not the contract's: the
+contract (`@Upload` of `@leyyo/common-http`) is shared with the clients, so the storage is a
+decorator of `@leyyo/server`. A runtime without a disk (an edge runtime) refuses temp storage at
+mount instead of quietly keeping files in memory (the product rule of capability flags).
+
+**server-u392** server-t379, server-t380, server-t381, server-t383
+
+**server-e393** server-t382, server-t384, server-t385
 
 ## Signed URLs (2026-11-18)
 
@@ -795,6 +850,31 @@ trigger runs through the same handler pipeline as a broker message.
 - Correlation and data versions kept across a platform's own event system.
 
 **server-u70**
+
+## The peer of a call, apart from the address a framework reports (2026-11-27)
+
+**Situation.** Express's `trust proxy` (which the GCP Functions Framework turns on) and Fastify's
+`trustProxy` make `req.ip` the left-most `X-Forwarded-For` entry, which the client writes. A rate
+limit, an address list or a trusted gateway keyed on it is passed with a new header per request.
+
+**In NestJS.** `req.ip` of the adapter is all there is; whether it can be trusted depends on the
+framework's setting, which a cloud runtime may turn on behind the application's back.
+
+**What Leyyo offers.** Every request carries `peer` (`HttpRequest.peer`, `CallRequest.peer` of
+`@leyyo/core`): the socket's `remoteAddress` on a server, whatever the framework's setting; on a
+function platform what its own front end saw (API Gateway's `sourceIp`, the entry Azure's and
+Google's front ends and an ALB append to `X-Forwarded-For`). `ip` stays what the framework
+reports, for logs. `@leyyo/caller-ip` and the trusted gateways read only `peer`.
+
+**What it brings.**
+
+- A client's `X-Forwarded-For`, `Forwarded` or `X-Real-Ip` never moves the peer, on any provider
+  (the shared suite checks it with `trust proxy` and `trustProxy` on).
+- A function platform's peer is the platform's own entry, never one the client wrote further left.
+
+**server-u396**
+
+**server-e391** server-t388, server-t389, server-t390 — Turning on `trust proxy` (Express) or `trustProxy` (Fastify), or running on the GCP Functions Framework, which turns it on: `HttpRequest.ip` becomes the client's left-most `X-Forwarded-For` entry, but `peer`, which every trust decision reads, stays the socket's address (or the platform front end's entry).
 
 ## At parity with NestJS
 

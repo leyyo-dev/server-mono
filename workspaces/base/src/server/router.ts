@@ -98,6 +98,8 @@ export class HttpRouter {
   private readonly _routes: CompiledRoute[] = [];
   /** Results by `method:path`; `null` is a request without a route. */
   private readonly _matches = new RecentCache<RouteMatch | null>(CACHE_SIZE);
+  /** Whether a route matches in any case (`HttpProviderRoute.isCaseInsensitive`). */
+  private _hasCaseInsensitive = false;
 
   /**
    * Adds a route at its place by specificity (`compareRoutePaths`); cached results are dropped,
@@ -115,7 +117,11 @@ export class HttpRouter {
         return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
       })
       .join('/');
-    this._routes.push({ route, pattern: new RegExp(`^${source}/?$`), names });
+    // A case-insensitive route (server-26) matches its fixed parts in any case; a parameter
+    // keeps the case it came in, as the capture holds the request's own characters.
+    const flags = route.isCaseInsensitive === true ? 'i' : '';
+    this._hasCaseInsensitive ||= flags !== '';
+    this._routes.push({ route, pattern: new RegExp(`^${source}/?$`, flags), names });
     this._routes.sort((x, y) => compareRoutePaths(x.route.path, y.route.path));
     this._matches.clear();
   }
@@ -146,6 +152,41 @@ export class HttpRouter {
       this._routes.filter(({ pattern }) => pattern.test(path)).map(({ route }) => route.method),
     );
     return [...methods];
+  }
+
+  /**
+   * The path with the fixed parts of the route that takes it written as the route has them, when
+   * that route is case-insensitive: `/ORDERS/All/7` → `/orders/all/7` for `/orders/all/:id`; the
+   * parameters and a trailing slash stay as they came. The route is the one of the method (`match`),
+   * else the first whose path matches (a 405 or `OPTIONS` of the path); any other path is returned
+   * as it is, at once when no route is case-insensitive. A provider whose framework matches
+   * case-sensitively rewrites the request with it before its router runs.
+   * @param method - The method of the request.
+   * @param path - The path without the query, as it came.
+   */
+  casedPath(method: string, path: string): string {
+    if (!this._hasCaseInsensitive) {
+      return path;
+    }
+    let route: HttpProviderRoute | undefined;
+    try {
+      route = this.match(method, path)?.route;
+    } catch {
+      // A parameter that is not valid percent-encoding: the framework answers it as it does.
+      return path;
+    }
+    route ??= this._routes.find(({ pattern }) => pattern.test(path))?.route;
+    if (route?.isCaseInsensitive !== true) {
+      return path;
+    }
+    const own = route.path.split('/');
+    return path
+      .split('/')
+      .map((part, index) => {
+        const fixed = own[index];
+        return fixed === undefined || fixed.startsWith(':') ? part : fixed;
+      })
+      .join('/');
   }
 
   /**

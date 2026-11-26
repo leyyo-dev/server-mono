@@ -67,6 +67,7 @@ import { reservedPath } from './reserved-path.ts';
 import { signedLinks } from './signed-links.ts';
 import { routeChecks, type ConflictingRoute } from './route-checks.ts';
 import { varyHeader } from './vary.ts';
+import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, encodeStream, streamFormatOf } from './stream.ts';
 
@@ -108,6 +109,12 @@ export interface ControllerOptions {
    * `path: () => config.get(InfraConfig).healthPath`.
    */
   readonly path?: string | (() => string);
+  /**
+   * Whether the controller's routes match their fixed parts in any case, to imitate a legacy API
+   * (`/api/Users` and `/api/users` alike); path parameters keep their case. Unset: the server's
+   * `isCaseInsensitive` (`.http(...)`), off by default.
+   */
+  readonly isCaseInsensitive?: boolean;
 }
 
 declare module '@leyyo/core' {
@@ -178,6 +185,8 @@ interface MountedRoute {
    * error (500), the handler never runs.
    */
   readonly closed: DeveloperError | undefined;
+  /** Where the files of its forms are kept (`@UploadStorage`, else the server's). */
+  readonly uploadStorage: UploadStorageMode;
 }
 /**
  * The HTTP side of the application: at startup it finds the controllers, compiles their routes
@@ -360,7 +369,9 @@ class HttpServerImpl implements HttpServer {
     const groups = new Map<string, MountedRoute[]>();
     for (const cls of controllers) {
       const [host] = registry.decoratorsOf(cls, { def: controllerDef });
-      const given = (host?.options as ControllerOptions | undefined)?.path ?? '';
+      const hostOptions = host?.options as ControllerOptions | undefined;
+      const isCaseInsensitive = hostOptions?.isCaseInsensitive ?? server.isCaseInsensitive;
+      const given = hostOptions?.path ?? '';
       const read = typeof given === 'function' ? given() : given;
       // A path from config may come without its leading slash: `infra/metrics`.
       const basePath = read === '' || read.startsWith('/') ? read : `/${read}`;
@@ -382,7 +393,11 @@ class HttpServerImpl implements HttpServer {
           continue;
         }
         this._taken.set(`${shape} v${String(route.version)}`, self);
-        const mounted = this._mountRoute(route, fullPath, cls, options, where, server.tech);
+        const uploadStorage = this._uploadStorageOf(server, cls, route, where);
+        const mounted: MountedRoute = {
+          ...this._mountRoute(route, fullPath, cls, options, where, server.tech),
+          uploadStorage,
+        };
         this._mounted.push(mounted);
         const group = groups.get(shape);
         if (group !== undefined) {
@@ -400,14 +415,60 @@ class HttpServerImpl implements HttpServer {
             return versions.some((v) => v.sources.some((f) => f.source === 'upload'));
           },
           isEventStream: mounted.route.eventStream !== undefined,
+          ...(isCaseInsensitive ? { isCaseInsensitive } : {}),
+          ...(uploadStorage === 'memory' ? {} : { uploadStorage }),
           handle: (request) => this._handle(versions, request),
         };
         this._router.add(providerRoute);
         server.addRoute(providerRoute);
       }
     }
+    if (this._mounted.some((m) => m.uploadStorage !== 'memory')) {
+      // The temp files a crash left behind; never awaited, the routes serve meanwhile (the files
+      // of this process are newer than its start and stay).
+      void uploadFiles.sweep(server.uploadTempDir);
+    }
     this._provider = server;
     return server;
+  }
+
+  /**
+   * Where the files of a route's forms are kept: `@UploadStorage` of the route or its controller,
+   * else the server's `uploadStorage`.
+   * @throws {DeveloperError} `leyyo.http.upload-storage-unsupported` for temp files on a server
+   * without a disk (`canWriteTempFiles`), when the route takes files.
+   */
+  private _uploadStorageOf(
+    server: HttpServerProvider,
+    cls: AnyClass,
+    route: HttpRoute,
+    where: string,
+  ): UploadStorageMode {
+    const storage = uploadFiles.storageOf(cls, route.member) ?? server.uploadStorage;
+    if (storage === 'memory' || server.canWriteTempFiles) {
+      return storage;
+    }
+    let takesFiles = false;
+    try {
+      takesFiles = inputShapes
+        .of(route, inputShapes.defaultSourceOf(route.method))
+        .sources.some((f) => f.source === 'upload');
+    } catch {
+      // A route whose sources cannot be read is closed by its own check (`_mountRoute`).
+    }
+    if (!takesFiles) {
+      return 'memory';
+    }
+    throw setupError(
+      'leyyo.http.upload-storage-unsupported',
+      `${where} keeps its uploads in temp files, but the HTTP server ${server.label} has no disk`,
+      {
+        target: where,
+        provider: server.label,
+        hint: 'A runtime without a file system (an edge runtime) cannot write temp files; the files of a form stay in memory there.',
+        fix: "Leave uploadStorage at 'memory' for this server (.http({ uploadStorage }) and @UploadStorage), or run the service on a server with a disk.",
+      },
+    );
   }
 
   listen(): Promise<void> {
@@ -451,9 +512,7 @@ class HttpServerImpl implements HttpServer {
     }
     return found.route
       .handle({ ...request, method: found.route.method, params: found.params })
-      .then((r) =>
-        bufferReply(r, { timeoutMs: this._provider?.timeouts.requestTimeoutMs ?? 300_000 }),
-      );
+      .then((r) => bufferReply(r, { timeoutMs: this._provider?.requestTimeoutMs ?? 300_000 }));
   }
 
   async close(options?: HttpCloseOptions): Promise<void> {
@@ -499,7 +558,7 @@ class HttpServerImpl implements HttpServer {
     options: CompileOptions,
     where: string,
     tech: string,
-  ): MountedRoute {
+  ): Omit<MountedRoute, 'uploadStorage'> {
     const endpoint: CallEndpointInput = {
       area: 'http',
       tech,
@@ -592,6 +651,45 @@ class HttpServerImpl implements HttpServer {
    * route does not have is answered by its first version's call, with its error (415, 406).
    */
   private async _handle(
+    versions: readonly [MountedRoute, ...MountedRoute[]],
+    request: HttpRequest,
+  ): Promise<HttpReply> {
+    if (Object.keys(request.files).length === 0) {
+      return this._handleCall(versions, request);
+    }
+    // The files of the form end with the call (server-375): its temp files are removed once its
+    // answer is sent, also after an error, unless the handler moved them.
+    let given = request;
+    let reply: HttpReply;
+    try {
+      given = await this._placeFiles(versions, request);
+      reply = await this._handleCall(versions, given);
+    } catch (e) {
+      await uploadFiles.release(given.files);
+      throw e;
+    }
+    return uploadFiles.releaseAfter(reply, given.files);
+  }
+
+  /**
+   * The request with its files in the storage of its route (`uploadFiles.place`): a form read
+   * whole (a function platform, an injected one) gets the same shape as one read on a port.
+   */
+  private async _placeFiles(
+    versions: readonly [MountedRoute, ...MountedRoute[]],
+    request: HttpRequest,
+  ): Promise<HttpRequest> {
+    const [first] = versions;
+    const storage = first.uploadStorage;
+    const files = await uploadFiles.place(request.files, {
+      storage,
+      dir: storage === 'memory' ? '' : (this._provider?.uploadTempDir ?? uploadFiles.dir),
+    });
+    return files === request.files ? request : { ...request, files };
+  }
+
+  /** `_handle` once the files of the call are in their storage. */
+  private async _handleCall(
     versions: readonly [MountedRoute, ...MountedRoute[]],
     request: HttpRequest,
   ): Promise<HttpReply> {
