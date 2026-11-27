@@ -44,6 +44,16 @@ standard TC39 decorators, `@leyyo/core` imported first.
   They are synchronous, so a provider never waits for an error answer. The `error` event of a
   server-sent event stream asks them too (`HttpErrorCase.isStreamEvent`), but only the body of
   their answer is sent: the stream's status and headers are gone already.
+- A lazy controller (`@Lazy() @Controller`) is mounted from its record
+  (`lazyRecords.of('controller')`; `_mountRecord` of `src/server/server.ts`), after the controllers
+  loaded at start; each route of the provider holds `RouteVersion`s, whose `load()` loads the class
+  through `lazyHost` on the first call and mounts its routes then (`_prepareLazy`:
+  `compileHandler`, `routeChecks`, the upload storage). The record's `data` is the argument of
+  `@Controller` (`options`) and its `routes`, each with `member`, `method`, `path`, `version` and,
+  when set, `isEventStream` and `uploadStorage`, sorted by `routeKeyOf`; `_recordDataOf` builds the
+  same from a loaded class for `lazyRecords.verify`, and leyyo/cli-mono's `generateLazy` writes it.
+  What needs the class (input sources, security, signed links, body writers, error filters) is
+  checked at that first call, never at start.
 
 ## Tests
 

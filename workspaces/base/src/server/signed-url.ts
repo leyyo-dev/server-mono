@@ -354,17 +354,22 @@ class SignedRoutesImpl implements SignedRoutes {
   /** The full path of the route, context path included. */
   private _pathOf(route: RouteRef): string {
     const label = this._label(route);
+    // A route of a lazy controller not loaded yet is known by the FQN of its controller.
+    const nameOf = (r: (typeof httpServer.controllerRoutes)[number]): string =>
+      r.owner?.name ?? (r.fqn ?? '').slice((r.fqn ?? '').lastIndexOf('.') + 1);
     const found = httpServer.controllerRoutes.filter((r) => {
       if (typeof route !== 'string') {
-        return r.owner === route[0] && r.member === route[1];
+        return (
+          r.member === route[1] &&
+          (r.owner === undefined ? r.fqn === getFqn(route[0]) : r.owner === route[0])
+        );
       }
       const dot = route.lastIndexOf('.');
       const owner = route.slice(0, dot);
-      return (
-        r.member === route.slice(dot + 1) && (owner === getFqn(r.owner) || owner === r.owner.name)
-      );
+      const fqn = r.owner === undefined ? r.fqn : getFqn(r.owner);
+      return r.member === route.slice(dot + 1) && (owner === fqn || owner === nameOf(r));
     });
-    const paths = [...new Set(found.map((r) => `${r.owner.name}.${r.member} ${r.path}`))];
+    const paths = [...new Set(found.map((r) => `${nameOf(r)}.${r.member} ${r.path}`))];
     const [first] = found;
     if (first === undefined) {
       throw new DeveloperError(

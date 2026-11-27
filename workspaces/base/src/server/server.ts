@@ -14,8 +14,13 @@ import {
   correlation,
   defineHost,
   DeveloperError,
+  getFqn,
   type HookCall,
   Injectable,
+  lazyHost,
+  lazyRecords,
+  type LazyHost,
+  type LazyRecord,
   logger,
   OnDrain,
   OnReady,
@@ -194,6 +199,101 @@ interface MountedRoute {
   /** Where the files of its forms are kept (`@UploadStorage`, else the server's). */
   readonly uploadStorage: UploadStorageMode;
 }
+
+/**
+ * A version of a route as the route of the provider serves it: of a controller loaded at start,
+ * mounted then, or of the record of a lazy controller (`@Lazy() @Controller`), whose class its
+ * first call loads.
+ */
+interface RouteVersion {
+  readonly method: HttpMethod;
+  /** The full path, context path included. */
+  readonly fullPath: string;
+  readonly member: string;
+  readonly version: number;
+  /** Names of the path parameters, in order. */
+  readonly params: readonly string[];
+  /** Where the files of its forms are kept, as the provider was told at start. */
+  readonly uploadStorage: UploadStorageMode;
+  /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
+  readonly observe: () => void;
+  /** The FQN of its lazy controller; `undefined` for a controller loaded at start. */
+  readonly fqn: string | undefined;
+  /** The route ready to answer; `undefined` while its lazy controller is not loaded. */
+  readonly mounted: MountedRoute | undefined;
+  /**
+   * The route ready to answer, its lazy controller loaded first: once, shared by concurrent first
+   * calls; after a failed load the next call loads again.
+   * @throws {DeveloperError} `leyyo.http.lazy-load-failed`, `leyyo.http.lazy-not-a-controller`,
+   * `leyyo.http.lazy-route-missing`, and the errors of `compileHandler`.
+   */
+  load(): Promise<MountedRoute>;
+}
+
+/** A route of the record of a lazy controller, as `leyyo gen` writes it. */
+interface RecordedRoute {
+  readonly member: string;
+  readonly method: HttpMethod;
+  /** The path below the context path: the base path of the class and the route's. */
+  readonly path: string;
+  /** `@Version`; 1 without it. */
+  readonly version: number;
+  /** `@EventStream` stands on the route. */
+  readonly isEventStream?: true;
+  /** `@UploadStorage` of the route, else of its controller. */
+  readonly uploadStorage?: UploadStorageMode;
+}
+
+/**
+ * The `data` of the record of a controller (`lazyRecords.of('controller')`): the argument of its
+ * `@Controller` and its routes, sorted by `routeKeyOf`. `leyyo gen` writes it from the source; the
+ * server builds the same from a loaded class for `lazyRecords.verify`.
+ */
+interface ControllerRecordData {
+  readonly options: ControllerOptions;
+  readonly routes: readonly RecordedRoute[];
+}
+
+/** The place of a route of a lazy controller, worked out at start from its record. */
+interface RecordedSlot {
+  readonly fullPath: string;
+  readonly observe: () => void;
+  readonly uploadStorage: UploadStorageMode;
+}
+
+/** A lazy controller once loaded: its routes ready to answer, by `routeKeyOf`. */
+type LoadedController = ReadonlyMap<string, MountedRoute>;
+
+/** The key of a route of a controller: its member, method, path and version. */
+function routeKeyOf(route: {
+  readonly member: string;
+  readonly method: string;
+  readonly path: string;
+  readonly version: number;
+}): string {
+  return `${route.member}\u0000${route.method}\u0000${route.path}\u0000${String(route.version)}`;
+}
+
+/** The names of the path parameters of a path, in order: `/orders/:orderId` → `['orderId']`. */
+function paramsOfPath(path: string): string[] {
+  return path
+    .split('/')
+    .filter((s) => s.startsWith(':'))
+    .map((s) => s.slice(1));
+}
+
+/** Methods whose requests carry no body, so no form with files. */
+const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
+
+/**
+ * Whether a version takes the files of a form: its input has an upload field. Until its lazy
+ * controller is loaded only its record is known, so a route of a method with a body may.
+ */
+function acceptsUploadsOf(version: RouteVersion): boolean {
+  return version.mounted === undefined
+    ? !BODYLESS_METHODS.includes(version.method)
+    : version.mounted.sources.some((f) => f.source === 'upload');
+}
 /**
  * The HTTP side of the application: at startup it finds the controllers, compiles their routes
  * once and hands them to the HTTP server provider; for each request it builds the handler's
@@ -207,10 +307,14 @@ export interface HttpServer {
   readonly routes: readonly { readonly method: HttpMethod; readonly path: string }[];
   /**
    * The mounted routes of the controllers with their class and method (one per version), for
-   * links to a route by its handler (`signedRoutes`).
+   * links to a route by its handler (`signedRoutes`). A route of a lazy controller not loaded yet
+   * has no class, only the FQN of its controller.
    */
   readonly controllerRoutes: readonly {
-    readonly owner: AnyClass;
+    /** The controller; `undefined` while it is a lazy one not loaded yet. */
+    readonly owner: AnyClass | undefined;
+    /** The FQN of a lazy controller (`@Lazy()`); `undefined` for one loaded at start. */
+    readonly fqn: string | undefined;
     readonly member: string;
     readonly method: HttpMethod;
     readonly path: string;
@@ -237,8 +341,19 @@ export interface HttpServer {
    * `routeChecks` run once per route and never stop the start: a second route of a method, shape
    * and version taken already is a warning and is not mounted; a route that cannot work, or one
    * without security in production or staging, is a warning and is closed (it answers a developer error).
+   *
+   * A lazy controller (`@Lazy() @Controller`, its record in `lazyRecords.of('controller')`,
+   * registered by `src/leyyo.lazy.gen.ts`) is mounted after the others from its record, importing
+   * nothing: its routes are known, reported on the hub and taken by the provider at start. The first
+   * call of any of them loads the class (through its unit, once, shared by concurrent calls),
+   * compares it with its record (`lazyRecords.verify`: a stale record is a developer warning),
+   * compiles its handlers and runs the checks of its routes (the input, security, signed links),
+   * then answers; a load that fails answers that call with a hidden 500 and the next call loads
+   * again. One loaded at start (`LEYYO_LAZY=off`, or imported by other code) is mounted from its
+   * class, as any controller, and compared with its record. A lazy controller never serves a path
+   * under `/leyyo/`.
    * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
-   * of `compileHandler`.
+   * of `compileHandler`; `leyyo.http.lazy-without-unit` for a record no unit lists.
    */
   mount(
     options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
@@ -269,7 +384,8 @@ class HttpServerImpl implements HttpServer {
   private _provider: HttpServerProvider | undefined;
   /** The start of the provider, while it runs or once it listens; see `listen`. */
   private _listening: Promise<void> | undefined;
-  private _mounted: MountedRoute[] = [];
+  /** The versions of the controllers' routes mounted so far, eager and lazy. */
+  private _versions: RouteVersion[] = [];
   private _router = new HttpRouter();
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
   private _added = new Map<string, HttpProviderRoute>();
@@ -281,22 +397,24 @@ class HttpServerImpl implements HttpServer {
 
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
     return [
-      ...this._mounted.map((m) => ({ method: m.route.method, path: m.fullPath })),
+      ...this._versions.map((v) => ({ method: v.method, path: v.fullPath })),
       ...[...this._added.values()].map((r) => ({ method: r.method, path: r.path })),
     ];
   }
 
   get controllerRoutes(): readonly {
-    readonly owner: AnyClass;
+    readonly owner: AnyClass | undefined;
+    readonly fqn: string | undefined;
     readonly member: string;
     readonly method: HttpMethod;
     readonly path: string;
   }[] {
-    return this._mounted.map((m) => ({
-      owner: m.owner,
-      member: m.route.member,
-      method: m.route.method,
-      path: m.fullPath,
+    return this._versions.map((v) => ({
+      owner: v.mounted?.owner,
+      fqn: v.fqn,
+      member: v.member,
+      method: v.method,
+      path: v.fullPath,
     }));
   }
 
@@ -331,15 +449,7 @@ class HttpServerImpl implements HttpServer {
     }
     this._taken.set(shape, { method: route.method, path, where: 'httpServer.addRoute' });
     // Reported on the hub like a controller's route: declared now, observed at its first call.
-    const endpoint: CallEndpointInput = {
-      area: 'http',
-      tech: server.tech,
-      role: 'server',
-      method: route.method,
-      target: path,
-    };
-    callEndpointTool.declare(endpoint);
-    const observe = callEndpointTool.observer(endpoint);
+    const observe = this._declare(route.method, path, server.tech);
     const reported: HttpProviderRoute = {
       ...route,
       handle: (request) => {
@@ -372,70 +482,358 @@ class HttpServerImpl implements HttpServer {
       return undefined;
     }
     // The versions of one method and path answer through one route of the provider.
-    const groups = new Map<string, MountedRoute[]>();
+    const groups = new Map<string, [RouteVersion, ...RouteVersion[]]>();
+    // The records of the lazy controllers, by FQN; one whose class is among the controllers is
+    // mounted from its class, compared with its record.
+    const recorded = new Map(lazyRecords.of('controller').map((r) => [r.fqn, r]));
     for (const cls of controllers) {
-      const [host] = registry.decoratorsOf(cls, { def: controllerDef });
-      const hostOptions = host?.options as ControllerOptions | undefined;
+      const hostOptions = this._optionsOf(cls);
       const isCaseInsensitive = hostOptions?.isCaseInsensitive ?? server.isCaseInsensitive;
-      const given = hostOptions?.path ?? '';
-      const read = typeof given === 'function' ? given() : given;
-      // A path from config may come without its leading slash: `infra/metrics`.
-      const basePath = read === '' || read.startsWith('/') ? read : `/${read}`;
-      for (const route of routesOf(cls, basePath)) {
+      const routes = routesOf(cls, this._basePathOf(hostOptions));
+      // Read only when there are records: a missing FQN read is fixed as missing.
+      const fqn = recorded.size === 0 ? undefined : getFqn(cls);
+      if (fqn !== undefined && recorded.delete(fqn)) {
+        lazyRecords.verify(fqn, this._recordDataOf(cls, hostOptions, routes));
+      }
+      for (const route of routes) {
         const fullPath = joinPath(server.contextPath, route.path);
-        const shape = shapeOf(route.method, fullPath);
         const where = `${cls.name}.${route.member}`;
         reservedPath.check(route.path, { method: route.method, path: fullPath }, where, cls);
-        const self: ConflictingRoute = {
-          method: route.method,
-          path: fullPath,
-          version: route.version,
-          where,
-        };
-        const other = this._takenOf(shape, route.version);
-        if (other !== undefined) {
-          // No request reaches the second one: it is not mounted.
-          routeChecks.report(routeChecks.conflictOf(other, self), { cls, member: route.member });
+        const target: WarningTarget = { cls, member: route.member };
+        if (!this._claim(route.method, fullPath, route.version, where, target)) {
           continue;
         }
-        this._taken.set(`${shape} v${String(route.version)}`, self);
         const uploadStorage = this._uploadStorageOf(server, cls, route, where);
+        const observe = this._declare(route.method, fullPath, server.tech);
         const mounted: MountedRoute = {
-          ...this._mountRoute(route, fullPath, cls, options, where, server.tech),
+          ...this._mountRoute(route, fullPath, cls, options, where, observe),
           uploadStorage,
         };
-        this._mounted.push(mounted);
-        const group = groups.get(shape);
-        if (group !== undefined) {
-          group.push(mounted);
-          continue;
-        }
-        const versions: [MountedRoute, ...MountedRoute[]] = [mounted];
-        groups.set(shape, versions);
-        const providerRoute: HttpProviderRoute = {
-          method: route.method,
-          path: fullPath,
-          owner: cls,
-          // Read per request: the later versions of the route join the group after it is built.
-          get acceptsUploads(): boolean {
-            return versions.some((v) => v.sources.some((f) => f.source === 'upload'));
+        this._addVersion(
+          groups,
+          server,
+          {
+            method: route.method,
+            fullPath,
+            member: route.member,
+            version: route.version,
+            params: route.params,
+            uploadStorage,
+            observe,
+            fqn: undefined,
+            mounted,
+            load: () => Promise.resolve(mounted),
           },
-          isEventStream: mounted.route.eventStream !== undefined,
-          ...(isCaseInsensitive ? { isCaseInsensitive } : {}),
-          ...(uploadStorage === 'memory' ? {} : { uploadStorage }),
-          handle: (request) => this._handle(versions, request),
-        };
-        this._router.add(providerRoute);
-        server.addRoute(providerRoute);
+          { owner: cls, isCaseInsensitive, isEventStream: route.eventStream !== undefined },
+        );
       }
     }
-    if (this._mounted.some((m) => m.uploadStorage !== 'memory')) {
+    // The lazy controllers not loaded: mounted from their records, importing nothing.
+    for (const record of recorded.values()) {
+      this._mountRecord(record, server, options, groups);
+    }
+    if (this._versions.some((v) => v.uploadStorage !== 'memory')) {
       // The temp files a crash left behind; never awaited, the routes serve meanwhile (the files
       // of this process are newer than its start and stay).
       void uploadFiles.sweep(server.uploadTempDir);
     }
     this._provider = server;
     return server;
+  }
+
+  /** The options `@Controller` gives a class; `undefined` without any. */
+  private _optionsOf(cls: AnyClass): ControllerOptions | undefined {
+    const [host] = registry.decoratorsOf(cls, { def: controllerDef });
+    return host?.options as ControllerOptions | undefined;
+  }
+
+  /** The base path of a controller without `@HttpApi`: `path` of its `@Controller`, read now. */
+  private _basePathOf(options: ControllerOptions | undefined): string {
+    const given = options?.path ?? '';
+    const read = typeof given === 'function' ? given() : given;
+    // A path from config may come without its leading slash: `infra/metrics`.
+    return read === '' || read.startsWith('/') ? read : `/${read}`;
+  }
+
+  /**
+   * The declaration of a loaded controller in the shape of its record (`ControllerRecordData`), in
+   * the order of `leyyo gen`, so `lazyRecords.verify` compares the two.
+   */
+  private _recordDataOf(
+    cls: AnyClass,
+    options: ControllerOptions | undefined,
+    routes: readonly HttpRoute[],
+  ): ControllerRecordData {
+    const recorded = routes.map((r): RecordedRoute => {
+      const storage = uploadFiles.storageOf(cls, r.member);
+      return {
+        member: r.member,
+        method: r.method,
+        path: r.path,
+        version: r.version,
+        ...(r.eventStream === undefined ? {} : { isEventStream: true as const }),
+        ...(storage === undefined ? {} : { uploadStorage: storage }),
+      };
+    });
+    const sorted = recorded.sort((a, b) => {
+      const [left, right] = [routeKeyOf(a), routeKeyOf(b)];
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+    return { options: options ?? {}, routes: sorted };
+  }
+
+  /**
+   * Takes the method, shape and version of a route for it; `false`, with the warning of the
+   * conflict (`routeChecks.conflictOf`), when another route took them already: no request would
+   * reach it, so it is not mounted.
+   */
+  private _claim(
+    method: HttpMethod,
+    fullPath: string,
+    version: number,
+    where: string,
+    target: WarningTarget | undefined,
+  ): boolean {
+    const shape = shapeOf(method, fullPath);
+    const self: ConflictingRoute = { method, path: fullPath, version, where };
+    const other = this._takenOf(shape, version);
+    if (other !== undefined) {
+      routeChecks.report(routeChecks.conflictOf(other, self), target);
+      return false;
+    }
+    this._taken.set(`${shape} v${String(version)}`, self);
+    return true;
+  }
+
+  /** Declares a route on the hub (`callEndpointTool`); the function marks it observed. */
+  private _declare(method: HttpMethod, fullPath: string, tech: string): () => void {
+    const endpoint: CallEndpointInput = {
+      area: 'http',
+      tech,
+      role: 'server',
+      method,
+      target: fullPath,
+    };
+    callEndpointTool.declare(endpoint);
+    return callEndpointTool.observer(endpoint);
+  }
+
+  /**
+   * Adds a version of a route: the first of its method and shape gets a route of the provider, the
+   * later ones join it.
+   */
+  private _addVersion(
+    groups: Map<string, [RouteVersion, ...RouteVersion[]]>,
+    server: HttpServerProvider,
+    version: RouteVersion,
+    route: {
+      readonly owner?: AnyClass;
+      readonly isCaseInsensitive: boolean;
+      readonly isEventStream: boolean;
+    },
+  ): void {
+    this._versions.push(version);
+    const shape = shapeOf(version.method, version.fullPath);
+    const group = groups.get(shape);
+    if (group !== undefined) {
+      group.push(version);
+      return;
+    }
+    const versions: [RouteVersion, ...RouteVersion[]] = [version];
+    groups.set(shape, versions);
+    const providerRoute: HttpProviderRoute = {
+      method: version.method,
+      path: version.fullPath,
+      ...(route.owner === undefined ? {} : { owner: route.owner }),
+      // Read per request: the later versions join the group after it is built, and a lazy
+      // controller tells once it is loaded.
+      get acceptsUploads(): boolean {
+        return versions.some((v) => acceptsUploadsOf(v));
+      },
+      isEventStream: route.isEventStream,
+      ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
+      ...(version.uploadStorage === 'memory' ? {} : { uploadStorage: version.uploadStorage }),
+      handle: (request) => this._handle(versions, request),
+    };
+    this._router.add(providerRoute);
+    server.addRoute(providerRoute);
+  }
+
+  /**
+   * Mounts the routes of a lazy controller from its record, importing nothing: the class is loaded
+   * by the first call of any of them (`_lazyController`).
+   * @throws {DeveloperError} `leyyo.http.lazy-without-unit`, `leyyo.http.reserved-path`.
+   */
+  private _mountRecord(
+    record: LazyRecord,
+    server: HttpServerProvider,
+    options: CompileOptions,
+    groups: Map<string, [RouteVersion, ...RouteVersion[]]>,
+  ): void {
+    // The record holds what the decorators were given; the server knows its shape.
+    const data = record.data as Partial<ControllerRecordData>;
+    const isCaseInsensitive = data.options?.isCaseInsensitive ?? server.isCaseInsensitive;
+    const slots = new Map<string, RecordedSlot>();
+    const host = this._lazyController(record.fqn, server, options, slots);
+    host.check();
+    const name = record.fqn.slice(record.fqn.lastIndexOf('.') + 1);
+    const container = options.container;
+    for (const r of data.routes ?? []) {
+      const fullPath = joinPath(server.contextPath, r.path);
+      const where = `${name}.${r.member}`;
+      // The class is not known before it loads, so a lazy controller is never Leyyo's own.
+      reservedPath.check(r.path, { method: r.method, path: fullPath }, where);
+      if (!this._claim(r.method, fullPath, r.version, where, undefined)) {
+        continue;
+      }
+      // Whether the route takes files is known once its class is loaded; without a disk its files
+      // stay in memory until then, and a route that keeps them in temp files is closed then.
+      const storage = r.uploadStorage ?? server.uploadStorage;
+      const uploadStorage = storage === 'memory' || server.canWriteTempFiles ? storage : 'memory';
+      const observe = this._declare(r.method, fullPath, server.tech);
+      const key = routeKeyOf(r);
+      slots.set(key, { fullPath, observe, uploadStorage });
+      const version: RouteVersion = {
+        method: r.method,
+        fullPath,
+        member: r.member,
+        version: r.version,
+        params: paramsOfPath(r.path),
+        uploadStorage,
+        observe,
+        fqn: record.fqn,
+        get mounted(): MountedRoute | undefined {
+          return host.loaded?.get(key);
+        },
+        load: async () => {
+          const loaded = await host.load(container === undefined ? {} : { container });
+          const mounted = loaded.get(key);
+          if (mounted === undefined) {
+            throw new DeveloperError(
+              'leyyo.http.lazy-route-missing',
+              `${r.method} ${fullPath} of the lazy controller ${record.fqn} is not a route of its class`,
+              {
+                controller: record.fqn,
+                route: `${r.method} ${fullPath}`,
+                target: where,
+                hint: 'The route was mounted at start from the record of the controller; its class, loaded since, serves no such route, so leyyo gen was not run after the class changed.',
+                fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again; leyyo gen --check in the commit hook and the CI catches it before.',
+              },
+            );
+          }
+          return mounted;
+        },
+      };
+      this._addVersion(groups, server, version, {
+        isCaseInsensitive,
+        isEventStream: r.isEventStream === true,
+      });
+    }
+  }
+
+  /**
+   * The lazy host of a controller (`lazyHost` of `@leyyo/core`): loads its unit on the first call of
+   * one of its routes and prepares the routes its record mounted (`slots`).
+   */
+  private _lazyController(
+    fqn: string,
+    server: HttpServerProvider,
+    options: CompileOptions,
+    slots: ReadonlyMap<string, RecordedSlot>,
+  ): LazyHost<LoadedController> {
+    return lazyHost<LoadedController>(fqn, {
+      errors: {
+        invalid: (controller) =>
+          new DeveloperError(
+            'leyyo.http.invalid-lazy-controller',
+            `Invalid FQN of a lazy controller: ${controller}`,
+            {
+              controller,
+              hint: 'A lazy controller is known by the FQN of its class, the entry of the unit that imports its file; the FQN is a dotted name.',
+              fix: "Give the class its FQN (@Fqn('velo.orders.OrderController')) and run leyyo gen; never edit src/leyyo.lazy.gen.ts by hand.",
+            },
+          ),
+        unlisted: (controller) =>
+          setupError(
+            'leyyo.http.lazy-without-unit',
+            `The lazy controller ${controller} is the entry of no unit`,
+            {
+              controller,
+              hint: 'A lazy controller is imported through the catalog of @leyyo/core, which finds its file by the entry of a unit; its record defines one, so none lists the FQN only when the record was registered by hand.',
+              fix: 'Run leyyo gen and import src/leyyo.lazy.gen.ts in the entry of the application; never register a record by hand.',
+            },
+          ),
+        loadFailed: (e, controller) =>
+          DeveloperError.from(e, `The lazy controller ${controller} could not be loaded`, {
+            $code: 'leyyo.http.lazy-load-failed',
+            controller,
+            hint: 'A lazy controller is imported through the entry of its unit on the first call of one of its routes; the import failed (a missing module, an error at its top level, a dependency of the unit). That call is answered with a 500 and the next call loads again.',
+            fix: `Check that the module of ${controller} loads on its own, and run leyyo gen when its file moved.`,
+          }),
+      },
+      prepare: (target, controller) =>
+        this._prepareLazy(target, controller, server, options, slots),
+      onLoaded: (loaded, loadMs) => {
+        log.info('lazy controller loaded', { controller: fqn, routes: loaded.size, loadMs });
+      },
+    });
+  }
+
+  /**
+   * Prepares the class the catalog gave for a lazy controller: compares it with its record and
+   * mounts the routes its record mounted at start, with their checks (`_mountRoute`).
+   * @throws {DeveloperError} `leyyo.http.lazy-not-a-controller`, and the errors of
+   * `compileHandler`.
+   */
+  private _prepareLazy(
+    target: object,
+    fqn: string,
+    server: HttpServerProvider,
+    options: CompileOptions,
+    slots: ReadonlyMap<string, RecordedSlot>,
+  ): LoadedController {
+    const cls = target as AnyClass;
+    if (typeof target !== 'function' || !registry.has(cls, controllerDef)) {
+      throw new DeveloperError(
+        'leyyo.http.lazy-not-a-controller',
+        `The lazy controller ${fqn} is not a class of @Controller`,
+        {
+          controller: fqn,
+          hint: 'The record of a lazy controller names its class by FQN; the catalog gave a target with that FQN which is no controller.',
+          fix: `@Fqn('${fqn}')\n@Lazy()\n@Controller()\nexport class OrderController extends OrderApi { ... }\nthen run leyyo gen.`,
+        },
+      );
+    }
+    const hostOptions = this._optionsOf(cls);
+    const routes = routesOf(cls, this._basePathOf(hostOptions));
+    // The class keeps the declaration: compared with its record, a stale one is a warning.
+    lazyRecords.verify(fqn, this._recordDataOf(cls, hostOptions, routes));
+    const loaded = new Map<string, MountedRoute>();
+    for (const route of routes) {
+      const key = routeKeyOf(route);
+      const slot = slots.get(key);
+      if (slot === undefined) {
+        // Not in the record (stale), or not mounted (a conflict): no request reaches it.
+        continue;
+      }
+      const where = `${cls.name}.${route.member}`;
+      let storageError: DeveloperError | undefined;
+      try {
+        this._uploadStorageOf(server, cls, route, where);
+      } catch (e) {
+        if (!(e instanceof DeveloperError)) {
+          throw e;
+        }
+        storageError = e;
+      }
+      const mounted = this._mountRoute(route, slot.fullPath, cls, options, where, slot.observe);
+      loaded.set(key, {
+        ...mounted,
+        uploadStorage: slot.uploadStorage,
+        closed: mounted.closed ?? storageError,
+      });
+    }
+    return loaded;
   }
 
   /**
@@ -490,7 +888,7 @@ class HttpServerImpl implements HttpServer {
         log.info('http server listening', {
           provider: server.label,
           port: address.port,
-          routes: this._mounted.length,
+          routes: this._versions.length,
         });
       },
       (e: unknown) => {
@@ -535,7 +933,7 @@ class HttpServerImpl implements HttpServer {
   $testReset(): void {
     this._provider = undefined;
     this._listening = undefined;
-    this._mounted = [];
+    this._versions = [];
     this._router = new HttpRouter();
     this._added = new Map();
     this._taken = new Map();
@@ -563,16 +961,8 @@ class HttpServerImpl implements HttpServer {
     cls: AnyClass,
     options: CompileOptions,
     where: string,
-    tech: string,
+    observe: () => void,
   ): Omit<MountedRoute, 'uploadStorage'> {
-    const endpoint: CallEndpointInput = {
-      area: 'http',
-      tech,
-      role: 'server',
-      method: route.method,
-      target: fullPath,
-    };
-    callEndpointTool.declare(endpoint);
     const defaultSource: HttpSource = inputShapes.defaultSourceOf(route.method);
     let shape: InputShape = { kind: 'fields', sources: [], name: undefined };
     let sourceError: DeveloperError | undefined;
@@ -604,7 +994,7 @@ class HttpServerImpl implements HttpServer {
       writer,
       filters: [...httpErrorFilters.ofRoute(cls, route.member), ...(writer?.filters ?? [])],
       owner: cls,
-      observe: callEndpointTool.observer(endpoint),
+      observe,
       closed,
     };
   }
@@ -657,7 +1047,7 @@ class HttpServerImpl implements HttpServer {
    * route does not have is answered by its first version's call, with its error (415, 406).
    */
   private async _handle(
-    versions: readonly [MountedRoute, ...MountedRoute[]],
+    versions: readonly [RouteVersion, ...RouteVersion[]],
     request: HttpRequest,
   ): Promise<HttpReply> {
     if (Object.keys(request.files).length === 0) {
@@ -682,7 +1072,7 @@ class HttpServerImpl implements HttpServer {
    * whole (a function platform, an injected one) gets the same shape as one read on a port.
    */
   private async _placeFiles(
-    versions: readonly [MountedRoute, ...MountedRoute[]],
+    versions: readonly [RouteVersion, ...RouteVersion[]],
     request: HttpRequest,
   ): Promise<HttpRequest> {
     const [first] = versions;
@@ -696,27 +1086,31 @@ class HttpServerImpl implements HttpServer {
 
   /** `_handle` once the files of the call are in their storage. */
   private async _handleCall(
-    versions: readonly [MountedRoute, ...MountedRoute[]],
+    versions: readonly [RouteVersion, ...RouteVersion[]],
     request: HttpRequest,
   ): Promise<HttpReply> {
     const started = performance.now();
     const [first] = versions;
-    let mounted = first;
+    let picked = first;
     let refused: BaseError | undefined;
     try {
       const version = mediaVersion.pick({
-        method: first.route.method,
+        method: first.method,
         path: first.fullPath,
-        versions: versions.map((v) => v.route.version),
+        versions: versions.map((v) => v.version),
         accept: request.headers['accept'],
         contentType: request.headers['content-type'],
       });
-      mounted = versions.find((v) => v.route.version === version) ?? first;
+      picked = versions.find((v) => v.version === version) ?? first;
     } catch (e) {
       refused = BaseError.cast(e);
     }
-    mounted.observe();
-    let reply = await this._answer(mounted, paramsFor(mounted, first, request), refused);
+    picked.observe();
+    const loaded = await this._loadOf(picked, request);
+    let reply =
+      'reply' in loaded
+        ? loaded.reply
+        : await this._answer(loaded.mounted, paramsFor(picked, first, request), refused);
     if (versions.length > 1) {
       // Caches keep an answer per version: the version comes from Accept.
       reply = {
@@ -729,11 +1123,33 @@ class HttpServerImpl implements HttpServer {
     }
     const server = this._provider;
     const durationMs = performance.now() - started;
-    httpServerMetrics.measured(request.method, mounted.fullPath, reply.status, durationMs / 1000);
-    accessLog.write(request, mounted.fullPath, reply, durationMs);
+    httpServerMetrics.measured(request.method, picked.fullPath, reply.status, durationMs / 1000);
+    accessLog.write(request, picked.fullPath, reply, durationMs);
     return server === undefined
       ? reply
       : await replyFinisher.finish(reply, request, server.finishSettings, durationMs);
+  }
+
+  /**
+   * The route of a version ready to answer, its lazy controller loaded first; a load that fails is
+   * this call's answer (a hidden 500), and the next call loads again.
+   */
+  private async _loadOf(
+    picked: RouteVersion,
+    request: HttpRequest,
+  ): Promise<{ readonly mounted: MountedRoute } | { readonly reply: HttpReply }> {
+    if (picked.mounted !== undefined) {
+      return { mounted: picked.mounted };
+    }
+    try {
+      return { mounted: await picked.load() };
+    } catch (e) {
+      log.error('a lazy controller could not be loaded', e, {
+        route: `${picked.method} ${picked.fullPath}`,
+        controller: picked.fqn,
+      });
+      return { reply: errorReply(e, { request }) };
+    }
   }
 
   /** The answer of the route's call; `refused` fails it before the input is read (a version). */
@@ -1000,17 +1416,17 @@ function withHeaders(
 }
 
 /**
- * The request with the path parameters named as `mounted` names them: the provider route of a
+ * The request with the path parameters named as `picked` names them: the provider route of a
  * method and path is the first version's, and another version may name its parameters otherwise
  * (`/orders/:id`, `/orders/:orderId`); they are matched by position.
  */
-function paramsFor(mounted: MountedRoute, first: MountedRoute, request: HttpRequest): HttpRequest {
-  if (mounted === first || mounted.fullPath === first.fullPath) {
+function paramsFor(picked: RouteVersion, first: RouteVersion, request: HttpRequest): HttpRequest {
+  if (picked === first || picked.fullPath === first.fullPath) {
     return request;
   }
   const params = Object.fromEntries(
-    first.route.params.flatMap((name, index) => {
-      const own = mounted.route.params[index];
+    first.params.flatMap((name, index) => {
+      const own = picked.params[index];
       const value = request.params[name];
       return own === undefined || value === undefined ? [] : [[own, value]];
     }),
