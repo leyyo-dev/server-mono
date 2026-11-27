@@ -168,7 +168,10 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
     });
     this.native.setNotFoundHandler(async (req, reply) => {
       const path = req.url.split('?', 1)[0] ?? req.url;
-      return write(reply, await this.unmatchedReply(req.method, path, this.headersOf(req.headers)));
+      return write(
+        reply,
+        await this.unmatchedReply(req.method, path, this.headersOf(req.headers), req.ip),
+      );
     });
     this.native.setErrorHandler((error, req, reply) => {
       const status = statusOf(error);

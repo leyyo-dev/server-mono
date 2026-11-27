@@ -1,4 +1,5 @@
 import {
+  METHODS,
   STATUS_CODES,
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -7,8 +8,10 @@ import {
 import type { Duplex } from 'node:stream';
 import {
   type AnyClass,
+  asl,
   BaseError,
   config,
+  correlation,
   MethodNotAllowedError,
   DeveloperError,
   logger,
@@ -19,6 +22,7 @@ import {
 } from '@leyyo/core';
 import { mediaVersion, type HttpFile, type HttpMethod } from '@leyyo/common-http';
 import { MAX_TIMER_MS, ServerConfig } from '../config/server.config.ts';
+import { accessLog } from './access-log.ts';
 import type { BodyLimits } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
@@ -30,6 +34,7 @@ import { ClientGoneError } from './errors/client-gone.error.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { HttpRouter } from './router.ts';
 import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
+import { httpServerMetrics } from './metrics.ts';
 import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
@@ -38,6 +43,12 @@ const log = logger.named('leyyo.http.HttpServerProvider');
 
 /** The order of the methods of an `Allow` header. */
 const ALLOW_ORDER: readonly string[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+
+/** The methods `node:http` knows: the metrics label of an unmatched request is one of them. */
+const KNOWN_METHODS: ReadonlySet<string> = new Set(METHODS);
+
+/** The metrics label of a method the server does not know (OpenTelemetry `http.request.method`). */
+const OTHER_METHOD = '_OTHER';
 
 /**
  * A request as the server sees it, whatever the framework: providers turn their framework's
@@ -695,21 +706,74 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * and any other method 405 (`MethodNotAllowedError`), both with `Allow` (server-42, server-25);
    * else 404 (`RouteNotFoundError`). With the security and CORS headers. A CORS preflight was
    * answered before (`preflight`); `HEAD` finds the `GET` route of a path before it gets here.
+   * The 404, 405 and 204 are answered in a call context of their own (server-387), like a route's
+   * call: the caller's correlation id when it is well-formed, else a new one, in the header and
+   * the error body; the error filters and the log read that context; the metrics and the access
+   * log count the answer without a route.
    * @see RFC 9110 15.5.6
    * @see RFC 9110 9.3.7
    * @param method - The method of the request.
    * @param path - The full path without the query, as it came.
    * @param headers - The headers, names in lower case.
+   * @param ip - The client's address as the framework reports it (`HttpRequest.ip`), for the
+   * access log.
    */
   protected async unmatchedReply(
     method: string,
     path: string,
     headers: Readonly<Record<string, string>>,
+    ip?: string,
   ): Promise<HttpReply> {
+    const started = performance.now();
     const file = await this.staticReply(method, path, headers);
     if (file !== undefined) {
       return file;
     }
+    const given = correlation.fromHeaders(headers);
+    const answer = () => this._unmatchedInCall(method, path, headers, ip, started);
+    return given === undefined
+      ? asl.run('http', answer)
+      : asl.run('http', answer, { correlationId: given });
+  }
+
+  /** `unmatchedReply` without a static file, in the context of its call. */
+  private _unmatchedInCall(
+    method: string,
+    path: string,
+    headers: Readonly<Record<string, string>>,
+    ip: string | undefined,
+    started: number,
+  ): HttpReply {
+    const reply = this._unmatchedAnswer(method, path, headers);
+    // The id of the call, as `correlation.toHeaders` writes it on a route's answer.
+    const name = correlation.header;
+    const id = asl.correlationId;
+    const answered: HttpReply =
+      name === undefined || id === undefined
+        ? reply
+        : { ...reply, headers: { ...reply.headers, [name]: id } };
+    const durationMs = performance.now() - started;
+    httpServerMetrics.measured(
+      KNOWN_METHODS.has(method) ? method : OTHER_METHOD,
+      '',
+      answered.status,
+      durationMs / 1000,
+    );
+    accessLog.write(
+      ip === undefined ? { method, path } : { method, path, ip },
+      undefined,
+      answered,
+      durationMs,
+    );
+    return answered;
+  }
+
+  /** The 404, 405 or 204 of `unmatchedReply`, with the security and CORS headers. */
+  private _unmatchedAnswer(
+    method: string,
+    path: string,
+    headers: Readonly<Record<string, string>>,
+  ): HttpReply {
     const methods = this._paths.methodsOf(path);
     if (methods.length === 0) {
       return this.finish(errorReply(new RouteNotFoundError({ method, path })), headers['origin']);

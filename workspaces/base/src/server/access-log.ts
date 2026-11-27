@@ -1,21 +1,44 @@
 import { config, correlation, logger } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
-import type { HttpReply, HttpRequest } from './provider.ts';
+import type { HttpReply } from './provider.ts';
+
+/**
+ * What the access log reads of a request (an `HttpRequest` is one): also a request no route took
+ * has it, whatever its method.
+ */
+export interface AccessLogRequest {
+  readonly method: string;
+  /** The path without the query. */
+  readonly path: string;
+  /** The client's address as the framework reports it (`HttpRequest.ip`). */
+  readonly ip?: string;
+}
 
 /** Writes the access log of the HTTP server: one `info` line of `leyyo.http.Access` per request. */
 export interface AccessLog {
   /**
    * Writes the line of an answered request when `SERVER_SHOULD_LOG_ACCESS` is on: the method, the
-   * route template, the path without its query, the status, the duration, the client's address
-   * and the correlation id. Never the query, the headers or the bodies.
+   * route template (none for a request no route took: 404, 405), the path without its query, the
+   * status, the duration, the client's address and the correlation id. Never the query, the
+   * headers or the bodies.
    */
-  write(request: HttpRequest, route: string, reply: HttpReply, durationMs: number): void;
+  write(
+    request: AccessLogRequest,
+    route: string | undefined,
+    reply: HttpReply,
+    durationMs: number,
+  ): void;
 }
 
 const log = logger.named('leyyo.http.Access');
 
 class AccessLogImpl implements AccessLog {
-  write(request: HttpRequest, route: string, reply: HttpReply, durationMs: number): void {
+  write(
+    request: AccessLogRequest,
+    route: string | undefined,
+    reply: HttpReply,
+    durationMs: number,
+  ): void {
     if (!config.isLoaded || !config.get(ServerConfig).shouldLogAccess) {
       return;
     }
@@ -25,7 +48,7 @@ class AccessLogImpl implements AccessLog {
     const correlationId = typeof given === 'string' ? given : undefined;
     log.info('http request', {
       method: request.method,
-      route,
+      ...(route === undefined ? {} : { route }),
       path: request.path,
       status: reply.status,
       durationMs: Math.round(durationMs * 10) / 10,

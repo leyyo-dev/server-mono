@@ -4,7 +4,9 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
  * The Prometheus metrics of the HTTP requests a service answers, measured by the server itself,
  * whatever stands in front of it: `http_server_requests_total{method, route, status}` and
  * `http_server_request_duration_seconds{method, route}`. The route is its template, never the
- * concrete path. The metrics are created through `metricFactory` of `@leyyo/core` at their first
+ * concrete path; a request no route took (404, 405) has none (`route=""`, a label Prometheus leaves
+ * out), and a method the server does not know is `_OTHER`, so a flood of made-up paths and
+ * methods never adds series. The metrics are created through `metricFactory` of `@leyyo/core` at their first
  * use; nothing is measured until the application plugs a metrics package into the core.
  */
 export interface HttpServerMetrics {

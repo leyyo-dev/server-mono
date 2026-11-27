@@ -211,7 +211,10 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
 
   /** A request no route takes: a static file, 405 or `OPTIONS` with `Allow`, else 404. */
   private async _notFound(req: Request, res: Response): Promise<void> {
-    write(res, await this.unmatchedReply(req.method, req.path, this.headersOf(req.headers)));
+    write(
+      res,
+      await this.unmatchedReply(req.method, req.path, this.headersOf(req.headers), req.ip),
+    );
   }
 
   private async _serve(route: HttpProviderRoute, req: Request, res: Response): Promise<void> {

@@ -904,6 +904,32 @@ were: only another media type answers bytes.
 
 **server-u405** server-t397, server-t398, server-t399, server-t400, server-t401, server-t402, server-t403, server-t404
 
+## A 404 traced like any other answer (2026-11-27)
+
+**Situation.** A client calls a path that has no route: a typo, an old link, a scanner trying
+thousands of paths. The support desk gets the 404 with its correlation id and looks it up in the
+logs, as for any other error; the dashboards count the 404s next to the other answers.
+
+**In NestJS.** A path without a route is answered by the global exception filters
+(`Cannot GET /x`). A correlation id is the application's own (a middleware, `nestjs-cls`), and
+whether it runs for a path no route takes depends on how it is mounted.
+
+**What Leyyo offers.** The answers without a route (404 `RouteNotFoundError`, 405 with `Allow`,
+the 204 of `OPTIONS`) run in a call context of their own, on every provider through the same path
+(`unmatchedReply`): the caller's correlation id when it is well-formed, else a new one (or the
+platform's request id), in the header and in the error body; the application's error filters and
+the log lines in that context; the metrics and the access log without a route.
+
+**What it brings.**
+
+- Every 404 has its own correlation id, never the one of the application's start.
+- A malformed or too long incoming id is replaced, as on a route.
+- The metrics count it with `route=""` and an unknown method as `_OTHER`, so a flood of made-up
+  paths adds no series; the context costs about 3 µs per 404 (measured in memory and on
+  `node:http`).
+
+**server-u409** server-t406, server-t407, server-t408
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package:

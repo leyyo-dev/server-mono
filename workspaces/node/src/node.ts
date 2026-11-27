@@ -153,7 +153,15 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
     const found = this._router.match(method, url.pathname);
     if (found === undefined) {
       req.resume();
-      write(res, await this.unmatchedReply(method, url.pathname, this.headersOf(req.headers)));
+      write(
+        res,
+        await this.unmatchedReply(
+          method,
+          url.pathname,
+          this.headersOf(req.headers),
+          req.socket.remoteAddress,
+        ),
+      );
       return;
     }
     const headers = this.headersOf(req.headers);

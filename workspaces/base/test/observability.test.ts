@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
 import {
+  asl,
   config,
   logger,
   LogWriterProvider,
@@ -14,7 +15,13 @@ import {
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
-import { Controller, httpServer, httpServerMetrics, type MemoryHttpProvider } from '@leyyo/server';
+import {
+  Controller,
+  httpErrorFilters,
+  httpServer,
+  httpServerMetrics,
+  type MemoryHttpProvider,
+} from '@leyyo/server';
 import { memoryServer } from './fixtures.ts';
 
 @Controller({ path: '/orders' })
@@ -48,6 +55,7 @@ class ArrayWriterProvider extends LogWriterProvider<string[]> {
 afterEach(async () => {
   logger.$testReset();
   httpServerMetrics.$testReset();
+  httpErrorFilters.$testReset();
   config.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');
@@ -116,5 +124,50 @@ describe('access log', () => {
     });
     await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.equal(lines(out).length, 1);
+  });
+});
+
+describe('a request no route takes', () => {
+  test('[server-t408] a 404 is measured without a route, logged with its correlation id and filtered in its call', async () => {
+    const infra = testTool.infra();
+    const out: string[] = [];
+    ArrayWriterProvider.create(out).attach();
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', SERVER_SHOULD_LOG_ACCESS: 'true' }, 'env')],
+    });
+    const seen: (string | undefined)[] = [];
+    httpErrorFilters.add(() => {
+      seen.push(asl.correlationId);
+      return undefined;
+    });
+    const reply = await server().inject({
+      method: 'GET',
+      path: '/orders-api/nothing',
+      headers: { 'correlation-id': 'obs-404' },
+    });
+    assert.equal(reply.status, 404);
+    assert.equal(reply.headers['Correlation-Id'], 'obs-404');
+    assert.deepEqual(seen, ['obs-404']);
+    assert.deepEqual(
+      infra.metrics.get('http_server_requests_total')?.calls.map((c) => c.labels),
+      [{ method: 'GET', route: '', status: '404' }],
+    );
+    const line = out
+      .map(
+        (l) =>
+          JSON.parse(l) as {
+            message: string;
+            fields: Record<string, unknown>;
+            context?: Record<string, unknown>;
+          },
+      )
+      .find((l) => l.message === 'http request');
+    assert.ok(line);
+    // The line is written in the call's context, as a route's line is.
+    assert.equal(line.context?.['correlationId'], 'obs-404');
+    assert.equal(line.fields['correlationId'], 'obs-404');
+    assert.equal(line.fields['status'], 404);
+    assert.equal(line.fields['path'], '/orders-api/nothing');
+    assert.equal('route' in line.fields, false);
   });
 });

@@ -94,7 +94,9 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       // A platform without streams answers a static file read to its end.
       return withoutBody(
         request.method,
-        await bufferReply(await this.unmatchedReply(request.method, request.path, request.headers)),
+        await bufferReply(
+          await this.unmatchedReply(request.method, request.path, request.headers, request.ip),
+        ),
       );
     }
     const reply = await found.route

@@ -74,7 +74,7 @@ export {
 } from './server/maintenance.ts';
 export { RouteMaintenanceError } from './server/errors/route-maintenance.error.ts';
 export { MaintenanceConfig } from './config/maintenance.config.ts';
-export { accessLog, type AccessLog } from './server/access-log.ts';
+export { accessLog, type AccessLog, type AccessLogRequest } from './server/access-log.ts';
 export { AccessLogConfig, BaggageConfig, ServerConfig } from './config/server.config.ts';
 export { httpServerMetrics, type HttpServerMetrics } from './server/metrics.ts';
 export { MemoryHttpProvider, MemoryHttpSetup, type InjectedRequest } from './server/memory.ts';

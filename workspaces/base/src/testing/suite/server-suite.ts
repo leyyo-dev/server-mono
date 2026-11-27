@@ -1164,6 +1164,44 @@ export function serverSuite(
       }
     });
 
+    test(`[server-t406] answers a 404 in a call of its own: the correlation id in the header and the body`, async () => {
+      const ids = ['suite-404-a', 'suite-404-b'];
+      for (const id of ids) {
+        const missing = await call('/nothing', { headers: { 'correlation-id': id } });
+        assert.equal(missing.status, 404);
+        assert.equal(missing.headers.get('correlation-id'), id);
+        testMatch.like(await missing.json(), {
+          name: 'leyyo.http.RouteNotFoundError',
+          correlation: id,
+        });
+      }
+      // Without one, the call's own id (made, or the platform's request id), the same in both.
+      const unnamed = await call('/nothing');
+      const made = unnamed.headers.get('correlation-id');
+      assert.equal(typeof made, 'string');
+      testMatch.like(await unnamed.json(), { correlation: made });
+      // A path with routes of other methods (405) is answered in its own call too.
+      const refused = await call('/orders/2', {
+        method: 'PUT',
+        headers: { 'correlation-id': 'suite-405' },
+      });
+      assert.equal(refused.status, 405);
+      assert.equal(refused.headers.get('correlation-id'), 'suite-405');
+    });
+
+    test(`[server-t407] replaces a malformed or too long correlation id on a 404, as on a route`, async () => {
+      for (const given of ['bad id!', 'x'.repeat(129)]) {
+        const missing = await call('/nothing', { headers: { 'correlation-id': given } });
+        assert.equal(missing.status, 404);
+        const made = missing.headers.get('correlation-id');
+        assert.ok(made !== null && made !== given && /^[\w.:-]{1,128}$/.test(made));
+        testMatch.like(await missing.json(), { correlation: made });
+        const routed = await call('/orders/2', { headers: { 'correlation-id': given } });
+        assert.equal(routed.status, 200);
+        assert.notEqual(routed.headers.get('correlation-id'), given);
+      }
+    });
+
     test(`[server-t90] reads url-encoded bodies and cookies; sets cookies, one header each`, async () => {
       const noted = await call('/orders/4/notes', {
         method: 'POST',
