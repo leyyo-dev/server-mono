@@ -366,4 +366,38 @@ describe('a controller of @Lazy()', () => {
       testMatch.error({ code: 'leyyo.http.reserved-path' }),
     );
   });
+
+  test('[server-t415] loadLazy loads every lazy controller once, shared with a first call; one that fails is logged and loads again on the next call', async () => {
+    const lines = logger.$testCapture();
+    // Nothing to load before any lazy controller is mounted.
+    testMatch.same(await httpServer.loadLazy(), { loaded: [], failed: [] });
+    const orders = recordedController();
+    const failing = recordedController({ recorded: '/failing', failures: 1 });
+    const memory = memoryServer([]);
+    const [result, reply] = await Promise.all([
+      httpServer.loadLazy(),
+      memory.inject({ method: 'GET', path: '/orders-api/orders/7' }),
+    ]);
+    testMatch.same(result, { loaded: [orders.fqn], failed: [failing.fqn] });
+    testMatch.like(reply, { status: 200, body: 'order 7' });
+    // The call shared the load of loadLazy.
+    assert.equal(orders.loads, 1);
+    assert.ok(findByFqn(orders.fqn) !== undefined);
+    const failed = lines.filter((l) => l.message === 'a lazy controller could not be loaded');
+    testMatch.like(failed, [
+      { error: { code: 'leyyo.http.lazy-load-failed' }, fields: { controller: failing.fqn } },
+    ]);
+
+    testMatch.same(await httpServer.loadLazy(), {
+      loaded: [orders.fqn, failing.fqn],
+      failed: [],
+    });
+    assert.equal(orders.loads, 1);
+    assert.equal(failing.loads, 2);
+    testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/failing/2' }), {
+      status: 200,
+      body: 'order 2',
+    });
+    assert.equal(failing.loads, 2);
+  });
 });

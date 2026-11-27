@@ -53,7 +53,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   when set, `isEventStream` and `uploadStorage`, sorted by `routeKeyOf`; `_recordDataOf` builds the
   same from a loaded class for `lazyRecords.verify`, and leyyo/cli-mono's `generateLazy` writes it.
   What needs the class (input sources, security, signed links, body writers, error filters) is
-  checked at that first call, never at start.
+  checked at that first call, never at start. `httpServer.loadLazy()` runs the same load for every
+  lazy controller (`_lazyLoads`, filled by `_mountRecord`) for what is built from every controller
+  when it is asked for (the OpenAPI document of leyyo/doc-mono); a failed load is logged, never
+  thrown.
 
 ## Tests
 

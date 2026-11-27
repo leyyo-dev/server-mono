@@ -359,6 +359,17 @@ export interface HttpServer {
     options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
   ): HttpServerProvider | undefined;
   /**
+   * Loads every lazy controller (`@Lazy() @Controller`) not loaded yet, through the load of its
+   * first call (`mount`): one per controller, shared with the calls that load it meanwhile, with
+   * the same checks; the loads run side by side. A load that fails is logged as an error (`a lazy
+   * controller could not be loaded`), never thrown, and the next call or `loadLazy` loads it again.
+   * For what is built from every controller when it is asked for (the OpenAPI document): its
+   * classes exist only once they are loaded. Nothing to load without lazy controllers.
+   * @returns The FQNs of the lazy controllers loaded now or before (`loaded`) and of those whose
+   * load failed (`failed`), in the order they were mounted.
+   */
+  loadLazy(): Promise<{ readonly loaded: readonly string[]; readonly failed: readonly string[] }>;
+  /**
    * Starts the HTTP server provider (after `mount`) once: a second call while it starts, or after
    * it listens, gets the same start; a failed start is forgotten, so the next call tries again.
    */
@@ -386,6 +397,8 @@ class HttpServerImpl implements HttpServer {
   private _listening: Promise<void> | undefined;
   /** The versions of the controllers' routes mounted so far, eager and lazy. */
   private _versions: RouteVersion[] = [];
+  /** The loads of the lazy controllers mounted from their records, by FQN; see `loadLazy`. */
+  private _lazyLoads = new Map<string, () => Promise<LoadedController>>();
   private _router = new HttpRouter();
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
   private _added = new Map<string, HttpProviderRoute>();
@@ -678,6 +691,9 @@ class HttpServerImpl implements HttpServer {
     host.check();
     const name = record.fqn.slice(record.fqn.lastIndexOf('.') + 1);
     const container = options.container;
+    const loadHost = (): Promise<LoadedController> =>
+      host.load(container === undefined ? {} : { container });
+    this._lazyLoads.set(record.fqn, loadHost);
     for (const r of data.routes ?? []) {
       const fullPath = joinPath(server.contextPath, r.path);
       const where = `${name}.${r.member}`;
@@ -706,7 +722,7 @@ class HttpServerImpl implements HttpServer {
           return host.loaded?.get(key);
         },
         load: async () => {
-          const loaded = await host.load(container === undefined ? {} : { container });
+          const loaded = await loadHost();
           const mounted = loaded.get(key);
           if (mounted === undefined) {
             throw new DeveloperError(
@@ -875,6 +891,27 @@ class HttpServerImpl implements HttpServer {
     );
   }
 
+  async loadLazy(): Promise<{
+    readonly loaded: readonly string[];
+    readonly failed: readonly string[];
+  }> {
+    const results = await Promise.all(
+      [...this._lazyLoads].map(async ([fqn, load]) => {
+        try {
+          await load();
+          return { fqn, isLoaded: true };
+        } catch (e) {
+          log.error('a lazy controller could not be loaded', e, { controller: fqn });
+          return { fqn, isLoaded: false };
+        }
+      }),
+    );
+    return {
+      loaded: results.filter((r) => r.isLoaded).map((r) => r.fqn),
+      failed: results.filter((r) => !r.isLoaded).map((r) => r.fqn),
+    };
+  }
+
   listen(): Promise<void> {
     const server = this._provider;
     if (server === undefined) {
@@ -934,6 +971,7 @@ class HttpServerImpl implements HttpServer {
     this._provider = undefined;
     this._listening = undefined;
     this._versions = [];
+    this._lazyLoads = new Map();
     this._router = new HttpRouter();
     this._added = new Map();
     this._taken = new Map();
