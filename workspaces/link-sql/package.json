@@ -1,9 +1,10 @@
 {
   "name": "@leyyo/server-link-sql",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "The marks of signed links made for one use on a SQL connection of @leyyo/sql (the table signed_link_uses), for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
+    "stable",
     "typescript",
     "http",
     "signed-links",

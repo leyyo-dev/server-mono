@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-gcp",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "The Google Cloud servers of the Leyyo platform: Cloud Run functions serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -10,6 +10,7 @@
     "cloud-run",
     "serverless",
     "provider",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
