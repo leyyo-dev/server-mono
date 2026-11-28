@@ -58,6 +58,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   when it is asked for (the OpenAPI document of leyyo/doc-mono); a failed load is logged, never
   thrown.
 
+- A route whose handler method or controller class carries `@Deprecated` of `@leyyo/core` (the
+  method's wins) sends `deprecations.toHeaders` (`Deprecation`, `Sunset`,
+  `Link: rel="successor-version"`) with every answer, errors included (`routeDeprecation`,
+  `src/server/route-deprecation.ts`); `Link` joins the handler's own `Link`. The headers are looked
+  up once in `_mountRoute`, so a lazy controller's at its first call. A deprecation without days
+  sends none (common-230, decided 2026-11-28).
+
 ## Tests
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id

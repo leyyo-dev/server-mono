@@ -4,6 +4,7 @@ import {
   callEndpointTool,
   catalog,
   config,
+  Deprecated,
   developerTodos,
   developerWarnings,
   Field,
@@ -52,6 +53,30 @@ const defineOrders = (fqn: string, base: string): AnyClass => {
     }
 
     @Get('/:orderId')
+    @Input(OrderIdDto)
+    @Output('string')
+    one(input: OrderIdDto): string {
+      return `order ${String(input.orderId)}`;
+    }
+  }
+  return OrderController;
+};
+
+/** A deprecated `@Lazy()` controller whose `/:orderId` route is deprecated with days of its own. */
+const defineDeprecated = (fqn: string, base: string): AnyClass => {
+  @Fqn(fqn)
+  @Deprecated({ since: '2.4', removeIn: '3.0', deprecatedAt: '2026-12-01' })
+  @Lazy()
+  @Controller({ path: base })
+  class OrderController {
+    @Get()
+    @Output('string')
+    list(): string {
+      return 'orders';
+    }
+
+    @Get('/:orderId')
+    @Deprecated({ since: '2.5', removeIn: '3.0', use: '/v2/orders', sunset: '2027-06-01' })
     @Input(OrderIdDto)
     @Output('string')
     one(input: OrderIdDto): string {
@@ -399,5 +424,25 @@ describe('a controller of @Lazy()', () => {
       body: 'order 2',
     });
     assert.equal(failing.loads, 2);
+  });
+
+  test('[server-t418] a deprecated lazy controller sends its headers from the first call, which loads it; the method`s deprecation wins over the class`s', async () => {
+    const controller = recordedController({ define: defineDeprecated });
+    const memory = memoryServer([]);
+    const one = await memory.inject({ method: 'GET', path: '/orders-api/orders/5' });
+    testMatch.like(one, { status: 200, body: 'order 5' });
+    assert.equal(controller.loads, 1);
+    assert.equal(one.headers['Deprecation'], undefined);
+    assert.equal(one.headers['Sunset'], 'Tue, 01 Jun 2027 00:00:00 GMT');
+    assert.equal(one.headers['Link'], '</v2/orders>; rel="successor-version"');
+    const invalid = await memory.inject({ method: 'GET', path: '/orders-api/orders/x' });
+    assert.equal(invalid.status, 422);
+    assert.equal(invalid.headers['Sunset'], 'Tue, 01 Jun 2027 00:00:00 GMT');
+    const list = await memory.inject({ method: 'GET', path: '/orders-api/orders' });
+    testMatch.like(list, { status: 200, body: 'orders' });
+    assert.equal(list.headers['Deprecation'], '@1796083200');
+    assert.equal(list.headers['Sunset'], undefined);
+    assert.equal(list.headers['Link'], undefined);
+    assert.equal(controller.loads, 1);
   });
 });

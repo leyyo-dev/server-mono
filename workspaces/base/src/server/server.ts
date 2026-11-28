@@ -71,6 +71,7 @@ import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
 import { signedLinks } from './signed-links.ts';
 import { routeChecks, type ConflictingRoute } from './route-checks.ts';
+import { routeDeprecation } from './route-deprecation.ts';
 import { varyHeader } from './vary.ts';
 import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
@@ -198,6 +199,11 @@ interface MountedRoute {
   readonly closed: DeveloperError | undefined;
   /** Where the files of its forms are kept (`@UploadStorage`, else the server's). */
   readonly uploadStorage: UploadStorageMode;
+  /**
+   * The headers of its deprecation, sent with every answer, errors included
+   * (`routeDeprecation.headersOf`); empty when it is not deprecated or has no days.
+   */
+  readonly deprecation: Readonly<Record<string, string>>;
 }
 
 /**
@@ -1034,6 +1040,7 @@ class HttpServerImpl implements HttpServer {
       owner: cls,
       observe,
       closed,
+      deprecation: routeDeprecation.headersOf(cls, route.member),
     };
   }
 
@@ -1145,10 +1152,21 @@ class HttpServerImpl implements HttpServer {
     }
     picked.observe();
     const loaded = await this._loadOf(picked, request);
-    let reply =
-      'reply' in loaded
-        ? loaded.reply
-        : await this._answer(loaded.mounted, paramsFor(picked, first, request), refused);
+    let reply: HttpReply;
+    if ('reply' in loaded) {
+      reply = loaded.reply;
+    } else {
+      const { mounted } = loaded;
+      const answered = await this._answer(mounted, paramsFor(picked, first, request), refused);
+      // A deprecated route says so in every answer, its errors too (RFC 9745, RFC 8594).
+      reply =
+        Object.keys(mounted.deprecation).length === 0
+          ? answered
+          : {
+              ...answered,
+              headers: routeDeprecation.add(answered.headers, mounted.deprecation),
+            };
+    }
     if (versions.length > 1) {
       // Caches keep an answer per version: the version comes from Accept.
       reply = {
