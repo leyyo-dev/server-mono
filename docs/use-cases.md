@@ -155,10 +155,11 @@ assert.equal(reply.status, 200);
 - Fast tests independent of the provider the service runs on in production.
 - `HttpServerHost` mounts only the controllers of the application it runs in, from its
   container, so a test application with its own `classes` serves only its controllers, and the
-  overrides of its container reach the routes.
+  overrides of its container reach the routes; `httpServer.mount({ container })` does the same
+  by hand.
 - A provider author gets a ready test suite, `serverSuite`, instead of writing one.
 
-**server-u46** server-t163, server-t164, server-t181, server-t333
+**server-u46** server-t163, server-t164, server-t181, server-t333, server-t423
 
 **server-d289** server-t165
 
