@@ -160,7 +160,7 @@ for (const server of SERVERS) {
   });
 }
 
-// Spanner runs on its emulator when SPANNER_EMULATOR_HOST is set (my-spanner-emulator; read by
+// Spanner runs on its emulator when SPANNER_EMULATOR_HOST is set (ly-spanner-emulator; read by
 // the library itself), in a database of its own per run.
 const spannerHost = testTool.envOf('SPANNER_EMULATOR')['host'];
 describe.skipIf(spannerHost === undefined)('spanner', { timeout: 120_000 }, () => {
