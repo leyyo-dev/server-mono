@@ -27,7 +27,7 @@ import {
   type MemoryHttpProvider,
 } from '@leyyo/server';
 import { memorySignedLinkStore } from '@leyyo/server/testing';
-import { signedLinkStoreSuite } from '@leyyo/server/testing/suite';
+import { signedLinkStoreSuite } from '@leyyo/server-testing';
 import { memoryServer } from './fixtures.ts';
 
 const START = new Date('2026-11-18T10:00:00Z').getTime();

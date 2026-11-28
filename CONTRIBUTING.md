@@ -73,8 +73,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
-- Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server/testing/suite`.
-- Every package runs `guardSuite` of `@leyyo/server/testing/suite`; the handler tests of the function
+- Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server-testing`.
+- Every package runs `guardSuite` of `@leyyo/server-testing`; the handler tests of the function
   platforms take their controller from `defineEchoController()` of `@leyyo/server/testing`.
 - The tests of the base share `OrderIdDto` and `memoryServer(controllers)` of `test/fixtures.ts`.
 - Config sources, thrown errors, waiting and a lifecycle of its own come from `testTool` of

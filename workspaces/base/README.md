@@ -32,7 +32,7 @@ The Leyyo server for Node.js: it serves the HTTP contract of `@leyyo/common-http
 the remote client of leyyo/http-mono calls. This package holds `@Controller`, the http-server
 provider area and the server itself, the router and the function platforms. The framework is a provider of its own package: `@leyyo/server-node` here, Express,
 Fastify and the cloud platforms in leyyo/server-mono (`@leyyo/server-express`, ...). Providers
-run the shared tests of `@leyyo/server/testing/suite` (`serverSuite`, and `inputSuite` for the odd
+run the shared tests of `@leyyo/server-testing` (`serverSuite`, and `inputSuite` for the odd
 inputs: inherited keys, `__proto__`, vendor media types, multipart edge cases, the case of a path;
 `inputSuite(attach, send?)`). The same entry has
 `guardSuite(file, packageName, load, resets)` (the package guard tests) and
@@ -138,7 +138,7 @@ the application's error filters and the log lines in that context, the metrics a
 without a route; the shared `serverSuite` checks it on every provider. Queries and bodies read the same everywhere (`parseQuery`, `readBody`;
 Fastify's own parsers are not used): every key an own property (`__proto__` too, the input pipeline
 drops the keys a type does not declare), JSON media types (`+json` too) parsed, text and XML as
-text, other types as bytes; the shared `inputSuite` of `@leyyo/server/testing/suite` sends the same odd
+text, other types as bytes; the shared `inputSuite` of `@leyyo/server-testing` sends the same odd
 requests to every provider.
 
 The routes are checked once, as the route table is built; nothing is added to a call, and no
@@ -781,7 +781,7 @@ signedRoutes.url([AccountController, 'confirm'], { email }, { once: true, ttlMs:
   cache, as a lost mark would open a used link again. It opens on the first use (its schema made
   where `schemaSteps.isOnStart` says so; the step `signed-link` of `leyyo run core.schema`
   otherwise), and the marks of ended links are pruned at most once an hour. `memorySignedLinkStore()`
-  of `@leyyo/server/testing` is for tests; `signedLinkStoreSuite` of `@leyyo/server/testing/suite`
+  of `@leyyo/server/testing` is for tests; `signedLinkStoreSuite` of `@leyyo/server-testing`
   checks a store.
 - A route of `@Signed({ once: true })` while no store is attached is closed at the start with the
   developer warning `leyyo.server.route.signed.storeless` (it answers 500), never run open; a second

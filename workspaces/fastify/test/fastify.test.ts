@@ -1,5 +1,5 @@
 import { FastifyProvider } from '@leyyo/server-fastify';
-import { serverSuite } from '@leyyo/server/testing/suite';
+import { serverSuite } from '@leyyo/server-testing';
 
 // `trustProxy` on: the peer must stay the socket's.
 serverSuite(

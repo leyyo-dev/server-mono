@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-document",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The marks of signed links made for one use on a store of @leyyo/document, for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -62,11 +62,12 @@
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.117",
-    "@leyyo/server": "*",
     "@leyyo/document": "^2.0.24",
-    "@leyyo/document-mongodb": "^2.0.12",
     "@leyyo/document-couchbase": "^2.0.10",
     "@leyyo/document-dynamodb": "^2.0.10",
-    "@leyyo/document-firestore": "^2.0.9"
+    "@leyyo/document-firestore": "^2.0.9",
+    "@leyyo/document-mongodb": "^2.0.12",
+    "@leyyo/server": "*",
+    "@leyyo/server-testing": "*"
   }
 }

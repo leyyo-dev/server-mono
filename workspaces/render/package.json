@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-render",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "@Render: the answer of a route as a page of a template (the template area of @leyyo/template), and its error page",
   "keywords": [
     "leyyo",
@@ -64,6 +64,7 @@
   "devDependencies": {
     "@leyyo/core": "^2.0.117",
     "@leyyo/server": "*",
+    "@leyyo/server-testing": "*",
     "@leyyo/template": "^2.0.0"
   }
 }

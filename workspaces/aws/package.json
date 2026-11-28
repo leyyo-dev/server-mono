@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-aws",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "The AWS servers of the Leyyo platform: Lambda behind API Gateway, function URLs and ALB serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -65,6 +65,7 @@
   "devDependencies": {
     "@leyyo/common-http": "^2.0.0",
     "@leyyo/core": "^2.0.117",
-    "@leyyo/server": "*"
+    "@leyyo/server": "*",
+    "@leyyo/server-testing": "*"
   }
 }

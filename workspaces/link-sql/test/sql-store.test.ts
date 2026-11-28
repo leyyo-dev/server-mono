@@ -7,7 +7,7 @@ import { NewsqlSpanner } from '@leyyo/newsql-spanner';
 import { spanner } from '@leyyo/newsql-spanner/sdk';
 import { NewsqlTidb } from '@leyyo/newsql-tidb';
 import { NewsqlYugabytedb } from '@leyyo/newsql-yugabytedb';
-import { signedLinkStoreSuite } from '@leyyo/server/testing/suite';
+import { signedLinkStoreSuite } from '@leyyo/server-testing';
 import { sqlSignedLinkStore } from '@leyyo/server-link-sql';
 import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { SqlMssql } from '@leyyo/sql-mssql';

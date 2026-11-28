@@ -1,5 +1,5 @@
 import { ExpressProvider } from '@leyyo/server-express';
-import { serverSuite } from '@leyyo/server/testing/suite';
+import { serverSuite } from '@leyyo/server-testing';
 
 // `trust proxy` on, as the GCP Functions Framework turns it on: the peer must stay the socket's.
 serverSuite(

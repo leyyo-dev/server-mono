@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'vitest';
-import type { SignedLinkStore } from '../../server/signed-links.ts';
+import type { SignedLinkStore } from '@leyyo/server';
 
 /** An hour, in milliseconds. */
 const HOUR_MS = 3_600_000;

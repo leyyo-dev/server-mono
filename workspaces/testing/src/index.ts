@@ -1,5 +1,7 @@
-// The shared tests (they need Vitest); `@leyyo/server/testing` loads without it, so a script or
-// an example can take its memory drivers and helpers next to those of other packages.
+// The shared tests of the server packages. They need Vitest, so they live in this test-only
+// package (a dev dependency); the fakes that need no Vitest stay in `@leyyo/server/testing`.
+import './guard.ts';
+
 export { guardSuite } from './guard-suite.ts';
 export { inputSuite } from './input-suite.ts';
 export { serverSuite, type SuiteOptions, type SuiteSender } from './server-suite.ts';

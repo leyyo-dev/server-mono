@@ -66,5 +66,5 @@ signedLinks.use(documentSignedLinkStore('main')); // the store by its name, toke
 - The marks of ended links are removed at most once an hour, on a use.
 - Developer errors: `leyyo.http.signed-link.document.not-found` (no store of the name),
   `.wrong-kind`.
-- Tested with `signedLinkStoreSuite` of `@leyyo/server/testing/suite`: the memory store always,
+- Tested with `signedLinkStoreSuite` of `@leyyo/server-testing`: the memory store always,
   MongoDB, Couchbase, Firestore and DynamoDB when their variables are set.

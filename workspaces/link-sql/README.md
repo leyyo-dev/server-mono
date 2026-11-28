@@ -59,5 +59,5 @@ signedLinks.use(sqlSignedLinkStore('main')); // the connection by its name, toke
 - The marks of ended links are deleted at most once an hour, on a use.
 - Developer errors: `leyyo.http.signed-link.sql.not-found` (no connection of the name),
   `.wrong-kind`, `.unsupported-database`.
-- Tested with `signedLinkStoreSuite` of `@leyyo/server/testing/suite`: SQLite always, the other
+- Tested with `signedLinkStoreSuite` of `@leyyo/server-testing`: SQLite always, the other
   databases when their `*_HOST` (or `SPANNER_EMULATOR_HOST`) is set.
