@@ -930,6 +930,44 @@ the log lines in that context; the metrics and the access log without a route.
 
 **server-u409** server-t406, server-t407, server-t408
 
+## Controllers that load on their first call (2026-11-28)
+
+**Situation.** An orders service has an admin API and a reports API next to its busy order
+routes. The reports import a spreadsheet library and a chart renderer; they are called a few times
+a day, yet every pod (and every cold start of a function) pays for their imports.
+
+**In NestJS.** `LazyModuleLoader` loads a module on demand, but not its controllers: routes are
+registered at bootstrap from loaded classes only, so a controller always loads with the
+application. The workaround is a thin controller that imports a lazy module inside its handler,
+the route declared in one place and the code in another.
+
+**What Leyyo offers.** `@Lazy()` on the controller. `leyyo gen` writes its routes into
+`src/leyyo.lazy.gen.ts` from the source (the controller and the contract it extends); the server
+mounts them at start without importing the file, reports them on the hub and finds route
+conflicts and reserved paths there. The first call of any route loads the class once (calls that
+come meanwhile share the load), runs the checks that need the class (the input, security, signed
+links, the upload storage) and answers. A load that fails answers that call with the hidden 500
+and the next call tries again; a stale record is a developer warning, and a route the class no
+longer serves answers 500 instead of something else. `LEYYO_LAZY=off` mounts every controller
+eagerly for the tests, and `httpServer.loadLazy()` loads them all for what describes every route
+(the served OpenAPI document).
+
+**What it brings.**
+
+- The cold start and the memory of a pod carry only the controllers that are called; the rest
+  costs a record of plain JSON until its first call.
+- The declaration stays on the class, as on any controller; no unit and no proxy controller.
+- A route of a lazy controller is closed by the same checks as an eager one, at its first call;
+  in production a route without security never runs its handler.
+
+**Why it is shaped this way.** The record holds only what mounting needs (method, path, version,
+event stream, upload storage), read as literals, so a route is never guessed; everything else is
+read from the class when it loads, where the checks can see it. Until then the server cannot know
+whether a `POST` takes files, so its first request is read within the upload limit, the larger of
+the two.
+
+**server-u416** server-t411, server-t412, server-t413, server-t414, server-t415
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package:
