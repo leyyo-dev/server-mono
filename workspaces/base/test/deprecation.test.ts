@@ -3,15 +3,19 @@ import { afterEach, describe, test } from 'vitest';
 import {
   ConflictError,
   config,
+  defineCheck,
   defineNamespace,
   Deprecated,
   developerWarnings,
   ErrorDef,
+  ForbiddenError,
   Fqn,
   Input,
   Output,
+  pipeline,
   provider,
   testResets,
+  UnauthorizedError,
   type HandlerContext,
 } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
@@ -78,7 +82,53 @@ class LegacyController {
   }
 }
 
+/** An auth layer that refuses every caller before the handler: 401. */
+const signedInDef = defineCheck({
+  fqn: 'test.deprecation.SignedIn',
+  contexts: ['http'],
+  tags: ['security'],
+  failure: UnauthorizedError,
+  defaultCallback: () => false,
+});
+const SignedIn = signedInDef.factory(() => signedInDef.decorate(undefined));
+
+/** A permission layer that refuses every caller before the handler: 403. */
+const adminDef = defineCheck({
+  fqn: 'test.deprecation.Admin',
+  contexts: ['http'],
+  tags: ['security'],
+  failure: ForbiddenError,
+  defaultCallback: () => false,
+});
+const Admin = adminDef.factory(() => adminDef.decorate(undefined));
+
+/** Handlers ever reached here: none, the middleware refuses first. */
+const reached: string[] = [];
+
+@Fqn('test.deprecation.GuardedController')
+@Deprecated({ since: '2.4', removeIn: '3.0', use: '/v2/orders', deprecatedAt: '2026-12-01' })
+@Controller({ path: '/guarded' })
+class GuardedController {
+  @Get('/signed-in')
+  @SignedIn()
+  @Output('string')
+  signedIn(): string {
+    reached.push('signed-in');
+    return 'in';
+  }
+
+  @Get('/admin')
+  @Admin()
+  @Output('string')
+  admin(): string {
+    reached.push('admin');
+    return 'admin';
+  }
+}
+
 afterEach(async () => {
+  pipeline.$testReset();
+  reached.length = 0;
   httpServer.$testReset();
   provider.$testClear('http-server');
   config.$testReset();
@@ -124,5 +174,35 @@ describe('deprecated routes', () => {
     assert.equal(legacy.headers['Deprecation'], DEPRECATION);
     assert.equal(legacy.headers['Sunset'], undefined);
     assert.equal(legacy.headers['Link'], undefined);
+  });
+
+  test('[server-t422] a 401 or 403 that middleware answers before the handler of a deprecated route carries Deprecation and Link too, also from app-wide middleware', async () => {
+    const expect = (
+      reply: { status: number; headers: Record<string, unknown> },
+      status: number,
+    ) => {
+      assert.equal(reply.status, status);
+      testMatch.like(reply.headers, {
+        Deprecation: DEPRECATION,
+        Link: '</v2/orders>; rel="successor-version"',
+      });
+    };
+    const memory = memoryServer([GuardedController]);
+    expect(await memory.inject({ method: 'GET', path: '/orders-api/guarded/signed-in' }), 401);
+    expect(await memory.inject({ method: 'GET', path: '/orders-api/guarded/admin' }), 403);
+
+    // The same through an auth layer of the whole application (`pipeline.use`).
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    pipeline.use(signedInDef);
+    const wide = memoryServer([OrderController]);
+    const refused = await wide.inject({ method: 'GET', path: '/orders-api/orders/5' });
+    assert.equal(refused.status, 401);
+    testMatch.like(refused.headers, {
+      Deprecation: DEPRECATION,
+      Sunset: SUNSET,
+      Link: '</v2/orders>; rel="successor-version"',
+    });
+    testMatch.same(reached, []);
   });
 });
