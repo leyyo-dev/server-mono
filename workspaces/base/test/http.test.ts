@@ -14,6 +14,7 @@ import {
   callLanguage,
   config,
   ConflictError,
+  Container,
   correlation,
   defineAslRules,
   DeveloperError,
@@ -427,6 +428,14 @@ describe('server', () => {
     });
     await lifecycle.start();
     // The other controllers of this file are defined in the process but not in the application.
+    assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
+    assert.equal((await memory.inject({ method: 'GET', path: '/rentals' })).status, 404);
+    assert.ok(httpServer.routes.every((r) => r.path.startsWith('/orders')));
+  });
+
+  test('[server-t423] mount without controllers takes those of the container, not every controller of the process', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ container: new Container({ classes: [OrderController] }) });
     assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
     assert.equal((await memory.inject({ method: 'GET', path: '/rentals' })).status, 404);
     assert.ok(httpServer.routes.every((r) => r.path.startsWith('/orders')));

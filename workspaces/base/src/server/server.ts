@@ -1,4 +1,5 @@
 import {
+  container as globalContainer,
   containerOf,
   type AnyClass,
   asl,
@@ -338,8 +339,10 @@ export interface HttpServer {
    */
   addRoute(route: HttpProviderRoute): void;
   /**
-   * Compiles the routes of every controller (or of `controllers`) and registers them with the
-   * attached HTTP server provider. The lifecycle does it when the application gets ready. A route
+   * Compiles the routes of the controllers (`controllers`, or else every `@Controller` class of
+   * `container`, the global one by default) and registers them with the attached HTTP server
+   * provider. The lifecycle does it when the application gets ready, with the container of the
+   * application, so an application with its own `classes` mounts only its own. A route
    * whose path below the context path is under `/leyyo/` is refused unless its controller is
    * Leyyo's (its FQN starts with `leyyo.`).
    *
@@ -484,7 +487,8 @@ class HttpServerImpl implements HttpServer {
   mount(
     options: CompileOptions & { readonly controllers?: readonly AnyClass[] } = {},
   ): HttpServerProvider | undefined {
-    const controllers = options.controllers ?? registry.classesBy(controllerDef);
+    const controllers =
+      options.controllers ?? (options.container ?? globalContainer).classesBy(controllerDef);
     const server = provider.find(HttpServerProvider);
     if (server === undefined) {
       if (controllers.length > 0) {
@@ -1627,8 +1631,7 @@ export class HttpServerHost {
    */
   @OnReady()
   async start(): Promise<void> {
-    const container = containerOf(this);
-    httpServer.mount({ container, controllers: container.classesBy(controllerDef) });
+    httpServer.mount({ container: containerOf(this) });
     await httpServer.listen();
   }
 
