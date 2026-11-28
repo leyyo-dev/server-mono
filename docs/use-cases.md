@@ -968,6 +968,59 @@ the two.
 
 **server-u416** server-t411, server-t412, server-t413, server-t414, server-t415
 
+## A deprecated route that tells its clients (2026-11-28)
+
+**Situation.** An orders service moves `GET /orders/:orderId` to `/v2/orders/:orderId` and will
+remove the old route in 3.0, around June 2027. The mobile apps and two partner integrations still
+call the old one. A changelog entry is read by few; the clients need to learn it from the answers
+they already get, and their tools (API gateways, client SDKs, linters of traffic) know the
+standard headers.
+
+**In NestJS.** `@ApiOperation({ deprecated: true })` of `@nestjs/swagger` marks the document only.
+The headers are written by hand, with `@Header()` on each handler or in an interceptor, the dates
+and the successor kept apart from the document's mark; an interceptor's `map` does not run for an
+error answer, and a guard that refuses the call answers before `@Header()` is applied.
+
+**What Leyyo offers.** `@Deprecated` of `@leyyo/core` with days on the handler (or on the
+controller for all its routes): every answer of the route, its errors and refused inputs included,
+carries `Deprecation: @<epoch seconds>` (RFC 9745), `Sunset: <HTTP date>` (RFC 8594) and
+`Link: </v2/orders>; rel="successor-version"` (RFC 5829) when `use` is a path. The handler's own
+`Link` is kept and joined. The same decorator gives the `leyyo.core.deprecated.used` warning and
+the `deprecated: true` of the OpenAPI document (leyyo/doc-mono).
+
+```ts
+@Get('/:orderId')
+@Deprecated({
+  since: '2.4',
+  removeIn: '3.0',
+  use: '/v2/orders',
+  deprecatedAt: '2026-12-01',
+  sunset: '2027-06-01',
+})
+one(input: OrderIdDto): Promise<OrderDto> { ... }
+```
+
+**What it brings.**
+
+- One declaration for the code, the document and the wire; the dates cannot drift between them.
+- A client sees the deprecation on an error too, where it is most likely to look.
+- A lazy controller's routes carry the headers from their first call.
+- A deprecation by versions only stays internal: no header until the days are known.
+
+**Why it is shaped this way.** RFC 9745 and RFC 8594 take dates while `since` and `removeIn` are
+versions, so the days are options of their own and nothing is sent without them (decided by the
+user, 2026-11-28). The method's deprecation wins over the class's as a whole, so a route never
+mixes the dates of two declarations.
+
+**server-u419** server-t417, server-t418
+
+**server-d420** server-t417 — A route deprecated by versions only: no `Deprecation`, `Sunset` or
+`Link` header, while the warning and the OpenAPI mark still go.
+
+**server-e421** server-t418 — A lazy controller deprecated as a whole with a method deprecated on
+its own: the method's `Sunset` and `Link` go, not the class's `Deprecation`; the first call, which
+loads the class, carries them.
+
 ## At parity with NestJS
 
 Some features work about as well in Nest, natively or with a well-known package:
