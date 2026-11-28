@@ -15,6 +15,10 @@ export interface RouteDeprecation {
    * The headers of an answer with the deprecation headers added, whatever the case of the names
    * the answer used: `Deprecation` and `Sunset` replace the answer's, `Link` joins the answer's own
    * `Link` as a comma-separated list (RFC 9110 5.3).
+   * @see RFC 9745 2
+   * @see RFC 8594 3
+   * @see RFC 8288 3
+   * @see RFC 9110 5.3
    */
   add(
     headers: Readonly<Record<string, string | readonly string[]>>,
