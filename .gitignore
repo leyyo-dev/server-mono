@@ -13,3 +13,6 @@ CLAUDE.md
 # Developer notes written at runtime on a developer machine, never committed
 .TODO.md
 *.iml
+
+# Vitest output files
+.vitest/
