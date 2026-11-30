@@ -794,7 +794,7 @@ signedRoutes.url([AccountController, 'confirm'], { email }, { once: true, ttlMs:
   developer warning `leyyo.server.route.signed.storeless` (it answers 500), never run open; a second
   store is the developer error `leyyo.http.signed-link.store-set`.
 
-A function platform that runs an older Node.js than Leyyo's 26 is warned of at its first call
+A function platform that runs an older Node.js than Leyyo's 24 is warned of at its first call
 (`leyyo.server.platform.node`, `nodeRuntime`), with the platform, its version and what it offers
 instead; the READMEs of `@leyyo/server-aws`, `-azure` and `-gcp` list their runtimes.
 
