@@ -1,5 +1,5 @@
 import { http, type Request, type Response } from '@google-cloud/functions-framework';
-import { BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
+import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -15,6 +15,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
+import { GoogleFunctionsConfig } from './functions.config.ts';
 import { bodyParsers } from './body-parsers.ts';
 
 /** Options of `.functions(...)`. */
@@ -24,6 +25,12 @@ export interface GoogleFunctionsOptions {
    * correlation id of a request without one; true by default.
    */
   readonly correlateTraceId?: boolean;
+  /**
+   * How long a call waits, before the answer is written, for the work it deferred (`asl.defer`):
+   * the platform has no `waitUntil`. `SERVER_GCP_SETTLE_MS` when left out, else 2 seconds; `0` waits for
+   * nothing.
+   */
+  readonly settleMs?: number;
 }
 
 /** Options a Cloud Run functions server setup collects. */
@@ -70,12 +77,15 @@ function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): str
  * body the framework refuses (broken JSON, a top-level value, an unknown charset or encoding)
  * still reaches Leyyo (`bodyParsers`), so it is answered like on every other provider, never with
  * the framework's HTML error page.
- * The first call starts the application (its cold start). A Cloud Run service (a container) needs
+ * The first call starts the application (its cold start). Work a call defers (`asl.defer`) is
+ * waited for before the answer is written (`settleMs`), as the function gets no CPU after it. A
+ * Cloud Run service (a container) needs
  * no provider of its own: `@leyyo/server-node` or any listening server runs there as it is.
  */
 export class GoogleFunctionsProvider extends HttpFunctionProvider {
   readonly native = undefined;
   private readonly _correlateTraceId: boolean;
+  private readonly _settleMs: number | undefined;
 
   /** The setup of a Cloud Run functions server: `.functions(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): GoogleFunctionsSetup {
@@ -105,9 +115,17 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     // Before the framework builds its server: the entry module attaches first, then it starts.
     bodyParsers.install();
     this._correlateTraceId = options.functions?.correlateTraceId ?? true;
+    this._settleMs = options.functions?.settleMs;
   }
 
-  /** Answers one request; the application must have started. */
+  /**
+   * How long a call waits for the work it deferred: the setup's `settleMs`, else
+   * `SERVER_GCP_SETTLE_MS`, else 2 seconds.
+   */
+  get settleMs(): number {
+    return this._settleMs ?? (config.isLoaded ? config.get(GoogleFunctionsConfig).settleMs : 2_000);
+  }
+
   /**
    * The peer of a call: the entry Google's front end appends to `X-Forwarded-For` (the function's
    * socket is the front end's), never `req.ip`, which the Functions Framework's `trust proxy`
@@ -120,7 +138,9 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
   }
 
   /**
-   *
+   * Answers one request; the application must have started. Cloud Run functions has no
+   * `waitUntil` and gives no CPU to work left after the answer, so before the answer is written it
+   * waits for the work the call deferred (`asl.defer`), at most `settleMs`.
    */
   async invoke(req: Request, res: Response): Promise<void> {
     const headers = this.headersOf(req.headers);
@@ -154,6 +174,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
+    await this.settleDeferred(this.settleMs);
     try {
       this._write(res, reply);
     } catch (e) {

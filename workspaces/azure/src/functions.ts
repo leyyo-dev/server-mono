@@ -6,7 +6,7 @@ import {
   type HttpResponseInit,
   type InvocationContext,
 } from '@azure/functions';
-import { BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
+import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -19,12 +19,19 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
+import { AzureFunctionsConfig } from './functions.config.ts';
 import { parseSetCookie } from 'cookie';
 
 /** Options of `.functions(...)`. */
 export interface AzureFunctionsOptions {
   /** The invocation id is the correlation id of a request without one; true by default. */
   readonly correlateInvocationId?: boolean;
+  /**
+   * How long a call waits, before Azure Functions gets its answer, for the work it deferred (`asl.defer`):
+   * the platform has no `waitUntil`. `SERVER_AZURE_SETTLE_MS` when left out, else 2 seconds; `0` waits for
+   * nothing.
+   */
+  readonly settleMs?: number;
 }
 
 /** Options an Azure Functions server setup collects. */
@@ -93,11 +100,13 @@ function cookieOf(header: string): Cookie {
  *
  * The function takes every method and every path (`{*path}`), so `routePrefix` of `host.json`
  * only moves the URL; the routes match the path below it. The first call starts the application
- * (its cold start).
+ * (its cold start). Work a call defers (`asl.defer`) is waited for before the answer
+ * (`settleMs`), as nothing keeps it going after the function returned.
  */
 export class AzureFunctionsProvider extends HttpFunctionProvider {
   readonly native = undefined;
   private readonly _correlateInvocationId: boolean;
+  private readonly _settleMs: number | undefined;
 
   /** The setup of an Azure Functions server: `.functions(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): AzureFunctionsSetup {
@@ -136,9 +145,22 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
   protected constructor(name: string | undefined, options: Readonly<AzureFunctionsSetupOptions>) {
     super('azure-functions', name, options.http);
     this._correlateInvocationId = options.functions?.correlateInvocationId ?? true;
+    this._settleMs = options.functions?.settleMs;
   }
 
-  /** Answers one request; the application must have started. */
+  /**
+   * How long a call waits for the work it deferred: the setup's `settleMs`, else
+   * `SERVER_AZURE_SETTLE_MS`, else 2 seconds.
+   */
+  get settleMs(): number {
+    return this._settleMs ?? (config.isLoaded ? config.get(AzureFunctionsConfig).settleMs : 2_000);
+  }
+
+  /**
+   * Answers one request; the application must have started. Azure Functions has no `waitUntil`
+   * and does not track work left after the handler returned, so before it answers it waits for the
+   * work the call deferred (`asl.defer`), at most `settleMs`.
+   */
   async invoke(request: HttpRequest, context?: InvocationContext): Promise<HttpResponseInit> {
     const headers = headersOf(request);
     const header = correlation.header;
@@ -171,6 +193,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
+    await this.settleDeferred(this.settleMs);
     return this._result(reply);
   }
 

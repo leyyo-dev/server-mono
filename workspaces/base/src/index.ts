@@ -155,3 +155,7 @@ export {
   type ReplyFinisher,
   type ReplyFinishSettings,
 } from './server/reply-finish.ts';
+export { answerLinks, type AnswerLinks } from './server/answer-links.ts';
+export { httpPrefer, type HttpPrefer } from './server/http-prefer.ts';
+export { linkHeader, type LinkHeader, type WebLink } from './server/link-header.ts';
+export { listLinks, type ListLinks } from './server/list-links.ts';

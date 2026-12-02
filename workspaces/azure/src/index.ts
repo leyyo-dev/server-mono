@@ -10,6 +10,7 @@ export {
   type AzureFunctionsSetupOptions,
   type AzureRegisterOptions,
 } from './functions.ts';
+export { AzureFunctionsConfig } from './functions.config.ts';
 
 /** The Azure Functions library this package installs; applications take it from here. */
 export * as azureFunctions from '@azure/functions';

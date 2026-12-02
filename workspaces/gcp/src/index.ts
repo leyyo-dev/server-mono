@@ -9,6 +9,7 @@ export {
   type GoogleFunctionsOptions,
   type GoogleFunctionsSetupOptions,
 } from './functions.ts';
+export { GoogleFunctionsConfig } from './functions.config.ts';
 
 /** The Functions Framework this package installs; applications take it from here. */
 export * as functionsFramework from '@google-cloud/functions-framework';

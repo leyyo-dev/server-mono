@@ -6,6 +6,7 @@ import {
   BaseError,
   builtin,
   CALL_REQUEST,
+  callDeadline,
   callHandler,
   callEndpointTool,
   callLanguage,
@@ -16,6 +17,7 @@ import {
   defineHost,
   DeveloperError,
   getFqn,
+  headerAliases,
   type HookCall,
   Injectable,
   lazyHost,
@@ -34,7 +36,7 @@ import {
   testResets,
   type WarningTarget,
 } from '@leyyo/core';
-import { parseCookie, stringifySetCookie, type Cookies, type SetCookie } from 'cookie';
+import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
   inputShapes,
   joinPath,
@@ -46,7 +48,15 @@ import {
   type HttpRoute,
   type HttpSource,
   type InputShape,
+  HTTP_RESPONSE,
+  type CookieOptions,
+  type HttpResponseControl,
+  viaHeader,
 } from '@leyyo/common-http';
+import { answerLinks } from './answer-links.ts';
+import { httpPrefer } from './http-prefer.ts';
+import { linkHeader } from './link-header.ts';
+import { listLinks } from './list-links.ts';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
 import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
 import { errorReply } from './errors.ts';
@@ -67,7 +77,8 @@ import { accessLog } from './access-log.ts';
 import { httpMaintenance } from './maintenance.ts';
 import { RouteMaintenanceError } from './errors/route-maintenance.error.ts';
 import { httpServerMetrics } from './metrics.ts';
-import { nestQuery } from './nested-query.ts';
+import { nestQuery, preloadNestQuery } from './nested-query.ts';
+import { preloadMultipart } from './body.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
 import { signedLinks } from './signed-links.ts';
@@ -86,33 +97,13 @@ import {
 
 const log = logger.named('leyyo.http.HttpServer');
 
-/** Sets the status and headers of the answer from a handler or a middleware. */
-export interface HttpResponseControl {
-  /** The status of a successful answer; errors keep their own. */
-  setStatus(status: number): void;
-  /** A response header, e.g. `setHeader('Cache-Control', 'no-store')`. */
-  setHeader(name: string, value: string): void;
-  /**
-   * Answers text instead of JSON: the handler returns a string, sent as it is with this media
-   * type, e.g. `setContentType('text/plain; version=0.0.4; charset=utf-8')` for Prometheus.
-   * Errors are still JSON.
-   */
-  setContentType(type: string): void;
-  /**
-   * Sets a cookie in the answer (`Set-Cookie`), e.g.
-   * `setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`.
-   * Setting the same name again replaces it; `maxAge: 0` deletes it in the browser.
-   */
-  setCookie(name: string, value: string, options?: CookieOptions): void;
-}
-
-/** The attributes of a cookie the answer sets (`maxAge` in seconds, as the header has it). */
-export type CookieOptions = Readonly<Omit<SetCookie, 'name' | 'value'>>;
-
 /** The request of the running HTTP call, for middleware (e.g. the `Authorization` header). */
 export const HTTP_REQUEST = token<HttpRequest>('leyyo.http.Request');
-/** The status and headers of the running HTTP call's answer. */
-export const HTTP_RESPONSE = token<HttpResponseControl>('leyyo.http.Response');
+/**
+ * The status and headers of the running HTTP call's answer; it lives in leyyo/common-mono's
+ * `@leyyo/common-http` and is re-exported here.
+ */
+export { HTTP_RESPONSE, type CookieOptions, type HttpResponseControl };
 
 /** Options of `@Controller`. */
 export interface ControllerOptions {
@@ -559,6 +550,14 @@ class HttpServerImpl implements HttpServer {
       // The temp files a crash left behind; never awaited, the routes serve meanwhile (the files
       // of this process are newer than its start and stay).
       void uploadFiles.sweep(server.uploadTempDir);
+    }
+    // Loaded only when they will be needed, so a plain application never loads them (its cold
+    // start); without a preload the first request that needs one loads it.
+    if (server.queryMode === 'nested') {
+      preloadNestQuery();
+    }
+    if (this._versions.some((v) => v.mounted?.sources.some((f) => f.source === 'upload'))) {
+      preloadMultipart();
     }
     this._provider = server;
     return server;
@@ -1097,23 +1096,27 @@ class HttpServerImpl implements HttpServer {
    */
   private async _handle(
     versions: readonly [RouteVersion, ...RouteVersion[]],
-    request: HttpRequest,
+    given: HttpRequest,
   ): Promise<HttpReply> {
+    // Leyyo's own headers under an alias (`X-Idempotency-Key`, a provider's rename) are read by
+    // their plain names from here on, by the middleware and the handler alike (RFC 6648).
+    const headers = headerAliases.normalize(given.headers);
+    const request = headers === given.headers ? given : { ...given, headers };
     if (Object.keys(request.files).length === 0) {
       return this._handleCall(versions, request);
     }
     // The files of the form end with the call (server-375): its temp files are removed once its
     // answer is sent, also after an error, unless the handler moved them.
-    let given = request;
+    let placed = request;
     let reply: HttpReply;
     try {
-      given = await this._placeFiles(versions, request);
-      reply = await this._handleCall(versions, given);
+      placed = await this._placeFiles(versions, request);
+      reply = await this._handleCall(versions, placed);
     } catch (e) {
-      await uploadFiles.release(given.files);
+      await uploadFiles.release(placed.files);
       throw e;
     }
-    return uploadFiles.releaseAfter(reply, given.files);
+    return uploadFiles.releaseAfter(reply, placed.files);
   }
 
   /**
@@ -1170,6 +1173,10 @@ class HttpServerImpl implements HttpServer {
               ...answered,
               headers: routeDeprecation.add(answered.headers, mounted.deprecation),
             };
+    }
+    if (answerLinks.links.length > 0) {
+      // The links of the whole API (the OpenAPI document as `service-desc`), on every answer.
+      reply = { ...reply, headers: linkHeader.add(reply.headers, answerLinks.links) };
     }
     if (versions.length > 1) {
       // Caches keep an answer per version: the version comes from Accept.
@@ -1254,12 +1261,20 @@ class HttpServerImpl implements HttpServer {
       errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body;
     // The locale a middleware set for the call (`callLanguage.set`), read once the call has run.
     let localeOf = (): string | undefined => undefined;
+    // The preferences of `Prefer` the call applied (`httpPrefer.apply`), read once it has run.
+    let appliedOf = (): string | undefined => undefined;
+    let isMinimalOf = (): boolean => false;
+    let isRepresentationOf = (): boolean => false;
+    let applyPrefer: (name: string) => void = () => undefined;
     // The writer runs in the call's context too: its helpers read the language and the fields.
     let write =
       mounted.writer === undefined ? undefined : mounted.writer.write.bind(mounted.writer);
     const read =
       this._provider?.queryMode === 'nested'
-        ? { ...request, query: nestQuery(request.query) as unknown as HttpRequest['query'] }
+        ? {
+            ...request,
+            query: (await nestQuery(request.query)) as unknown as HttpRequest['query'],
+          }
         : request;
     const raw = inputOf(mounted, read);
     const result = await mounted.plan.invoke(raw, (ctx) => {
@@ -1268,6 +1283,12 @@ class HttpServerImpl implements HttpServer {
       localeOf = asl.bind(() =>
         callLanguage.given === undefined ? undefined : callLanguage.locale,
       );
+      appliedOf = asl.bind(() => httpPrefer.applied);
+      isMinimalOf = asl.bind(() => httpPrefer.valueOf('return') === 'minimal');
+      isRepresentationOf = asl.bind(() => httpPrefer.valueOf('return') === 'representation');
+      applyPrefer = asl.bind((name: string) => {
+        httpPrefer.apply(name);
+      });
       if (write !== undefined) {
         write = asl.bind(write);
       }
@@ -1280,6 +1301,11 @@ class HttpServerImpl implements HttpServer {
       // only from a trusted caller: `isBaggageTrusted` of the server when set, else
       // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
       propagation.fromInbound(request.headers, { trusted: this._provider?.isBaggageTrusted });
+      // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
+      // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
+      callDeadline.fromInbound(request.headers);
+      viaHeader.fromInbound(request.headers);
+      httpPrefer.fromInbound(request.headers);
       httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
       // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
       callHandler.set(
@@ -1293,6 +1319,14 @@ class HttpServerImpl implements HttpServer {
       // @leyyo/core, an older one leaves the signal on the request only.
       if (request.signal !== undefined) {
         (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
+      }
+      // The deadline of the caller ends the call's signal too; a call that came too late fails.
+      const deadline = callDeadline.signal;
+      if (deadline !== undefined) {
+        if (deadline.aborted) {
+          throw BaseError.cast(deadline.reason as unknown);
+        }
+        (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(deadline);
       }
       // The request and the answer stay in the handler context, never in the call scope.
       ctx.setLocal(HTTP_REQUEST, request);
@@ -1446,17 +1480,42 @@ class HttpServerImpl implements HttpServer {
         headers,
       };
     }
-    const success =
+    const given =
       status ??
       mounted.route.status ??
       (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
+    let finalHeaders: Readonly<Record<string, string | readonly string[]>> = answerHeaders;
+    if (request.method === 'GET' && given === 200 && contentType === undefined) {
+      // A page of a list links its neighbors (RFC 8288); its `pagination` stays in the body.
+      finalHeaders = linkHeader.add(finalHeaders, listLinks.of(request.query, body));
+    }
+    // `Prefer: return=minimal` drops the JSON body of a change (RFC 7240 4.2): 200 becomes 204,
+    // a 201 keeps its Location.
+    const isMinimal =
+      isMinimalOf() &&
+      MINIMAL_METHODS.has(request.method) &&
+      body !== undefined &&
+      contentType === undefined &&
+      (given === 200 || given === 201);
+    if (isMinimal || (isRepresentationOf() && body !== undefined)) {
+      applyPrefer('return');
+    }
+    const success = isMinimal && given === 200 ? 204 : given;
+    const answered = isMinimal ? undefined : body;
+    const applied = appliedOf();
+    if (applied !== undefined) {
+      finalHeaders = varyHeader.add(
+        { ...finalHeaders, [httpPrefer.appliedHeader]: applied },
+        'Prefer',
+      );
+    }
     // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
-    if (contentType !== undefined && body === undefined) {
-      return { status: success, headers: answerHeaders, body };
+    if (contentType !== undefined && answered === undefined) {
+      return { status: success, headers: finalHeaders, body: answered };
     }
     return contentType === undefined
-      ? { status: success, headers: answerHeaders, body, version: mounted.route.version }
-      : { status: success, headers: answerHeaders, body, contentType };
+      ? { status: success, headers: finalHeaders, body: answered, version: mounted.route.version }
+      : { status: success, headers: finalHeaders, body: answered, contentType };
   }
 }
 
@@ -1573,6 +1632,9 @@ function cookiesOf(request: HttpRequest): Cookies {
  * and the end time, and `Retry-After` in seconds when the end is known.
  * @throws {RouteMaintenanceError}
  */
+/** The methods whose answer `Prefer: return=minimal` leaves without a body. */
+const MINIMAL_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 function checkMaintenance(mounted: MountedRoute, headers: Record<string, string>): void {
   const held = httpMaintenance.find({
     method: mounted.route.method,

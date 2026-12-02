@@ -1,4 +1,4 @@
-import { BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
+import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -12,6 +12,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
+import { AwsLambdaConfig } from './lambda.config.ts';
 
 /** An API Gateway REST API (payload 1.0) or ALB event, as far as Leyyo reads it. */
 export interface AwsRestEvent {
@@ -68,12 +69,20 @@ export interface AwsLambdaResult {
 /** The part of the Lambda context Leyyo reads. */
 export interface AwsLambdaContext {
   readonly awsRequestId?: string;
+  /** The milliseconds the invocation has left before its timeout. */
+  getRemainingTimeInMillis?(): number;
 }
 
 /** Options of `.lambda(...)`. */
 export interface AwsLambdaOptions {
   /** The Lambda request id is the correlation id of a request without one; true by default. */
   readonly correlateRequestId?: boolean;
+  /**
+   * How long a call waits, before Lambda gets its answer, for the work it deferred (`asl.defer`):
+   * Lambda freezes the environment once the handler returned. `SERVER_AWS_SETTLE_MS` when left
+   * out, else 2 seconds; `0` waits for nothing.
+   */
+  readonly settleMs?: number;
 }
 
 /** Options an AWS Lambda server setup collects. */
@@ -103,6 +112,9 @@ const STATUS_TEXT: Readonly<Record<number, string>> = {
   422: 'Unprocessable Content',
   500: 'Internal Server Error',
 };
+
+/** What a call keeps of the invocation's time for writing its answer when it waits for deferred work. */
+const ANSWER_RESERVE_MS = 100;
 
 const isHttpEvent = (event: AwsLambdaEvent): event is AwsHttpEvent => 'version' in event;
 
@@ -182,11 +194,13 @@ function queryOf(event: AwsLambdaEvent): Record<string, string | readonly string
  * ```
  *
  * The first call starts the application (its cold start); shutdown hooks are not guaranteed to
- * run, as Lambda ends the environment without a signal.
+ * run, as Lambda ends the environment without a signal. Work a call defers (`asl.defer`) is
+ * waited for before the answer (`settleMs`), as Lambda freezes the environment after it.
  */
 export class AwsLambdaProvider extends HttpFunctionProvider {
   readonly native = undefined;
   private readonly _correlateRequestId: boolean;
+  private readonly _settleMs: number | undefined;
 
   /** The setup of a Lambda server: `.lambda(...)`, `.http(...)`, `.attach()`. */
   static create(name?: string): AwsLambdaSetup {
@@ -212,9 +226,22 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
   protected constructor(name: string | undefined, options: Readonly<AwsLambdaSetupOptions>) {
     super('aws-lambda', name, options.http);
     this._correlateRequestId = options.lambda?.correlateRequestId ?? true;
+    this._settleMs = options.lambda?.settleMs;
   }
 
-  /** Answers one HTTP event; the application must have started. */
+  /**
+   * How long a call waits for the work it deferred: the setup's `settleMs`, else
+   * `SERVER_AWS_SETTLE_MS`, else 2 seconds.
+   */
+  get settleMs(): number {
+    return this._settleMs ?? (config.isLoaded ? config.get(AwsLambdaConfig).settleMs : 2_000);
+  }
+
+  /**
+   * Answers one HTTP event; the application must have started. Lambda has no `waitUntil` and
+   * freezes the environment once the handler returned, so before it answers it waits for the work
+   * the call deferred (`asl.defer`), at most `settleMs` and never past the invocation's time.
+   */
   async invoke(event: AwsLambdaEvent, context?: AwsLambdaContext): Promise<AwsLambdaResult> {
     const headers = headersOf(event);
     const requestId = context?.awsRequestId ?? event.requestContext?.requestId;
@@ -259,6 +286,12 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
+    const remainingMs = context?.getRemainingTimeInMillis?.();
+    await this.settleDeferred(
+      remainingMs === undefined
+        ? this.settleMs
+        : Math.min(this.settleMs, remainingMs - ANSWER_RESERVE_MS),
+    );
     return this._result(event, reply);
   }
 

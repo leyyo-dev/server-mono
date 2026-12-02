@@ -1,11 +1,12 @@
 import { Readable } from 'node:stream';
-import busboy from 'busboy';
+import type { Busboy, BusboyConfig } from 'busboy';
 import { BaseError } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
 import { TooManyPartsError } from './errors/too-many-parts.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
+import { LazyModule } from './lazy-module.ts';
 import { type UploadedFile, type UploadPlacement, UploadSpool } from './upload-files.ts';
 
 /** A request body as `HttpRequest` takes it: JSON (or form fields) and the files of a form. */
@@ -217,6 +218,21 @@ export class MultipartForm {
   }
 }
 
+/** The factory `busboy` exports. */
+type BusboyFactory = (config: BusboyConfig) => Busboy;
+
+/**
+ * `busboy` (with `streamsearch`), loaded at the first multipart form, or at the start of a server
+ * with a route that takes uploads (`preloadMultipart`), so an application without forms never
+ * loads it.
+ */
+const busboyModule = new LazyModule(() => import('busboy'));
+
+/** Starts loading the multipart parser without waiting: a route of the server takes uploads. */
+export function preloadMultipart(): void {
+  busboyModule.preload();
+}
+
 /**
  * A multipart form: fields into the body (repeated ones as lists), files buffered into `File`s.
  * The fields together stay within `bodyLimitBytes`, fields and files together within
@@ -227,6 +243,7 @@ export class MultipartForm {
  * mid-upload) is destroyed and the read rejected at once.
  */
 function readMultipart(
+  busboy: BusboyFactory,
   source: BodySource,
   headers: Readonly<Record<string, string>>,
   limits: BodyLimits,
@@ -235,7 +252,7 @@ function readMultipart(
     const { bodyLimitBytes, uploadLimitBytes } = limits;
     const form = new MultipartForm(limits);
     let isDone = false;
-    let parser: busboy.Busboy;
+    let parser: Busboy;
     try {
       parser = busboy({
         headers,
@@ -369,7 +386,8 @@ export async function readBody(
 ): Promise<ReadBody> {
   const type = (headers['content-type'] ?? '').toLowerCase();
   if (type.startsWith('multipart/form-data')) {
-    return readMultipart(source, headers, limits);
+    const { default: busboy } = busboyModule.loaded ?? (await busboyModule.load());
+    return readMultipart(busboy, source, headers, limits);
   }
   const bytes = await readBytes(source, limits.bodyLimitBytes);
   if (bytes.length === 0) {

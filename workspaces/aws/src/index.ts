@@ -14,3 +14,4 @@ export {
   type AwsLambdaSetupOptions,
   type AwsRestEvent,
 } from './lambda.ts';
+export { AwsLambdaConfig } from './lambda.config.ts';

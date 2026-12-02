@@ -1,4 +1,4 @@
-import { developerWarnings, lifecycle } from '@leyyo/core';
+import { backgroundWork, developerWarnings, lifecycle, logger } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import { nodeRuntime } from './node-runtime.ts';
 import {
@@ -12,6 +12,8 @@ import {
 import { requestTarget } from './request-target.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, withoutStream } from './stream.ts';
+
+const log = logger.named('leyyo.http.HttpFunctionProvider');
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
 export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };
@@ -66,6 +68,37 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   /** There is nothing to close; the platform ends the process when it wants. */
   close(): Promise<void> {
     return Promise.resolve();
+  }
+
+  /**
+   * Waits for the work deferred so far (`asl.defer`, `backgroundWork.defer` of `@leyyo/core`), at
+   * most `limitMs`, before the platform gets the answer. For a platform with no `waitUntil` (AWS
+   * Lambda, Azure Functions, Cloud Run functions), which freezes or throttles the instance once
+   * the function returned, so that work would stop half done (Lambda resumes it at the next call
+   * of the instance, if there is one). The answer waits as long. Work still running at the limit
+   * is logged as a warning (`pending`) and left; `0` waits for nothing.
+   */
+  protected async settleDeferred(limitMs: number): Promise<void> {
+    if (limitMs <= 0 || backgroundWork.pending === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const isSettled = await Promise.race([
+      backgroundWork.settle().then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, limitMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!isSettled) {
+      log.warn('deferred work is still running when the function answers; it is left', {
+        provider: this.tech,
+        pending: backgroundWork.pending,
+        limitMs,
+      });
+    }
   }
 
   /**

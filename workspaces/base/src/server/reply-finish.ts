@@ -81,10 +81,22 @@ class ReplyFinisherImpl implements ReplyFinisher {
     return answer;
   }
 
-  /** A weak ETag of a successful GET; `If-None-Match` with it answers 304 without a body. */
+  /**
+   * A weak ETag of a successful GET; `If-None-Match` with it answers 304 without a body. An `ETag`
+   * the handler set (any case) is kept as it is and only compared: a strong tag of a revision
+   * (`"rev-7"`, the `If-Match` of leyyo/entity-mono) must not turn into a hash of the body.
+   * @see RFC 9110 8.8.3
+   * @see RFC 9110 13.1.2
+   */
   private _etag(reply: HttpReply, request: HttpRequest): HttpReply {
     if (request.method !== 'GET' || reply.status !== 200) {
       return reply;
+    }
+    const own = Object.entries(reply.headers).find(([n]) => n.toLowerCase() === 'etag')?.[1];
+    if (typeof own === 'string') {
+      return this.isFresh(request.headers['if-none-match'], own)
+        ? { status: 304, headers: reply.headers, body: undefined }
+        : reply;
     }
     const payload = replyPayload(reply);
     if (payload === undefined) {

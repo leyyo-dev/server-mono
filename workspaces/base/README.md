@@ -94,12 +94,15 @@ is, with the path parameters added by name when it is an object; a route with no
 (`@RawInput()`) gets the request. A list route
 declares `@Output(HttpList.type(OrderDto))` and returns `HttpList.of(items, { limit, offset, total })`:
 the answer is `{ items, pagination }`, with `pagination` always there (`{}` for a list that is not
-paged, `HttpList.of(items)`; `more` for a list that doesn't count its records). Paging is never sent
-in headers.
+paged, `HttpList.of(items)`; `more` for a list that doesn't count its records). The paging itself
+is never sent in headers (no `Total-Count`); a page only links its neighbors in `Link` ("Links on
+answers" below).
 
 A handler answers text instead of JSON (e.g. Prometheus metrics) by setting its media type and
 returning a string: `ctx.find(HTTP_RESPONSE)?.setContentType('text/plain; version=0.0.4; charset=utf-8')`.
-Errors are still JSON. Providers write every reply through `replyPayload(reply)`.
+Errors are still JSON. Providers write every reply through `replyPayload(reply)`. `HTTP_RESPONSE` and
+`HttpResponseControl` live in `@leyyo/common-http` (the contract) and are re-exported here, so a
+package that only sets a header of the answer needs no server.
 
 One method and path may have several versions (`@Version(2)` of `@leyyo/common-http`; its README
 has the rules). They answer through one route of the provider: `mediaVersion.pick` takes the
@@ -343,7 +346,9 @@ Three options act on an answer after the handler (all off by default):
 - `compression: true` (or `{ thresholdBytes, encodings }`): Brotli, zstd or gzip by
   `Accept-Encoding`, for text and JSON above 1 KB, with `Vary: Accept-Encoding`; it runs on the
   thread pool (the async zlib calls), never blocking the event loop.
-- `etag: true`: a weak `ETag` on successful GET answers; `If-None-Match` with it answers 304.
+- `etag: true`: a weak `ETag` on successful GET answers; `If-None-Match` with it answers 304. An
+  `ETag` the handler set itself (a strong revision tag, `"rev-7"`, that `If-Match` compares) is
+  kept as it is, and `If-None-Match` is compared with it.
 - `serverTiming: true`: `Server-Timing: app;dur=...`.
 
 Inside a handler, `httpDownload.attach(ctx, { fileName, contentType, isInline })` does the same.
@@ -651,11 +656,12 @@ Sunset: Tue, 01 Jun 2027 00:00:00 GMT
 Link: </v2/orders>; rel="successor-version"
 ```
 
-| Header        | From                                            | Form                                          | Standard |
-| ------------- | ----------------------------------------------- | --------------------------------------------- | -------- |
-| `Deprecation` | `deprecatedAt`, at 00:00 UTC                    | `@<epoch seconds>`: `@1796083200`             | RFC 9745 |
-| `Sunset`      | `sunset`, at 00:00 UTC                          | an HTTP date: `Tue, 01 Jun 2027 00:00:00 GMT` | RFC 8594 |
-| `Link`        | `use`, only when it is a path (starts with `/`) | `</v2/orders>; rel="successor-version"`       | RFC 5829 |
+| Header        | From                                            | Form                                                                        | Standard |
+| ------------- | ----------------------------------------------- | --------------------------------------------------------------------------- | -------- |
+| `Deprecation` | `deprecatedAt`, at 00:00 UTC                    | `@<epoch seconds>`: `@1796083200`                                           | RFC 9745 |
+| `Sunset`      | `sunset`, at 00:00 UTC                          | an HTTP date: `Tue, 01 Jun 2027 00:00:00 GMT`                               | RFC 8594 |
+| `Link`        | `use`, only when it is a path (starts with `/`) | `</v2/orders>; rel="successor-version"`                                     | RFC 5829 |
+| `Link`        | `details`, an `https:` address or a path        | `<https://example.com/docs/orders-v1>; rel="deprecation"; type="text/html"` | RFC 9745 |
 
 - Only the days given become headers: `deprecatedAt` alone sends `Deprecation` alone, `sunset`
   alone `Sunset` alone. A deprecation by versions only (no `deprecatedAt`, no `sunset`) sends no
@@ -678,6 +684,54 @@ Link: </v2/orders>; rel="successor-version"
   loads, so its first call carries them already. A lazy load that fails answers the hidden 500
   without them, since the class is not there to read.
 - A request no route took (404, 405) carries none.
+
+**Request headers of the call.** Before the middleware runs, the server renames the aliases of
+Leyyo's own headers (`X-Idempotency-Key`, `X-Correlation-Id`, a provider's
+`headerAliases.rename('X-Acme-Tenant-Id', 'Tenant-Id')` of `@leyyo/core`) to their plain names,
+so the middleware and the handler read `headers['idempotency-key']` only (RFC 6648); the plain
+name wins when both came, and answers use the plain names. Then, in the call's context:
+
+- `Request-Timeout` (seconds, `2.5`) is the deadline of the call (`callDeadline` of
+  `@leyyo/core`): `ctx.signal` aborts with `CallDeadlineError` when it passes, a call that comes
+  with no time left answers 504 before its handler runs, and the HTTP client of leyyo/http-mono
+  sends the time left on (a caller middleware may take over the reading later).
+- `Via` is kept as the hops of the call (`viaHeader` of `@leyyo/common-http`); the HTTP client
+  sends them on with this service as the last hop. An answer writes no `Via` (an origin server
+  does not forward).
+- `Prefer` (RFC 7240) is kept as the preferences of the call (`httpPrefer`).
+  `Prefer: return=minimal` on a successful `POST`, `PUT`, `PATCH` or `DELETE` that answers JSON
+  drops the body: `200` becomes `204`, a `201` keeps its status and `Location`.
+  `return=representation` is applied wherever the body goes. A handler applies the others it can:
+
+  ```ts
+  @Post('/exports')
+  @RawInput()
+  @Output(ExportDto)
+  start(_input: unknown, ctx?: HandlerContext): Promise<ExportDto> {
+    if (httpPrefer.has('respond-async')) {
+      ctx?.find(HTTP_RESPONSE)?.setStatus(202);
+      httpPrefer.apply('respond-async');
+      return this.exports.queue();
+    }
+    return this.exports.run();
+  }
+  ```
+
+  The answer names what was applied, `Preference-Applied: respond-async` or
+  `Preference-Applied: return=minimal`, with `Vary: Prefer`; a preference the client did not send
+  is never named, one not applied changes nothing. `wait` and `handling` are kept for the handler
+  to read (`httpPrefer.valueOf('wait')`) but not applied by the server.
+
+**Links on answers** (RFC 8288). A `GET` that answers a page of a list (`HttpList` with `limit`
+and `offset`) links its neighbors as query-only references, which resolve against the address
+the client used, a gateway's prefix included:
+`Link: <?status=open&limit=20&offset=40>; rel="next", <?status=open&limit=20&offset=0>; rel="prev"`
+(`next` while `offset + limit < total`, or `more` for a list that does not count; `prev` after the
+first page; `listLinks.of(query, body)`). The body keeps its `pagination`: the links only add the
+way to the neighbors. `answerLinks.add({ href, rel, type })` puts a link on every answer of the
+routes; leyyo/doc-mono's `OpenApiHost` adds the OpenAPI document it serves as
+`rel="service-desc"` (RFC 8631). Every `Link` joins the handler's own into one header
+(`linkHeader.add`).
 
 In tests, `MemoryHttpProvider` answers requests without a network:
 `MemoryHttpProvider.create().attach()`, `httpServer.mount({ controllers: [OrderController] })`
