@@ -622,6 +622,28 @@ described (the README of leyyo/doc-mono's `@leyyo/doc-openapi`). The hub's decla
 documents (`apiDocHub` of `@leyyo/doc`) and the AsyncAPI document do not load lazy classes yet:
 they describe only the classes loaded by then.
 
+**Isolated controllers.** A lazy controller marked `@Isolated()` of `@leyyo/core` too
+(`@Lazy() @Isolated() @Controller(...)`, common-1463) is never loaded on the main thread: every
+call of its routes runs in a `worker_threads` worker of its own that ends after the call, so a
+rarely used route with heavy imports (a report, an export) frees what it loaded. The main thread
+mounts its routes from the record of `leyyo gen`, picks the version and finishes the answer
+(metrics, access log, headers); the worker loads the class, mounts the route with its checks and
+answers it as the main thread would: its input, its middleware, its errors (revived as their
+class), its correlation id and context. The client's abort reaches the worker's signal
+(`isolated.signal`) and ends it. A call costs a worker start (about 70 ms plus the imports of the
+class).
+
+- The middleware of the application (`pipeline.use`) is added again in the worker by FQN; one the
+  worker does not define (the module of the controller does not import its package) or whose
+  options cannot cross closes the route (`leyyo.http.isolated-middleware-missing`) rather than run
+  without it. Providers attached at the start of the application (a security provider of
+  `@Authenticate`) are not in the worker, so an isolated route that needs them fails closed; a
+  `@Public()` route needs none.
+- Its routes take no files and answer no streams: an `@EventStream` route fails the start
+  (`leyyo.http.isolated-event-stream`), a stream answer is a developer error
+  (`leyyo.http.isolated-stream`).
+- `httpServer.loadLazy()` never loads it.
+
 `httpServer.dispatch(request, { maxBytes })` answers a request through the mounted routes without a
 network (the full path, context path included), e.g. the entries of a bulk request. A stream answer
 (a download, an export, NDJSON) is read to its end, within `requestTimeoutMs`, and within `maxBytes`

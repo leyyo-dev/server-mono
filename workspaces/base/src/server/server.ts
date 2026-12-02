@@ -20,13 +20,17 @@ import {
   headerAliases,
   type HookCall,
   Injectable,
+  isolated,
+  type IsolatedTarget,
   lazyHost,
   lazyRecords,
   type LazyHost,
   type LazyRecord,
   logger,
+  MiddlewareDef,
   OnDrain,
   OnReady,
+  pipeline,
   propagation,
   provider,
   registry,
@@ -70,6 +74,7 @@ import {
   HttpServerProvider,
   type HttpCloseOptions,
   type HttpProviderRoute,
+  type HttpQueryMode,
   type HttpReply,
   type HttpRequest,
 } from './provider.ts';
@@ -217,6 +222,14 @@ interface RouteVersion {
   readonly observe: () => void;
   /** The FQN of its lazy controller; `undefined` for a controller loaded at start. */
   readonly fqn: string | undefined;
+  /**
+   * The class of an isolated controller (`@Lazy() @Isolated()`): every call runs in a worker of its
+   * own, which loads the class; this process never does.
+   */
+  readonly isolated?: IsolatedTarget & {
+    /** The key of the route in its class (`routeKeyOf`), which the worker mounts. */
+    readonly key: string;
+  };
   /** The route ready to answer; `undefined` while its lazy controller is not loaded. */
   readonly mounted: MountedRoute | undefined;
   /**
@@ -262,6 +275,29 @@ interface RecordedSlot {
 /** A lazy controller once loaded: its routes ready to answer, by `routeKeyOf`. */
 type LoadedController = ReadonlyMap<string, MountedRoute>;
 
+/** The settings of the server an answer reads; the attached provider's, or those of the caller. */
+interface AnswerSettings {
+  readonly queryMode: HttpQueryMode | undefined;
+  readonly isBaggageTrusted: boolean | undefined;
+}
+
+/**
+ * A call of a route of an isolated controller as it crosses into its worker: the request without
+ * its signal and files, the route's full path, the settings of the server and the middleware of the
+ * application (`pipeline.use`), which the worker adds again by FQN.
+ */
+interface IsolatedRouteCall {
+  readonly request: Omit<HttpRequest, 'signal' | 'files'>;
+  readonly fullPath: string;
+  readonly settings: AnswerSettings;
+  readonly middleware: readonly { readonly fqn: string; readonly options: unknown }[];
+  /** The FQNs of middleware of the application whose options cannot cross into a worker. */
+  readonly uncloned: readonly string[];
+}
+
+/** The name of the invoker that answers a route of an isolated controller in its worker. */
+const ROUTE_INVOKER = 'leyyo.http.route';
+
 /** The key of a route of a controller: its member, method, path and version. */
 function routeKeyOf(route: {
   readonly member: string;
@@ -288,6 +324,10 @@ const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
  * controller is loaded only its record is known, so a route of a method with a body may.
  */
 function acceptsUploadsOf(version: RouteVersion): boolean {
+  if (version.isolated !== undefined) {
+    // The files of a form cannot cross into a worker.
+    return false;
+  }
   return version.mounted === undefined
     ? !BODYLESS_METHODS.includes(version.method)
     : version.mounted.sources.some((f) => f.source === 'upload');
@@ -351,7 +391,12 @@ export interface HttpServer {
    * then answers; a load that fails answers that call with a hidden 500 and the next call loads
    * again. One loaded at start (`LEYYO_LAZY=off`, or imported by other code) is mounted from its
    * class, as any controller, and compared with its record. A lazy controller never serves a path
-   * under `/leyyo/`.
+   * under `/leyyo/`. One of `@Lazy() @Isolated()` (its record says `isolated`) is never loaded here:
+   * every call runs in a worker of its own (`isolated.run` of `@leyyo/core`), which loads the class,
+   * mounts the route with its checks and the middleware of the application (`pipeline.use`, added
+   * again by FQN; a route whose middleware cannot be added stays closed) and answers; the client's
+   * abort ends the worker. Its routes take no files and answer no streams
+   * (`leyyo.http.isolated-event-stream` at start, `leyyo.http.isolated-stream` for a stream answer).
    * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
    * of `compileHandler`; `leyyo.http.lazy-without-unit` for a record no unit lists.
    */
@@ -704,10 +749,30 @@ class HttpServerImpl implements HttpServer {
     const container = options.container;
     const loadHost = (): Promise<LoadedController> =>
       host.load(container === undefined ? {} : { container });
-    this._lazyLoads.set(record.fqn, loadHost);
+    // The core registers an isolated record only with its URL.
+    const target: IsolatedTarget | undefined =
+      record.isolated === true && record.url !== undefined
+        ? { fqn: record.fqn, url: record.url }
+        : undefined;
+    if (target === undefined) {
+      this._lazyLoads.set(record.fqn, loadHost);
+    }
     for (const r of data.routes ?? []) {
       const fullPath = joinPath(server.contextPath, r.path);
       const where = `${name}.${r.member}`;
+      if (target !== undefined && r.isEventStream === true) {
+        throw setupError(
+          'leyyo.http.isolated-event-stream',
+          `${r.method} ${fullPath} of the isolated controller ${record.fqn} is an @EventStream route`,
+          {
+            controller: record.fqn,
+            route: `${r.method} ${fullPath}`,
+            target: where,
+            hint: 'An isolated controller answers each call in a worker that ends after the call; its answer crosses to the main thread whole, so a stream of events cannot.',
+            fix: 'Move the @EventStream route to a controller that is not @Isolated(), or leave @Isolated() off.',
+          },
+        );
+      }
       // The class is not known before it loads, so a lazy controller is never Leyyo's own.
       reservedPath.check(r.path, { method: r.method, path: fullPath }, where);
       if (!this._claim(r.method, fullPath, r.version, where, undefined)) {
@@ -729,10 +794,23 @@ class HttpServerImpl implements HttpServer {
         uploadStorage,
         observe,
         fqn: record.fqn,
+        ...(target === undefined ? {} : { isolated: { ...target, key } }),
         get mounted(): MountedRoute | undefined {
           return host.loaded?.get(key);
         },
         load: async () => {
+          if (target !== undefined) {
+            throw new DeveloperError(
+              'leyyo.http.isolated-not-loaded',
+              `${r.method} ${fullPath} of the isolated controller ${record.fqn} is never loaded on the main thread`,
+              {
+                controller: record.fqn,
+                route: `${r.method} ${fullPath}`,
+                hint: 'Every call of an isolated controller runs in a worker of its own, which loads the class; the main thread keeps only its record.',
+                fix: 'Leave @Isolated() off the controller to load it on the main thread.',
+              },
+            );
+          }
           const loaded = await loadHost();
           const mounted = loaded.get(key);
           if (mounted === undefined) {
@@ -1165,7 +1243,17 @@ class HttpServerImpl implements HttpServer {
       refused = BaseError.cast(e);
     }
     picked.observe();
-    const loaded = await this._loadOf(picked, request);
+    const loaded =
+      picked.isolated === undefined
+        ? await this._loadOf(picked, request)
+        : {
+            reply: await this._answerIsolated(
+              picked,
+              picked.isolated,
+              paramsFor(picked, first, request),
+              refused,
+            ),
+          };
     let reply: HttpReply;
     if ('reply' in loaded) {
       reply = loaded.reply;
@@ -1204,6 +1292,186 @@ class HttpServerImpl implements HttpServer {
       : await replyFinisher.finish(reply, request, server.finishSettings, durationMs);
   }
 
+  /** The settings of the attached provider an answer reads. */
+  private _settingsOf(): AnswerSettings {
+    return {
+      queryMode: this._provider?.queryMode,
+      isBaggageTrusted: this._provider?.isBaggageTrusted,
+    };
+  }
+
+  /**
+   * Answers a call of a route of an isolated controller in a worker of its own
+   * (`isolated.run` through the invoker `leyyo.http.route`): the worker loads the class, mounts the
+   * route with its checks and answers as `_answer` does; the client's abort ends the worker. A
+   * failure of the worker itself (it did not start, the module does not load) is logged here and
+   * answered with a hidden 500; the errors of the call were answered in the worker.
+   */
+  private async _answerIsolated(
+    version: RouteVersion,
+    target: IsolatedTarget & { readonly key: string },
+    request: HttpRequest,
+    refused: BaseError | undefined,
+  ): Promise<HttpReply> {
+    if (refused !== undefined) {
+      return errorReply(refused, { request });
+    }
+    const { signal, files, ...rest } = request;
+    if (Object.keys(files).length > 0) {
+      // Its route takes no files (`acceptsUploads`); a request handed over whole may still carry them.
+      return errorReply(
+        new DeveloperError(
+          'leyyo.http.isolated-files',
+          `${version.method} ${version.fullPath} of the isolated controller ${target.fqn} got the files of a form`,
+          {
+            controller: target.fqn,
+            route: `${version.method} ${version.fullPath}`,
+            hint: 'An isolated controller answers in a worker; the files of a form (streams, temp files) cannot cross into it.',
+            fix: 'Take the files in a controller that is not @Isolated() and hand the heavy work its bytes or paths through an @Isolated() class.',
+          },
+        ),
+        { request },
+      );
+    }
+    const middleware: { fqn: string; options: unknown }[] = [];
+    const uncloned: string[] = [];
+    for (const m of pipeline.middleware) {
+      try {
+        middleware.push({ fqn: m.def.fqn, options: structuredClone(m.options) });
+      } catch {
+        uncloned.push(m.def.fqn);
+      }
+    }
+    const call: IsolatedRouteCall = {
+      request: rest,
+      fullPath: version.fullPath,
+      settings: this._settingsOf(),
+      middleware,
+      uncloned,
+    };
+    try {
+      return (await isolated.run({ fqn: target.fqn, url: target.url }, target.key, [call], {
+        invoker: ROUTE_INVOKER,
+        ...(signal === undefined ? {} : { signal }),
+      })) as HttpReply;
+    } catch (e) {
+      if (signal?.aborted === true) {
+        // The client went away; nobody reads the answer.
+        return errorReply(e, { request });
+      }
+      log.error('an isolated route failed in its worker', e, {
+        route: `${version.method} ${version.fullPath}`,
+        controller: target.fqn,
+      });
+      return errorReply(e, { request });
+    }
+  }
+
+  /**
+   * In the worker of an isolated controller: mounts the route of `key` of the class with its checks
+   * and answers the call as `_answer` does, with the middleware of the main thread's application.
+   * @throws {DeveloperError} `leyyo.http.lazy-not-a-controller`, `leyyo.http.lazy-route-missing`.
+   */
+  async answerIsolated(cls: AnyClass, key: string, call: IsolatedRouteCall): Promise<HttpReply> {
+    const fqn = getFqn(cls) ?? cls.name;
+    if (!registry.has(cls, controllerDef)) {
+      throw new DeveloperError(
+        'leyyo.http.lazy-not-a-controller',
+        `The isolated controller ${fqn} is not a class of @Controller`,
+        {
+          controller: fqn,
+          hint: 'The record of an isolated controller names its class by FQN; the worker loaded a class with that FQN which is no controller.',
+          fix: `@Fqn('${fqn}')\n@Lazy()\n@Isolated()\n@Controller()\nexport class ReportController { ... }\nthen run leyyo gen.`,
+        },
+      );
+    }
+    const options = this._optionsOf(cls);
+    const route = routesOf(cls, this._basePathOf(options)).find((r) => routeKeyOf(r) === key);
+    if (route === undefined) {
+      throw new DeveloperError(
+        'leyyo.http.lazy-route-missing',
+        `${call.request.method} ${call.fullPath} of the isolated controller ${fqn} is not a route of its class`,
+        {
+          controller: fqn,
+          route: `${call.request.method} ${call.fullPath}`,
+          hint: 'The route was mounted at start from the record of the controller; its class serves no such route, so leyyo gen was not run after the class changed.',
+          fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again; leyyo gen --check in the commit hook and the CI catches it before.',
+        },
+      );
+    }
+    lazyRecords.verify(
+      fqn,
+      this._recordDataOf(cls, options, routesOf(cls, this._basePathOf(options))),
+    );
+    const missing = this._useAppMiddleware(call);
+    const where = `${cls.name}.${route.member}`;
+    const mounted = this._mountRoute(route, call.fullPath, cls, {}, where, () => undefined);
+    const closed =
+      mounted.closed ??
+      (missing.length === 0
+        ? undefined
+        : new DeveloperError(
+            'leyyo.http.isolated-middleware-missing',
+            `The middleware ${missing.join(', ')} of the application cannot run in the worker of ${fqn}`,
+            {
+              controller: fqn,
+              middleware: missing,
+              hint: 'An isolated controller answers in a worker, which adds the middleware of the application (pipeline.use) again by FQN; these are not defined in the worker (the module of the controller does not import their package), or their options cannot cross into it. The route stays closed rather than run without them.',
+              fix: `Import the packages of ${missing.join(', ')} in the module of the controller, give them options that can be cloned, or leave @Isolated() off.`,
+            },
+          ));
+    const request: HttpRequest = {
+      ...call.request,
+      files: {},
+      ...(isolated.signal === undefined ? {} : { signal: isolated.signal }),
+    };
+    const answered = await this._answer(
+      { ...mounted, uploadStorage: 'memory', closed },
+      request,
+      undefined,
+      call.settings,
+    );
+    if (answered.stream !== undefined) {
+      answered.stream.stop?.();
+      return errorReply(
+        new DeveloperError(
+          'leyyo.http.isolated-stream',
+          `${where} answers a stream, which cannot cross from its worker`,
+          {
+            target: where,
+            path: call.fullPath,
+            hint: 'An isolated controller answers in a worker that ends after the call; its answer crosses to the main thread whole, so a stream (items, events, the chunks of a file) cannot.',
+            fix: 'Answer the items as a list or the file as bytes, or leave @Isolated() off the controller.',
+          },
+        ),
+        { request, filters: mounted.filters },
+      );
+    }
+    return Object.keys(mounted.deprecation).length === 0
+      ? answered
+      : { ...answered, headers: routeDeprecation.add(answered.headers, mounted.deprecation) };
+  }
+
+  /**
+   * Adds the middleware of the main thread's application in a worker (`pipeline.use`), by FQN.
+   * @returns The FQNs of those it could not add: no definition of the FQN in the worker, or options
+   * that could not cross.
+   */
+  private _useAppMiddleware(call: IsolatedRouteCall): string[] {
+    const missing = [...call.uncloned];
+    for (const m of call.middleware) {
+      const def = registry.find(m.fqn);
+      if (!(def instanceof MiddlewareDef)) {
+        missing.push(m.fqn);
+        continue;
+      }
+      if (!pipeline.middleware.some((given) => given.def === def)) {
+        pipeline.use(def as MiddlewareDef<unknown, never>, m.options);
+      }
+    }
+    return missing;
+  }
+
   /**
    * The route of a version ready to answer, its lazy controller loaded first; a load that fails is
    * this call's answer (a hidden 500), and the next call loads again.
@@ -1231,6 +1499,7 @@ class HttpServerImpl implements HttpServer {
     mounted: MountedRoute,
     request: HttpRequest,
     refused?: BaseError,
+    settings: AnswerSettings = this._settingsOf(),
   ): Promise<HttpReply> {
     if (mounted.closed !== undefined) {
       // The client sees a hidden 500; the log names the problem, as the warning at start did.
@@ -1277,7 +1546,7 @@ class HttpServerImpl implements HttpServer {
     let write =
       mounted.writer === undefined ? undefined : mounted.writer.write.bind(mounted.writer);
     const read =
-      this._provider?.queryMode === 'nested'
+      settings.queryMode === 'nested'
         ? {
             ...request,
             query: (await nestQuery(request.query)) as unknown as HttpRequest['query'],
@@ -1307,7 +1576,7 @@ class HttpServerImpl implements HttpServer {
       // The caller's trace context, and the fields another service propagated (W3C baggage)
       // only from a trusted caller: `isBaggageTrusted` of the server when set, else
       // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
-      propagation.fromInbound(request.headers, { trusted: this._provider?.isBaggageTrusted });
+      propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
       // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
       // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
       callDeadline.fromInbound(request.headers);
@@ -1679,8 +1948,15 @@ function checkUploads(sources: readonly FieldSource[], request: HttpRequest): vo
   }
 }
 
+const httpServerImpl = new HttpServerImpl();
 /** The HTTP side of the process. */
-export const httpServer: HttpServer = new HttpServerImpl();
+export const httpServer: HttpServer = httpServerImpl;
+
+// The worker of an isolated controller imports this package with the class (its `@Controller`),
+// so the invoker that answers its routes is there.
+isolated.$leyyo.defineInvoker(ROUTE_INVOKER, (cls, key, args) =>
+  httpServerImpl.answerIsolated(cls, key, args[0] as IsolatedRouteCall),
+);
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.http-server.server', async () => {
@@ -1696,10 +1972,15 @@ testResets.register('leyyo.http-server.server', async () => {
 export class HttpServerHost {
   /**
    * Mounts the routes of the application this host runs in (its container and the controllers
-   * among its classes, not every controller of the process) and starts the HTTP server.
+   * among its classes, not every controller of the process) and starts the HTTP server. In the
+   * worker of an isolated controller it does nothing: the worker answers one call of the main
+   * thread's server and serves no port.
    */
   @OnReady()
   async start(): Promise<void> {
+    if (isolated.isWorker) {
+      return;
+    }
     httpServer.mount({ container: containerOf(this) });
     await httpServer.listen();
   }
