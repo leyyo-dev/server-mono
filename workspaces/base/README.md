@@ -636,9 +636,23 @@ class).
 - The middleware of the application (`pipeline.use`) is added again in the worker by FQN; one the
   worker does not define (the module of the controller does not import its package) or whose
   options cannot cross closes the route (`leyyo.http.isolated-middleware-missing`) rather than run
-  without it. Providers attached at the start of the application (a security provider of
-  `@Authenticate`) are not in the worker, so an isolated route that needs them fails closed; a
-  `@Public()` route needs none.
+  without it.
+- **The caller is authenticated on the main thread** (common-1683, decided by the user on
+  2026-12-02): the security provider, its keys and its IAM stay there. Before the worker starts,
+  the main thread runs the route's `@Authenticate` (its method's, else its class's, else the
+  app's, as `@Public` leaves them) and `@LoadPermissions`, which its record names (`security` of
+  each route, written by `leyyo gen`; the middleware tagged `authenticates` and `loads-grants`); a
+  route without them reads the caller of a call with credentials (`@ReadCaller`). A refused
+  caller is answered there (401, 403) and **never starts a worker** (server-t458). Only the
+  verified caller crosses: its scheme, claims, grants and ids (`isolatedCodec` of `@leyyo/core`),
+  never `AUTH_TOKEN`; the request crosses without `Authorization`, `Proxy-Authorization` and the
+  headers and query values the authentication read (server-t461). In the worker the route's own
+  rules (`@HasPermission`, `@HasRole`, the claim checks, the record and field rules,
+  `permissionCheck`) read that caller (server-t459, server-t460) through the stand-in of
+  `@leyyo/security`, which refuses an answer the provider gives itself
+  (`leyyo.security.isolated.answer-on-main`). A route that needs authentication without a security
+  package loaded is `leyyo.http.isolated-no-security`; a record older than this (no `security`) is
+  stale in the worker (run `leyyo gen`).
 - Its routes take no files and answer no streams: an `@EventStream` route fails the start
   (`leyyo.http.isolated-event-stream`), a stream answer is a developer error
   (`leyyo.http.isolated-stream`).

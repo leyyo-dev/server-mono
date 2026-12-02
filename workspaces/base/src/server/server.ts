@@ -21,6 +21,7 @@ import {
   type HookCall,
   Injectable,
   isolated,
+  Isolated,
   type IsolatedTarget,
   lazyHost,
   lazyRecords,
@@ -86,6 +87,7 @@ import { nestQuery, preloadNestQuery } from './nested-query.ts';
 import { preloadMultipart } from './body.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
+import { isolatedCaller, type RecordedSecurity } from './isolated-caller.ts';
 import { signedLinks } from './signed-links.ts';
 import { routeChecks, type ConflictingRoute } from './route-checks.ts';
 import { routeDeprecation } from './route-deprecation.ts';
@@ -229,6 +231,8 @@ interface RouteVersion {
   readonly isolated?: IsolatedTarget & {
     /** The key of the route in its class (`routeKeyOf`), which the worker mounts. */
     readonly key: string;
+    /** How the main thread authenticates the route before its worker starts. */
+    readonly security?: RecordedSecurity;
   };
   /** The route ready to answer; `undefined` while its lazy controller is not loaded. */
   readonly mounted: MountedRoute | undefined;
@@ -253,6 +257,11 @@ interface RecordedRoute {
   readonly isEventStream?: true;
   /** `@UploadStorage` of the route, else of its controller. */
   readonly uploadStorage?: UploadStorageMode;
+  /**
+   * A route of an isolated controller: how the main thread authenticates it before its worker
+   * starts (`RecordedSecurity`); left out when nothing of it stands on the route or its class.
+   */
+  readonly security?: RecordedSecurity;
 }
 
 /**
@@ -633,8 +642,11 @@ class HttpServerImpl implements HttpServer {
     options: ControllerOptions | undefined,
     routes: readonly HttpRoute[],
   ): ControllerRecordData {
+    // The security of an isolated route is in its record: the main thread authenticates it.
+    const isIsolated = registry.has(cls, registry.get(Isolated));
     const recorded = routes.map((r): RecordedRoute => {
       const storage = uploadFiles.storageOf(cls, r.member);
+      const security = isIsolated ? isolatedCaller.recordOf(cls, r.member) : undefined;
       return {
         member: r.member,
         method: r.method,
@@ -642,6 +654,7 @@ class HttpServerImpl implements HttpServer {
         version: r.version,
         ...(r.eventStream === undefined ? {} : { isEventStream: true as const }),
         ...(storage === undefined ? {} : { uploadStorage: storage }),
+        ...(security === undefined ? {} : { security }),
       };
     });
     const sorted = recorded.sort((a, b) => {
@@ -794,7 +807,15 @@ class HttpServerImpl implements HttpServer {
         uploadStorage,
         observe,
         fqn: record.fqn,
-        ...(target === undefined ? {} : { isolated: { ...target, key } }),
+        ...(target === undefined
+          ? {}
+          : {
+              isolated: {
+                ...target,
+                key,
+                ...(r.security === undefined ? {} : { security: r.security }),
+              },
+            }),
         get mounted(): MountedRoute | undefined {
           return host.loaded?.get(key);
         },
@@ -1309,7 +1330,7 @@ class HttpServerImpl implements HttpServer {
    */
   private async _answerIsolated(
     version: RouteVersion,
-    target: IsolatedTarget & { readonly key: string },
+    target: IsolatedTarget & { readonly key: string; readonly security?: RecordedSecurity },
     request: HttpRequest,
     refused: BaseError | undefined,
   ): Promise<HttpReply> {
@@ -1342,25 +1363,45 @@ class HttpServerImpl implements HttpServer {
         uncloned.push(m.def.fqn);
       }
     }
-    const call: IsolatedRouteCall = {
-      request: rest,
-      fullPath: version.fullPath,
-      settings: this._settingsOf(),
-      middleware,
-      uncloned,
-    };
-    try {
+    const route = `${version.method} ${version.fullPath}`;
+    const given = correlation.fromHeaders(request.headers);
+    // The caller is authenticated here, in a context of the call the worker takes over: the
+    // provider and its keys stay on this thread, only the verified caller crosses (common-1683).
+    const run = async (): Promise<HttpReply> => {
+      let crossing: Omit<HttpRequest, 'signal' | 'files'>;
+      try {
+        crossing = await isolatedCaller.authenticate(rest, target.security, {
+          controller: target.fqn,
+          member: version.member,
+          route,
+        });
+      } catch (e) {
+        // A refused caller never starts a worker.
+        return errorReply(e, { request });
+      }
+      const call: IsolatedRouteCall = {
+        request: crossing,
+        fullPath: version.fullPath,
+        settings: this._settingsOf(),
+        middleware,
+        uncloned,
+      };
       return (await isolated.run({ fqn: target.fqn, url: target.url }, target.key, [call], {
         invoker: ROUTE_INVOKER,
         ...(signal === undefined ? {} : { signal }),
       })) as HttpReply;
+    };
+    try {
+      return await (given === undefined
+        ? asl.run('http', run)
+        : asl.run('http', run, { correlationId: given }));
     } catch (e) {
       if (signal?.aborted === true) {
         // The client went away; nobody reads the answer.
         return errorReply(e, { request });
       }
       log.error('an isolated route failed in its worker', e, {
-        route: `${version.method} ${version.fullPath}`,
+        route,
         controller: target.fqn,
       });
       return errorReply(e, { request });
@@ -1405,7 +1446,15 @@ class HttpServerImpl implements HttpServer {
     );
     const missing = this._useAppMiddleware(call);
     const where = `${cls.name}.${route.member}`;
-    const mounted = this._mountRoute(route, call.fullPath, cls, {}, where, () => undefined);
+    // The call joins the context the main thread opened and handed over: its caller, its ids.
+    const mounted = this._mountRoute(
+      route,
+      call.fullPath,
+      cls,
+      { joinScope: true },
+      where,
+      () => undefined,
+    );
     const closed =
       mounted.closed ??
       (missing.length === 0
