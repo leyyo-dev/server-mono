@@ -32,7 +32,6 @@ import {
   registry,
   setupError,
   stereotypes,
-  token,
   testResets,
   type WarningTarget,
 } from '@leyyo/core';
@@ -48,6 +47,7 @@ import {
   type HttpRoute,
   type HttpSource,
   type InputShape,
+  HTTP_REQUEST,
   HTTP_RESPONSE,
   type CookieOptions,
   type HttpResponseControl,
@@ -98,13 +98,12 @@ import {
 
 const log = logger.named('leyyo.http.HttpServer');
 
-/** The request of the running HTTP call, for middleware (e.g. the `Authorization` header). */
-export const HTTP_REQUEST = token<HttpRequest>('leyyo.http.Request');
 /**
- * The status and headers of the running HTTP call's answer; it lives in leyyo/common-mono's
- * `@leyyo/common-http` and is re-exported here.
+ * The request of the running HTTP call, for middleware (e.g. the `Authorization` header), and the
+ * status and headers of its answer; both live in leyyo/common-mono's `@leyyo/common-http` and are
+ * re-exported here, one token each whichever package a reader imports them from.
  */
-export { HTTP_RESPONSE, type CookieOptions, type HttpResponseControl };
+export { HTTP_REQUEST, HTTP_RESPONSE, type CookieOptions, type HttpResponseControl };
 
 /** Options of `@Controller`. */
 export interface ControllerOptions {
