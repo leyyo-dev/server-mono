@@ -59,6 +59,7 @@ export {
 export { errorReply, type ErrorReplyOptions, localizeErrorReply } from './server/errors.ts';
 export { BodyTooLargeError } from './server/errors/body-too-large.error.ts';
 export { StreamBufferTimeoutError } from './server/errors/stream-buffer-timeout.error.ts';
+export { StreamBufferTooLargeError } from './server/errors/stream-buffer-too-large.error.ts';
 export { ClientGoneError } from './server/errors/client-gone.error.ts';
 export { InvalidBodyError } from './server/errors/invalid-body.error.ts';
 export { InvalidPathError } from './server/errors/invalid-path.error.ts';

@@ -8,6 +8,7 @@
     "RouteMaintenanceError": "The route is off for maintenance",
     "RouteNotFoundError": "No route for {{method}} {{path}}",
     "StreamBufferTimeoutError": "The stream did not end within {{timeoutMs}} ms",
+    "StreamBufferTooLargeError": "The stream passed {{maxBytes}} bytes",
     "TooManyPartsError": "The form has more than {{limit}} parts",
     "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",
     "UploadTypeError": "The file of {{field}} must be one of {{types}}",

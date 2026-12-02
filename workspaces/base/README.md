@@ -619,8 +619,13 @@ described (the README of leyyo/doc-mono's `@leyyo/doc-openapi`). The hub's decla
 documents (`apiDocHub` of `@leyyo/doc`) and the AsyncAPI document do not load lazy classes yet:
 they describe only the classes loaded by then.
 
-`httpServer.dispatch(request)` answers a request through the mounted routes without a network
-(the full path, context path included), e.g. the entries of a bulk request.
+`httpServer.dispatch(request, { maxBytes })` answers a request through the mounted routes without a
+network (the full path, context path included), e.g. the entries of a bulk request. A stream answer
+(a download, an export, NDJSON) is read to its end, within `requestTimeoutMs`, and within `maxBytes`
+when given: it is measured while it is read and stopped at the chunk that passes it, answering 507
+`leyyo.http.StreamBufferTooLargeError` without reading the rest (server-t450, server-t451);
+`bufferReply(reply, { timeoutMs, maxBytes })` does the same for a provider. An answer without a
+stream is left as it is.
 
 **Deprecated routes.** A route whose handler method or controller class carries `@Deprecated` of
 `@leyyo/core` (the README of `@leyyo/core`, "Deprecating an API") says so in every answer: the

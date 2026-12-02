@@ -4,6 +4,7 @@ import { DeveloperError, logger } from '@leyyo/core';
 import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
 import { StreamBufferTimeoutError } from './errors/stream-buffer-timeout.error.ts';
+import { StreamBufferTooLargeError } from './errors/stream-buffer-too-large.error.ts';
 import type { HttpReply } from './provider.ts';
 
 const log = logger.named('leyyo.http.ReplyStream');
@@ -455,13 +456,21 @@ export interface BufferLimits {
    * `StreamBufferTimeoutError` (504). Without it, or `0`, the stream is read to its end.
    */
   readonly timeoutMs?: number;
+  /**
+   * The most bytes the stream may take; past them it is stopped and the answer is
+   * `StreamBufferTooLargeError` (507), so a download or an export is never read into memory whole
+   * for a caller that refuses it anyway (a bulk entry). Without it the stream takes what it gives.
+   * An answer without a stream is left as it is: its body is in memory already.
+   */
+  readonly maxBytes?: number;
 }
 
 /**
  * A stream read to its end as one text answer, for platforms that cannot send an answer in parts
- * (function platforms, `dispatch`); a failing NDJSON stream answers its error instead, and one
- * that does not end within `limits.timeoutMs` (an endless event stream) is stopped and answers
- * `StreamBufferTimeoutError`.
+ * (function platforms, `dispatch`); a failing NDJSON stream answers its error instead, one that
+ * does not end within `limits.timeoutMs` (an endless event stream) is stopped and answers
+ * `StreamBufferTimeoutError`, and one that passes `limits.maxBytes` is stopped and answers
+ * `StreamBufferTooLargeError`.
  */
 export async function bufferReply(reply: HttpReply, limits: BufferLimits = {}): Promise<HttpReply> {
   if (reply.stream === undefined) {
@@ -469,6 +478,8 @@ export async function bufferReply(reply: HttpReply, limits: BufferLimits = {}): 
   }
   const parts: Uint8Array[] = [];
   const timeoutMs = limits.timeoutMs ?? 0;
+  const maxBytes = limits.maxBytes ?? Number.POSITIVE_INFINITY;
+  let size = 0;
   const iterator = reply.stream.chunks[Symbol.asyncIterator]();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late =
@@ -493,7 +504,14 @@ export async function bufferReply(reply: HttpReply, limits: BufferLimits = {}): 
         break;
       }
       const chunk = step.value;
-      parts.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+      const part = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      size += part.byteLength;
+      if (size > maxBytes) {
+        // Measured while it is read: the parts read so far are dropped, the rest is never read.
+        void Promise.resolve(iterator.return?.()).catch(() => undefined);
+        return errorReply(new StreamBufferTooLargeError({ maxBytes }));
+      }
+      parts.push(part);
     }
   } catch (e) {
     return errorReply(e);

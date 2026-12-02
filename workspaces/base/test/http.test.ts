@@ -63,6 +63,7 @@ import {
 } from '@leyyo/common-http';
 import {
   BodyTooLargeError,
+  bufferReply,
   byteStream,
   Controller,
   Download,
@@ -1604,6 +1605,54 @@ describe('event streams', () => {
     const reply = await memory.inject({ method: 'GET', path: '/feeds/endless' });
     assert.equal(reply.status, 504);
     testMatch.like(reply.body, { name: 'leyyo.http.StreamBufferTimeoutError' });
+    assert.ok(performance.now() - startedAt < 2_000);
+  });
+
+  test('[server-t450] bufferReply stops a stream at maxBytes, never reading the rest; under it the answer is whole', async () => {
+    let made = 0;
+    const export1Mb = async function* (): AsyncIterable<Uint8Array> {
+      for (let index = 0; index < 1024; index++) {
+        made++;
+        yield await Promise.resolve(new Uint8Array(1024));
+      }
+    };
+    const reply = (): HttpReply => ({
+      status: 200,
+      headers: {},
+      body: undefined,
+      stream: { format: 'bytes', contentType: 'text/csv', chunks: export1Mb() },
+    });
+    // The abuse case: a 1 MiB export where only 4 KiB may be taken.
+    const refused = await bufferReply(reply(), { maxBytes: 4096 });
+    assert.equal(refused.status, 507);
+    testMatch.like(refused.body, {
+      name: 'leyyo.http.StreamBufferTooLargeError',
+      params: { maxBytes: 4096 },
+    });
+    assert.equal(made, 5, 'the stream is read only up to the chunk that passed the limit');
+    made = 0;
+    const whole = await bufferReply(reply(), { maxBytes: 1024 * 1024 });
+    assert.equal(whole.status, 200);
+    assert.equal((whole.body as Uint8Array).byteLength, 1024 * 1024);
+    assert.equal(made, 1024);
+  });
+
+  test('[server-t451] dispatch passes maxBytes to the stream of the route it answers', async () => {
+    MemoryHttpProvider.create().http({ requestTimeoutMs: 5_000 }).attach();
+    httpServer.mount({ controllers: [FeedController] });
+    const request = {
+      method: 'GET' as const,
+      path: '/feeds/endless',
+      query: {},
+      headers: {},
+      body: undefined,
+      files: {},
+    };
+    const startedAt = performance.now();
+    // An endless stream is stopped at the bytes, long before the request timeout.
+    const reply = await httpServer.dispatch(request, { maxBytes: 200 });
+    assert.equal(reply.status, 507);
+    testMatch.like(reply.body, { name: 'leyyo.http.StreamBufferTooLargeError' });
     assert.ok(performance.now() - startedAt < 2_000);
   });
 

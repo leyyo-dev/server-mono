@@ -89,6 +89,7 @@ import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import {
   bufferReply,
+  type BufferLimits,
   byteStream,
   encodeStream,
   isItemStreamType,
@@ -378,9 +379,11 @@ export interface HttpServer {
    * Answers a request through the mounted routes without a network, with the same input
    * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
    * The path is full, context path included; a path parameter that is not valid percent-encoding
-   * answers 400. Used to run requests inside a request (bulk).
+   * answers 400. Used to run requests inside a request (bulk). A stream answer is read to its end
+   * within the server's `requestTimeoutMs`, and within `limits.maxBytes` when given (past them
+   * `StreamBufferTooLargeError`, 507, without reading the rest).
    */
-  dispatch(request: FunctionRequest): Promise<HttpReply>;
+  dispatch(request: FunctionRequest, limits?: Pick<BufferLimits, 'maxBytes'>): Promise<HttpReply>;
   /**
    * Stops taking requests and waits for the running ones; a start still under way is waited for
    * first, so the server it opens is closed too. `options.timeoutMs` is the time the caller gives
@@ -948,7 +951,10 @@ class HttpServerImpl implements HttpServer {
     return listening;
   }
 
-  dispatch(request: FunctionRequest): Promise<HttpReply> {
+  dispatch(
+    request: FunctionRequest,
+    limits: Pick<BufferLimits, 'maxBytes'> = {},
+  ): Promise<HttpReply> {
     let found: RouteMatch | undefined;
     try {
       found = this._router.match(request.method, request.path);
@@ -962,7 +968,9 @@ class HttpServerImpl implements HttpServer {
     }
     return found.route
       .handle({ ...request, method: found.route.method, params: found.params })
-      .then((r) => bufferReply(r, { timeoutMs: this._provider?.requestTimeoutMs ?? 300_000 }));
+      .then((r) =>
+        bufferReply(r, { ...limits, timeoutMs: this._provider?.requestTimeoutMs ?? 300_000 }),
+      );
   }
 
   async close(options?: HttpCloseOptions): Promise<void> {
