@@ -95,7 +95,11 @@ import {
   requestTarget,
   replyFinisher,
   replyPayload,
+  MULTIPART_FILES_LIMIT,
+  TooManyFilesError,
   TooManyPartsError,
+  UnexpectedUploadError,
+  UPLOAD_FILE_PREFIX,
   UploadTooLargeError,
   type HttpProviderRoute,
   type HttpReply,
@@ -2325,6 +2329,134 @@ describe('multipart limits', () => {
     await assert.rejects(
       readBody(cut, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
       InvalidBodyError,
+    );
+  });
+
+  test("[server-t492] a file past the maxSizeBytes of its field stops an endless form at once, with the field's limit", async () => {
+    const source = { isStopped: false };
+    async function* endless(): AsyncIterable<Uint8Array> {
+      try {
+        yield Buffer.from(HEAD);
+        for (;;) {
+          await Promise.resolve();
+          yield Buffer.alloc(1024, 'x');
+        }
+      } finally {
+        source.isStopped = true;
+      }
+    }
+    const uploadFields = new Map([['f', { field: 'photo', maxSizeBytes: 10 }]]);
+    await assert.rejects(
+      readBody(endless(), MULTIPART, {
+        bodyLimitBytes: 200,
+        uploadLimitBytes: 1_000_000_000,
+        uploadFields,
+      }),
+      (e: unknown) => {
+        assert.ok(e instanceof UploadTooLargeError);
+        testMatch.like(e.params, { field: 'photo', maxSizeBytes: 10 });
+        return true;
+      },
+    );
+    await vi.waitFor(
+      () => {
+        assert.equal(source.isStopped, true);
+      },
+      { timeout: 250, interval: 5 },
+    );
+    const fits = await readBody(
+      new TextEncoder().encode(`${HEAD}0123456789\r\n--b--\r\n`),
+      MULTIPART,
+      { bodyLimitBytes: 200, uploadLimitBytes: 1000, uploadFields },
+    );
+    assert.equal(fits.files['f']?.[0]?.size, 10);
+  });
+
+  test('[server-t493] a file of a field the route does not declare is refused before any of it is kept', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leyyo-unexpected-'));
+    onTestFinished(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const text =
+      `--b\r\nContent-Disposition: form-data; name="photo"; filename="a.png"\r\n` +
+      'Content-Type: image/png\r\n\r\npng\r\n' +
+      `--b\r\nContent-Disposition: form-data; name="other"; filename="b.bin"\r\n` +
+      'Content-Type: application/octet-stream\r\n\r\nxyz\r\n--b--\r\n';
+    const limits = {
+      bodyLimitBytes: 200,
+      uploadLimitBytes: 1000,
+      uploads: { storage: 'temp' as const, dir },
+    };
+    await assert.rejects(
+      readBody(new TextEncoder().encode(text), MULTIPART, {
+        ...limits,
+        uploadFields: new Map([['photo', { field: 'photo' }]]),
+      }),
+      (e: unknown) => {
+        assert.ok(e instanceof UnexpectedUploadError);
+        testMatch.like(e.params, { field: 'other' });
+        return true;
+      },
+    );
+    // A route that takes no files at all refuses the first one.
+    await assert.rejects(
+      readBody(new TextEncoder().encode(text), MULTIPART, { ...limits, uploadFields: new Map() }),
+      UnexpectedUploadError,
+    );
+    await vi.waitFor(() => {
+      assert.deepEqual(
+        fs.readdirSync(dir).filter((n) => n.startsWith(UPLOAD_FILE_PREFIX)),
+        [],
+      );
+    });
+    // Without the route's fields (a route a package adds), any field is taken.
+    const read = await readBody(new TextEncoder().encode(text), MULTIPART, {
+      bodyLimitBytes: 200,
+      uploadLimitBytes: 1000,
+    });
+    assert.deepEqual(Object.keys(read.files), ['photo', 'other']);
+  });
+
+  test('[server-t498] a part with an empty name is a field like any other, never a failed read', async () => {
+    const text =
+      `--b\r\nContent-Disposition: form-data; name=""\r\n\r\nvalue\r\n` +
+      `--b\r\nContent-Disposition: form-data; name="note"\r\n\r\nhi\r\n--b--\r\n`;
+    const read = await readBody(new TextEncoder().encode(text), MULTIPART, {
+      bodyLimitBytes: 200,
+      uploadLimitBytes: 1000,
+    });
+    testMatch.like(read.body, { note: 'hi' });
+    const file =
+      `--b\r\nContent-Disposition: form-data; name=""; filename="a.png"\r\n` +
+      'Content-Type: image/png\r\n\r\npng\r\n--b--\r\n';
+    await assert.rejects(
+      readBody(new TextEncoder().encode(file), MULTIPART, {
+        bodyLimitBytes: 200,
+        uploadLimitBytes: 1000,
+        uploadFields: new Map([['photo', { field: 'photo' }]]),
+      }),
+      UnexpectedUploadError,
+    );
+  });
+
+  test('[server-t494] a form with more files than MULTIPART_FILES_LIMIT is refused, far below the parts limit', async () => {
+    const formWith = (count: number): FormData => {
+      const form = new FormData();
+      for (let index = 0; index < count; index++) {
+        form.append('f', new Blob([]), 'e.bin');
+      }
+      return form;
+    };
+    const limits = { bodyLimitBytes: 1_000_000, uploadLimitBytes: 10_000_000 };
+    const fits = await readBody(...(await formOf(formWith(MULTIPART_FILES_LIMIT))), limits);
+    assert.equal(fits.files['f']?.length, MULTIPART_FILES_LIMIT);
+    await assert.rejects(
+      readBody(...(await formOf(formWith(MULTIPART_FILES_LIMIT + 1))), limits),
+      (e: unknown) => {
+        assert.ok(e instanceof TooManyFilesError);
+        testMatch.like(e.params, { limit: MULTIPART_FILES_LIMIT });
+        return true;
+      },
     );
   });
 });

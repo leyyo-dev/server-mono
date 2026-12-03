@@ -5,7 +5,6 @@ import {
   HttpFunctionProvider,
   HttpServerSetup,
   parseQuery,
-  readBody,
   replyPayload,
   startFunction,
   type HttpReply,
@@ -147,8 +146,6 @@ export class FetchProvider extends HttpFunctionProvider {
   private async _answer(request: Request, env: unknown, signal: AbortSignal): Promise<HttpReply> {
     const headers = Object.fromEntries(request.headers);
     try {
-      // Read as a stream, so the limits stop a large body as it comes, never after it was read.
-      const read = await readBody(request.body ?? new Uint8Array(), headers, this);
       const url = new URL(request.url);
       const peer = this._peerOf?.(request, env);
       return await this.dispatch({
@@ -156,9 +153,9 @@ export class FetchProvider extends HttpFunctionProvider {
         path: url.pathname,
         query: parseQuery(url.search),
         headers,
-        body: read.body,
-        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
-        files: read.files,
+        // Read as a stream once the route is known, so the route's limits stop a large body as
+        // it comes, never after it was read (server-490).
+        bodySource: request.body ?? new Uint8Array(),
         ...(peer === undefined ? {} : { peer, ip: peer }),
         signal,
       });

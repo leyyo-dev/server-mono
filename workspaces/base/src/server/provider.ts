@@ -27,7 +27,7 @@ import {
 } from '@leyyo/common-http';
 import { MAX_TIMER_MS, ServerConfig } from '../config/server.config.ts';
 import { accessLog } from './access-log.ts';
-import type { BodyLimits } from './body.ts';
+import type { BodyLimits, UploadField } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
 import { reservedPath } from './reserved-path.ts';
@@ -164,6 +164,13 @@ export interface HttpProviderRoute {
    * such as a GraphQL endpoint with uploads) takes files.
    */
   readonly acceptsUploads?: boolean;
+  /**
+   * The file fields of the route's forms (`@Upload`), by form field, each with its largest file
+   * (server-490): the form reader refuses a file of another field before it keeps any of it and
+   * stops a file past its size as it comes. Unset: a file of any field is taken within
+   * `uploadLimitBytes` (a route a package adds, a lazy controller not loaded yet).
+   */
+  readonly uploadFields?: ReadonlyMap<string, UploadField> | undefined;
   /**
    * Whether the route answers server-sent events (`@EventStream`): a platform that cannot send an
    * answer in parts warns of it at mount. Unset: no.
@@ -497,7 +504,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * The limits of the body of a request to `route`: a route that takes no files
-   * (`acceptsUploads: false`) reads a multipart form within `bodyLimitBytes` too.
+   * (`acceptsUploads: false`) reads a multipart form within `bodyLimitBytes` too, and the form
+   * reader knows the route's file fields (`uploadFields`).
    */
   protected bodyLimitsOf(route?: HttpProviderRoute): BodyLimits {
     const storage = route?.uploadStorage ?? 'memory';
@@ -507,6 +515,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         route?.acceptsUploads === false ? this.bodyLimitBytes : this.uploadLimitBytes,
       // The files go to their storage as they are read (server-375).
       ...(storage === 'memory' ? {} : { uploads: { storage, dir: this.uploadTempDir } }),
+      // Read only by a multipart form: the route works them out from its versions.
+      get uploadFields(): ReadonlyMap<string, UploadField> | undefined {
+        return route?.uploadFields;
+      },
     };
   }
 

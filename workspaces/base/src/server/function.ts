@@ -1,4 +1,5 @@
-import { backgroundWork, developerWarnings, lifecycle, logger } from '@leyyo/core';
+import { BaseError, backgroundWork, developerWarnings, lifecycle, logger } from '@leyyo/core';
+import { type BodySource, readBody } from './body.ts';
 import { errorReply } from './errors.ts';
 import { nodeRuntime } from './node-runtime.ts';
 import {
@@ -17,6 +18,17 @@ const log = logger.named('leyyo.http.HttpFunctionProvider');
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
 export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };
+
+/**
+ * A request a function platform hands over with its body not read yet (server-490): `dispatch`
+ * reads `bodySource` once the route is known, within the route's limits (`bodyLimitsOf`: its
+ * upload fields, the size of each file), as a listening server does; a request no route takes is
+ * answered without reading it.
+ */
+export type UnreadFunctionRequest = Omit<FunctionRequest, 'body' | 'rawBody' | 'files'> & {
+  /** The body as the platform gave it: whole, or as a stream. */
+  readonly bodySource: BodySource;
+};
 
 /**
  * Base of the HTTP servers of function platforms (AWS Lambda, Azure Functions, ...) and of the
@@ -107,9 +119,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   /**
    * Answers one request through the routes, with the security and CORS headers; a preflight
    * when CORS is on; a static file (`httpStatic`) or 404 when no route matches; 400 for a path
-   * parameter that is not valid percent-encoding and for a path `requestTarget` refuses.
+   * parameter that is not valid percent-encoding and for a path `requestTarget` refuses. The body
+   * of an `UnreadFunctionRequest` is read once the route is known, so its form is read within the
+   * route's limits; a body that cannot be read is answered with its error (413, 400).
    */
-  async dispatch(request: FunctionRequest): Promise<HttpReply> {
+  async dispatch(request: FunctionRequest | UnreadFunctionRequest): Promise<HttpReply> {
     const preflight = this.preflight(request.method, request.headers);
     if (preflight !== undefined) {
       return preflight;
@@ -143,9 +157,18 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
             : unmatched,
       );
     }
+    let read: FunctionRequest;
+    try {
+      read = await this._readOf(request, found.route);
+    } catch (e) {
+      return withoutBody(
+        request.method,
+        this.finish(errorReply(BaseError.cast(e)), request.headers['origin']),
+      );
+    }
     const reply = await found.route
       .handle({
-        ...request,
+        ...read,
         method: found.route.method,
         params: found.params,
         ...(faas === undefined ? {} : { faas }),
@@ -159,6 +182,24 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
             : r,
       );
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
+  }
+
+  /** The request with its body read within the limits of `route`, when it is not read yet. */
+  private async _readOf(
+    request: FunctionRequest | UnreadFunctionRequest,
+    route: HttpProviderRoute,
+  ): Promise<FunctionRequest> {
+    if (!('bodySource' in request)) {
+      return request;
+    }
+    const { bodySource, ...rest } = request;
+    const read = await readBody(bodySource, rest.headers, this.bodyLimitsOf(route));
+    return {
+      ...rest,
+      body: read.body,
+      ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+      files: read.files,
+    };
   }
 }
 

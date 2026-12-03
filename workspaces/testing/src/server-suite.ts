@@ -760,6 +760,13 @@ class SpilledFilesDto {
   large!: HttpFile;
 }
 
+/** A form with one file of at most 16 bytes. */
+class LimitedFileDto {
+  @Upload({ maxSizeBytes: 16 })
+  @Field('leyyo.http.HttpFile')
+  file!: HttpFile;
+}
+
 /** What a file of an upload route looks like to its handler. */
 async function seenFile(file: UploadedFile): Promise<Record<string, unknown>> {
   let streamed = '';
@@ -789,6 +796,13 @@ class SuiteUploadController {
       await file.moveTo(input.keepAs);
     }
     return { ...seen, kept: file.path };
+  }
+
+  @Post('/limited')
+  @Input(LimitedFileDto)
+  @Output('unknown')
+  limited(input: LimitedFileDto): Record<string, unknown> {
+    return { size: input.file.size };
   }
 
   @Post('/spill')
@@ -1200,14 +1214,46 @@ export function serverSuite(
     });
 
     test(`[server-t382] a form refused past uploadLimitBytes leaves no temp file`, async () => {
-      const res = await postForm('/uploads/temp', [
-        ['file', 'x'.repeat(3000)],
-        ['other', 'y'.repeat(3000)],
+      const res = await postForm('/uploads/spill', [
+        ['small', 'x'.repeat(3000)],
+        ['large', 'y'.repeat(3000)],
       ]);
       assert.equal(res.status, 413);
       await vi.waitFor(() => {
         testMatch.same(leftUploads(), []);
       });
+    });
+
+    test(`[server-t496] a file past the maxSizeBytes of its field is refused as it is read, with the field's limit, and leaves no temp file`, async () => {
+      const fits = await postForm('/uploads/limited', [['file', '0123456789abcdef']]);
+      assert.equal(fits.status, 201);
+      testMatch.same(await fits.json(), { size: 16 });
+      // Larger than uploadLimitBytes too: the field's limit stops the read first.
+      const large = await postForm('/uploads/limited', [['file', 'x'.repeat(5000)]]);
+      assert.equal(large.status, 413);
+      testMatch.like(await large.json(), {
+        name: 'leyyo.http.UploadTooLargeError',
+        params: { field: 'file', maxSizeBytes: 16 },
+      });
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+    });
+
+    test(`[server-t497] a file in a field the route does not declare is refused with 400 and never stored`, async () => {
+      const res = await postForm('/uploads/temp', [
+        ['file', 'kept'],
+        ['other', 'never stored'],
+      ]);
+      assert.equal(res.status, 400);
+      testMatch.like(await res.json(), {
+        name: 'leyyo.http.UnexpectedUploadError',
+        params: { field: 'other' },
+      });
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+      assert.equal((await postForm('/uploads/temp', [['file', 'kept']])).status, 201);
     });
 
     test(`[server-t88] answers text as it is when the handler sets its media type`, async () => {
@@ -1803,37 +1849,43 @@ export function serverSuite(
     });
 
     test(`[server-t112] the files of a multipart form together count against uploadLimitBytes`, async () => {
-      const form = new FormData();
-      form.append('caption', 'front');
-      form.append('image', new Blob(['png!'], { type: 'image/png' }), 'a.png');
-      for (let index = 0; index < 6; index++) {
-        form.append(`extra${String(index)}`, new Blob(['x'.repeat(1000)]), 'x.bin');
-      }
-      const large = await call('/orders/1/avatar', { method: 'POST', body: form });
+      const large = await postForm('/uploads/spill', [
+        ['small', 'x'.repeat(2500)],
+        ['large', 'y'.repeat(2500)],
+      ]);
       assert.equal(large.status, 413);
-      testMatch.like(await large.json(), { name: 'leyyo.http.UploadTooLargeError' });
+      testMatch.like(await large.json(), {
+        name: 'leyyo.http.UploadTooLargeError',
+        params: { maxSizeBytes: 4096 },
+      });
       assert.equal((await call('/orders/7')).status, 200);
     });
 
-    test(`[server-t113] a multipart form with more parts than the limit answers 413`, async () => {
+    test(`[server-t113] a multipart form with more files than the limit answers 413`, async () => {
+      // The files limit (100) comes far below the parts limit (1000), which only fields reach.
       const form = new FormData();
       for (let index = 0; index < 1001; index++) {
-        form.append('f', new Blob([]), 'e.bin');
+        form.append('small', new Blob([]), 'e.bin');
       }
-      const many = await call('/orders/1/avatar', { method: 'POST', body: form });
+      const many = await call('/uploads/spill', { method: 'POST', body: form });
       assert.equal(many.status, 413);
-      testMatch.like(await many.json(), { name: 'leyyo.http.TooManyPartsError' });
+      testMatch.like(await many.json(), {
+        name: 'leyyo.http.TooManyFilesError',
+        params: { limit: 100 },
+      });
     });
 
     test(`[server-t114] a route without uploads takes a multipart form within bodyLimitBytes only`, async () => {
-      if (send !== undefined) {
-        // A function platform hands the whole body over before the route is known.
-        return;
-      }
+      // A function platform reads the body once the route is known too (server-490).
       const form = new FormData();
       form.append('text', 'hi');
       form.append('file', new Blob(['x'.repeat(1000)]), 'x.bin');
-      const large = await call('/orders/4/notes', { method: 'POST', body: form });
+      const withFile = await call('/orders/4/notes', { method: 'POST', body: form });
+      assert.equal(withFile.status, 400);
+      testMatch.like(await withFile.json(), { name: 'leyyo.http.UnexpectedUploadError' });
+      const long = new FormData();
+      long.append('text', 'x'.repeat(1000));
+      const large = await call('/orders/4/notes', { method: 'POST', body: long });
       assert.equal(large.status, 413);
       const small = new FormData();
       small.append('text', 'hi');

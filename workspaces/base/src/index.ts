@@ -6,6 +6,7 @@ import './guard.ts';
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
   BODY_DRAIN_LIMIT_BYTES,
+  MULTIPART_FILES_LIMIT,
   MULTIPART_PARTS_LIMIT,
   MultipartForm,
   parseForm,
@@ -13,12 +14,18 @@ export {
   type BodyLimits,
   type BodySource,
   type ReadBody,
+  type UploadField,
 } from './server/body.ts';
 export type { CorsOptions, RequestHeaders } from './server/cors.ts';
 export type { SecurityHeadersOptions } from './server/security-headers.ts';
 export { faasCall, type FaasCallFields } from './server/faas-call.ctx.ts';
 export { httpCall, type HttpCallFields } from './server/http-call.ctx.ts';
-export { HttpFunctionProvider, startFunction, type FunctionRequest } from './server/function.ts';
+export {
+  HttpFunctionProvider,
+  startFunction,
+  type FunctionRequest,
+  type UnreadFunctionRequest,
+} from './server/function.ts';
 export { compareRoutePaths, HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
 export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
@@ -64,7 +71,9 @@ export { ClientGoneError } from './server/errors/client-gone.error.ts';
 export { InvalidBodyError } from './server/errors/invalid-body.error.ts';
 export { InvalidPathError } from './server/errors/invalid-path.error.ts';
 export { RouteNotFoundError } from './server/errors/route-not-found.error.ts';
+export { TooManyFilesError } from './server/errors/too-many-files.error.ts';
 export { TooManyPartsError } from './server/errors/too-many-parts.error.ts';
+export { UnexpectedUploadError } from './server/errors/unexpected-upload.error.ts';
 export { UploadTooLargeError } from './server/errors/upload-too-large.error.ts';
 export { UploadTypeError } from './server/errors/upload-type.error.ts';
 export {

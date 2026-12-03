@@ -13,7 +13,6 @@ import {
   InvalidPathError,
   parseQuery,
   platformPeer,
-  readBody,
   startFunction,
   replyPayload,
   type HttpReply,
@@ -310,7 +309,6 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
       event.isBase64Encoded === true ? Buffer.from(raw, 'base64') : Buffer.from(raw, 'utf8');
     let reply: HttpReply;
     try {
-      const read = await readBody(new Uint8Array(bytes), headers, this);
       const http = isHttpEvent(event) ? event.requestContext.http : undefined;
       const ip =
         http?.sourceIp ??
@@ -327,9 +325,8 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         path: isHttpEvent(event) ? event.rawPath : event.path,
         query: queryOf(event),
         headers,
-        body: read.body,
-        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
-        files: read.files,
+        // Read once the route is known, within its limits (server-490).
+        bodySource: new Uint8Array(bytes),
         ...(ip === undefined ? {} : { ip }),
         ...(peer === undefined ? {} : { peer }),
         faas: requestId === undefined ? {} : { invocationId: requestId },

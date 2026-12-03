@@ -13,7 +13,6 @@ import {
   HttpServerSetup,
   parseQuery,
   platformPeer,
-  readBody,
   replyPayload,
   startFunction,
   type HttpReply,
@@ -175,8 +174,6 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     }
     let reply: HttpReply;
     try {
-      // Read as a stream, so the limits stop a large body as it comes, never after it was read.
-      const read = await readBody(this._bodyOf(request), headers, this);
       // Azure hands over no socket; its front end appends the address it saw (with a port).
       const peer = platformPeer.lastForwarded(headers);
       reply = await this.dispatch({
@@ -184,9 +181,9 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
         path: `/${request.params[PATH_PARAM] ?? ''}`,
         query: parseQuery(new URL(request.url).search),
         headers,
-        body: read.body,
-        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
-        files: read.files,
+        // Read as a stream once the route is known, so the route's limits stop a large body as
+        // it comes, never after it was read (server-490).
+        bodySource: this._bodyOf(request),
         ...(peer === undefined ? {} : { peer }),
         faas: invocationId === undefined ? {} : { invocationId },
       });

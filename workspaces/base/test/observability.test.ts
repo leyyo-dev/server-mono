@@ -21,6 +21,8 @@ import {
   httpServer,
   httpServerMetrics,
   type MemoryHttpProvider,
+  readBody,
+  UnexpectedUploadError,
 } from '@leyyo/server';
 import { memoryServer } from './fixtures.ts';
 
@@ -202,5 +204,34 @@ describe('a request no route takes', () => {
     assert.equal(line.fields['status'], 404);
     assert.equal(line.fields['path'], '/orders-api/nothing');
     assert.equal('route' in line.fields, false);
+  });
+});
+
+describe('a refused upload', () => {
+  test('[server-t495] a file of a field the route does not declare is logged at debug with its field', async () => {
+    const out: string[] = [];
+    ArrayWriterProvider.create(out).attach();
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', LOG_LEVEL: 'debug' }, 'env')],
+    });
+    const text =
+      '--b\r\nContent-Disposition: form-data; name="other"; filename="b.bin"\r\n' +
+      'Content-Type: application/octet-stream\r\n\r\nxyz\r\n--b--\r\n';
+    await assert.rejects(
+      readBody(
+        new TextEncoder().encode(text),
+        { 'content-type': 'multipart/form-data; boundary=b' },
+        {
+          bodyLimitBytes: 200,
+          uploadLimitBytes: 1000,
+          uploadFields: new Map([['photo', { field: 'photo' }]]),
+        },
+      ),
+      UnexpectedUploadError,
+    );
+    const line = out
+      .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
+      .find((l) => l.message === 'a file in a field the route does not declare is refused');
+    testMatch.like(line?.fields, { field: 'other', declared: ['photo'] });
   });
 });

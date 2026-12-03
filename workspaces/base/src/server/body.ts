@@ -1,10 +1,12 @@
 import { Readable } from 'node:stream';
 import type { Busboy, BusboyConfig } from 'busboy';
-import { BaseError } from '@leyyo/core';
+import { BaseError, logger } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
+import { TooManyFilesError } from './errors/too-many-files.error.ts';
 import { TooManyPartsError } from './errors/too-many-parts.error.ts';
+import { UnexpectedUploadError } from './errors/unexpected-upload.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
 import { LazyModule } from './lazy-module.ts';
 import { type UploadedFile, type UploadPlacement, UploadSpool } from './upload-files.ts';
@@ -20,6 +22,14 @@ export interface ReadBody {
   readonly raw?: Uint8Array;
 }
 
+/** A file field a route declares (`@Upload`), as the form reader checks it while it reads. */
+export interface UploadField {
+  /** The field of the input DTO, for the error (`UploadTooLargeError`). */
+  readonly field: string;
+  /** The largest file the field takes; unset: any within `uploadLimitBytes`. */
+  readonly maxSizeBytes?: number;
+}
+
 /** Limits of `readBody`. */
 export interface BodyLimits {
   /** The largest JSON (or other) body; also the fields of a multipart form together. */
@@ -31,6 +41,14 @@ export interface BodyLimits {
    * temp files as its `storage` says. The limits run on the stream either way.
    */
   readonly uploads?: UploadPlacement;
+  /**
+   * The file fields the route declares, by the name of the form field (server-490): a file of
+   * another field is refused (`UnexpectedUploadError`) before any of it is kept, and a file past
+   * its field's `maxSizeBytes` stops the read as it comes (`UploadTooLargeError`). Unset: a file
+   * of any field is taken within `uploadLimitBytes` (a route a package adds, a lazy controller
+   * not loaded yet).
+   */
+  readonly uploadFields?: ReadonlyMap<string, UploadField> | undefined;
 }
 
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
@@ -129,11 +147,25 @@ function isTextType(type: string): boolean {
 /** The most parts (fields and files) of a multipart form, and the most fields among them. */
 export const MULTIPART_PARTS_LIMIT = 1000;
 
+/** The most files of a multipart form (server-490), well below `MULTIPART_PARTS_LIMIT`. */
+export const MULTIPART_FILES_LIMIT = 100;
+
+const log = logger.named('leyyo.http.MultipartForm');
+
 /**
  * Adds a value of a form field to `fields`; a repeated field becomes a list. The value is always
  * an own property, so a field named `__proto__`, `constructor` or `toString` never reaches (or
  * replaces) the prototype of the body.
  */
+/**
+ * The name of a part: busboy passes `undefined` for `name=""` despite its types, which would make
+ * the byte count throw (a 500); an empty name is a field like any other, so a file under it is
+ * refused as undeclared and a value under it is ignored by the input.
+ */
+function partName(name: string | undefined): string {
+  return name ?? '';
+}
+
 function addField(fields: Record<string, unknown>, name: string, value: unknown): void {
   const known = Object.hasOwn(fields, name) ? fields[name] : undefined;
   Object.defineProperty(fields, name, {
@@ -161,6 +193,11 @@ export class MultipartForm {
   private readonly _limits: BodyLimits;
   private _totalBytes = 0;
   private _fieldBytes = 0;
+  private _fileCount = 0;
+  /** The bytes of the file being read; the parts of a form come one after the other. */
+  private _fileBytes = 0;
+  /** The declared field of the file being read; `undefined` without declared fields. */
+  private _fileField: UploadField | undefined;
 
   /** A form read within `limits`. */
   constructor(limits: BodyLimits) {
@@ -195,26 +232,73 @@ export class MultipartForm {
   }
 
   /**
-   * Counts a chunk of a file as it is read, before it is kept.
+   * Starts a file of the form, before any of it is kept: counts it and checks its field against
+   * the route's file fields (`BodyLimits.uploadFields`). A file of a field the route does not
+   * declare is logged (debug) and refused.
+   * @param field - The name of its form field.
+   * @throws {TooManyFilesError} 413 past `MULTIPART_FILES_LIMIT` files.
+   * @throws {UnexpectedUploadError} 400 for a field the route does not declare.
+   */
+  startFile(field: string): void {
+    this._fileCount += 1;
+    if (this._fileCount > MULTIPART_FILES_LIMIT) {
+      throw new TooManyFilesError({ limit: MULTIPART_FILES_LIMIT });
+    }
+    const declared = this._limits.uploadFields;
+    this._fileBytes = 0;
+    this._fileField = declared === undefined ? undefined : this._declaredOf(declared, field);
+  }
+
+  /**
+   * Counts a chunk of the file being read (`startFile`), before it is kept.
    * @param field - The field of the file, for the error.
    * @param bytes - The size of the chunk.
-   * @throws {UploadTooLargeError} 413 past `uploadLimitBytes`.
+   * @throws {UploadTooLargeError} 413 past the field's `maxSizeBytes` or `uploadLimitBytes`.
    */
   countFile(field: string, bytes: number): void {
     this._totalBytes += bytes;
+    this._fileBytes += bytes;
+    const maxSizeBytes = this._fileField?.maxSizeBytes;
+    if (this._fileField !== undefined && maxSizeBytes !== undefined) {
+      if (this._fileBytes > maxSizeBytes) {
+        throw new UploadTooLargeError({ field: this._fileField.field, maxSizeBytes });
+      }
+    }
     if (this._totalBytes > this._limits.uploadLimitBytes) {
-      throw this.tooLarge(field);
+      throw new UploadTooLargeError({ field, maxSizeBytes: this._limits.uploadLimitBytes });
     }
   }
 
-  /** The error of a file past `uploadLimitBytes` (the parser's own limit of a file too). */
+  /**
+   * The error of the file being read past the parser's own limit of a file (`uploadLimitBytes`):
+   * with the limit of its field when that is the smaller one, as `countFile` would have thrown.
+   */
   tooLarge(field: string): UploadTooLargeError {
-    return new UploadTooLargeError({ field, maxSizeBytes: this._limits.uploadLimitBytes });
+    const { uploadLimitBytes } = this._limits;
+    const own = this._fileField;
+    if (own?.maxSizeBytes !== undefined && own.maxSizeBytes < uploadLimitBytes) {
+      return new UploadTooLargeError({ field: own.field, maxSizeBytes: own.maxSizeBytes });
+    }
+    return new UploadTooLargeError({ field, maxSizeBytes: uploadLimitBytes });
   }
 
   /** Adds a file read in full. */
   addFile(field: string, file: HttpFile): void {
     (this.files[field] ??= []).push(file);
+  }
+
+  /** The declared field of a file; refuses one the route does not declare. */
+  private _declaredOf(declared: ReadonlyMap<string, UploadField>, field: string): UploadField {
+    // A `Map` has no prototype to reach: `__proto__` is a name like any other.
+    const found = declared.get(field);
+    if (found === undefined) {
+      log.debug('a file in a field the route does not declare is refused', {
+        field,
+        declared: [...declared.keys()],
+      });
+      throw new UnexpectedUploadError({ field });
+    }
+    return found;
   }
 }
 
@@ -236,7 +320,10 @@ export function preloadMultipart(): void {
 /**
  * A multipart form: fields into the body (repeated ones as lists), files buffered into `File`s.
  * The fields together stay within `bodyLimitBytes`, fields and files together within
- * `uploadLimitBytes`, and the form has at most `MULTIPART_PARTS_LIMIT` parts. Once a limit is
+ * `uploadLimitBytes`, and the form has at most `MULTIPART_PARTS_LIMIT` parts and
+ * `MULTIPART_FILES_LIMIT` files. With the route's file fields (`uploadFields`), a file of another
+ * field is refused before any of it is kept, and a file stops the read once it passes its
+ * field's `maxSizeBytes`. Once a limit is
  * passed or the form is malformed, parsing stops and the rest of the body is read and dropped (at
  * most `BODY_DRAIN_LIMIT_BYTES`, then the source is destroyed) before the read is rejected, so
  * the client gets the 413 or 400 instead of a reset. A source that fails (a client gone
@@ -295,12 +382,25 @@ function readMultipart(
     };
     parser.on('field', (name, value, info) => {
       try {
-        form.addField(name, value, value, info.valueTruncated);
+        form.addField(partName(name), value, value, info.valueTruncated);
       } catch (e) {
         fail(BaseError.cast(e));
       }
     });
-    parser.on('file', (name, stream, info) => {
+    parser.on('file', (part, stream, info) => {
+      const name = partName(part);
+      if (isDone) {
+        stream.resume();
+        return;
+      }
+      try {
+        form.startFile(name);
+      } catch (e) {
+        // Refused before any of it is kept: no spool, nothing written.
+        stream.resume();
+        fail(BaseError.cast(e));
+        return;
+      }
       // A name the client left empty or made only of dots (`..`, which busboy's basename turns
       // into '') is no file name: the field's name stands in, so `moveTo(join(dir, file.name))`
       // never lands on a folder (nvl-t811).
@@ -379,13 +479,14 @@ function readMultipart(
  * Reads a request body for providers without a body parser of their own: JSON within
  * `bodyLimitBytes` (400 when it is not JSON), url-encoded forms within `bodyLimitBytes` (like a
  * query: repeated fields as lists), multipart forms within `uploadLimitBytes` (their fields within
- * `bodyLimitBytes`, at most `MULTIPART_PARTS_LIMIT` parts), text bodies
+ * `bodyLimitBytes`, at most `MULTIPART_PARTS_LIMIT` parts and `MULTIPART_FILES_LIMIT` files, only
+ * the files of `uploadFields` when given, each within its `maxSizeBytes`), text bodies
  * (`text/*`, XML) as text and any other body (a file: `application/octet-stream`, gRPC and
  * gRPC-Web) as bytes. A route that takes no files passes `bodyLimitBytes` as `uploadLimitBytes`
  * (`HttpServerProvider.bodyLimitsOf`).
  * Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413,
- * {TooManyPartsError} 413.
+ * {TooManyPartsError} 413, {TooManyFilesError} 413, {UnexpectedUploadError} 400.
  */
 export async function readBody(
   source: BodySource,

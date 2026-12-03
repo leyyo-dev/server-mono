@@ -2,7 +2,9 @@ import { afterAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import type * as AzureModule from '@azure/functions';
-import { lifecycle } from '@leyyo/core';
+import { lifecycle, Output } from '@leyyo/core';
+import { Post } from '@leyyo/common-http';
+import { Controller } from '@leyyo/server';
 import { AzureFunctionsProvider, azureFunctions } from '@leyyo/server-azure';
 import { defineEchoController } from '@leyyo/server/testing';
 
@@ -15,6 +17,16 @@ vi.mock('@azure/functions', async (original) => {
 
 // The fixture registers GET /echo?word=... when it is defined.
 const EchoController = defineEchoController();
+
+/** A route with a body: the body of a request is read once its route is known. */
+@Controller({ path: '/notes' })
+class NoteController {
+  @Post()
+  @Output('number')
+  create(): number {
+    return 1;
+  }
+}
 
 // The entry module of a function app: attach, then register.
 AzureFunctionsProvider.create().http({ contextPath: 'fn' }).attach();
@@ -42,6 +54,7 @@ describe('the Azure function', () => {
     testMatch.like(registered[0][1], { route: '{*path}', authLevel: 'anonymous' });
     assert.ok((registered[0][1]['methods'] as unknown[]).includes('OPTIONS'));
     assert.equal(EchoController.name, 'EchoController');
+    assert.equal(NoteController.name, 'NoteController');
   });
 
   test('[server-t79] starts the application on the first call only; the invocation id correlates', async () => {
@@ -69,9 +82,9 @@ describe('the Azure function', () => {
   test('[server-t80] a body over the limit is refused as it is read, never read whole first', async () => {
     const big = new azureFunctions.HttpRequest({
       method: 'POST',
-      url: 'https://app.azurewebsites.net/api/fn/echo',
+      url: 'https://app.azurewebsites.net/api/fn/notes',
       headers: { 'content-type': 'application/json' },
-      params: { path: 'fn/echo' },
+      params: { path: 'fn/notes' },
       body: { bytes: new Uint8Array(1_048_577) },
     });
     const arrayBuffer = vi.spyOn(big, 'arrayBuffer');

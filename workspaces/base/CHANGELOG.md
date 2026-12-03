@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.76 (2026-12-04)
+
+server: check upload fields while reading, refuse undeclared files, listen in @OnServe
+
 ## 2.0.75 (2026-12-04)
 
 Skip localizing every hidden error name, keep services from outside callers, document upload names

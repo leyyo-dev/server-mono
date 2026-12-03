@@ -33,6 +33,7 @@ import {
   MiddlewareDef,
   OnDrain,
   OnReady,
+  OnServe,
   pipeline,
   propagation,
   provider,
@@ -86,7 +87,7 @@ import { httpMaintenance } from './maintenance.ts';
 import { RouteMaintenanceError } from './errors/route-maintenance.error.ts';
 import { httpServerMetrics } from './metrics.ts';
 import { nestQuery, preloadNestQuery } from './nested-query.ts';
-import { preloadMultipart } from './body.ts';
+import { preloadMultipart, type UploadField } from './body.ts';
 import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
 import { isolatedCaller, type RecordedSecurity } from './isolated-caller.ts';
@@ -343,6 +344,53 @@ function acceptsUploadsOf(version: RouteVersion): boolean {
     ? !BODYLESS_METHODS.includes(version.method)
     : version.mounted.sources.some((f) => f.source === 'upload');
 }
+/**
+ * The file fields of a route's versions, by form field (server-490): a field several versions
+ * take has the largest of their `maxSizeBytes`, none when one of them has none. `undefined` (any
+ * field) while a lazy controller of a method with a body is not loaded, as its fields are not
+ * known yet, and for an input that is not a type with fields (`@RawInput`, `unknown`), whose
+ * handler reads the files of the request itself; the checks after the read (`checkUploads`) run
+ * either way.
+ */
+function uploadFieldsOf(
+  versions: readonly RouteVersion[],
+): ReadonlyMap<string, UploadField> | undefined {
+  const fields = new Map<string, UploadField>();
+  for (const version of versions) {
+    if (version.isolated !== undefined) {
+      // The files of a form cannot cross into a worker: it takes none.
+      continue;
+    }
+    if (version.mounted === undefined) {
+      if (BODYLESS_METHODS.includes(version.method)) {
+        continue;
+      }
+      return undefined;
+    }
+    if (version.mounted.inputKind !== 'fields') {
+      // Its input is the request or a value as it is: the handler reads the files itself.
+      return undefined;
+    }
+    for (const source of version.mounted.sources) {
+      if (source.source !== 'upload') {
+        continue;
+      }
+      const known = fields.get(source.key);
+      const maxSizeBytes =
+        known === undefined
+          ? source.maxSizeBytes
+          : known.maxSizeBytes === undefined || source.maxSizeBytes === undefined
+            ? undefined
+            : Math.max(known.maxSizeBytes, source.maxSizeBytes);
+      fields.set(source.key, {
+        field: known?.field ?? source.field,
+        ...(maxSizeBytes === undefined ? {} : { maxSizeBytes }),
+      });
+    }
+  }
+  return fields;
+}
+
 /**
  * The HTTP side of the application: at startup it finds the controllers, compiles their routes
  * once and hands them to the HTTP server provider; for each request it builds the handler's
@@ -733,6 +781,9 @@ class HttpServerImpl implements HttpServer {
       // controller tells once it is loaded.
       get acceptsUploads(): boolean {
         return versions.some((v) => acceptsUploadsOf(v));
+      },
+      get uploadFields(): ReadonlyMap<string, UploadField> | undefined {
+        return uploadFieldsOf(versions);
       },
       isEventStream: route.isEventStream,
       ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
@@ -2077,23 +2128,32 @@ testResets.register('leyyo.http-server.server', async () => {
 });
 
 /**
- * Puts the HTTP server into the lifecycle: routes are mounted and the server listens when the
- * application gets ready; it closes when the application drains.
+ * Puts the HTTP server into the lifecycle: routes are mounted when the application gets ready, the
+ * server listens once the start checks passed (`@OnServe`, common-1759), so no request arrives at
+ * an application whose start still fails; it closes when the application drains.
  */
 @Injectable()
 export class HttpServerHost {
   /**
    * Mounts the routes of the application this host runs in (its container and the controllers
-   * among its classes, not every controller of the process) and starts the HTTP server. In the
-   * worker of an isolated controller it does nothing: the worker answers one call of the main
-   * thread's server and serves no port.
+   * among its classes, not every controller of the process). In the worker of an isolated
+   * controller it does nothing: the worker answers one call of the main thread's server and serves
+   * no port.
    */
   @OnReady()
-  async start(): Promise<void> {
+  start(): void {
     if (isolated.isWorker) {
       return;
     }
     httpServer.mount({ container: containerOf(this) });
+  }
+
+  /** Opens the port, after the verify hooks and the start checks; nothing in a worker. */
+  @OnServe()
+  async listen(): Promise<void> {
+    if (isolated.isWorker) {
+      return;
+    }
     await httpServer.listen();
   }
 

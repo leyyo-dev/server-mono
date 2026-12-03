@@ -7,7 +7,6 @@ import {
   InvalidBodyError,
   parseQuery,
   platformPeer,
-  readBody,
   requestTarget,
   replyHeaders,
   replyPayload,
@@ -155,7 +154,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     }
     let reply: HttpReply;
     try {
-      const read = await readBody(this._bodyOf(req), headers, this);
+      const bodySource = this._bodyOf(req);
       // Before `new URL`, which resolves dot segments and backslashes.
       requestTarget.check(req.originalUrl);
       const url = new URL(req.originalUrl, 'http://localhost');
@@ -164,9 +163,8 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         path: url.pathname,
         query: parseQuery(url.search),
         headers,
-        body: read.body,
-        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
-        files: read.files,
+        // Read once the route is known, within its limits (server-490).
+        bodySource,
         ...(req.ip === undefined ? {} : { ip: req.ip }),
         ...this._peerOf(req, headers),
         faas: req.executionId === undefined ? {} : { invocationId: req.executionId },

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-04)
+
+server: check upload fields while reading, refuse undeclared files, listen in @OnServe
+
 ## 2.0.28 (2026-12-03)
 
 function providers wait for deferred work through backgroundWork.settleWithin
