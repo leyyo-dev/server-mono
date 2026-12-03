@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.72 (2026-12-03)
+
+Name the app-wide security in the fix of an unsecured route
+
 ## 2.0.71 (2026-12-03)
 
 httpPrefer moves to @leyyo/common-http; re-exported
