@@ -59,7 +59,9 @@ class OrderIdDto {
 
 @HttpApi('/orders')
 class OrderApi {
-  @Get('/:orderId') @Input(OrderIdDto) @Output(OrderDto)
+  @Get('/:orderId')
+  @Input(OrderIdDto)
+  @Output(OrderDto)
   one(input: OrderIdDto): Promise<OrderDto> {
     return contract(input);
   }
@@ -838,7 +840,9 @@ keys rotate and can be revoked.
 ```ts
 @Controller({ path: '/newsletters' })
 class NewsletterController {
-  @Get('/:list/unsubscribe') @Signed() @Input(UnsubscribeDto)
+  @Get('/:list/unsubscribe')
+  @Signed()
+  @Input(UnsubscribeDto)
   unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
 }
 
@@ -868,7 +872,9 @@ Links made for one use (an e-mail confirmation, a password reset, a magic link) 
 ```ts
 signedLinks.use(sqlSignedLinkStore('main')); // @leyyo/server-link-sql, at setup
 
-@Get('/confirm') @Signed({ once: true }) @Input(ConfirmDto)
+@Get('/confirm')
+@Signed({ once: true })
+@Input(ConfirmDto)
 confirm(input: ConfirmDto): Promise<void> { ... }
 
 signedRoutes.url([AccountController, 'confirm'], { email }, { once: true, ttlMs: 3_600_000 });
