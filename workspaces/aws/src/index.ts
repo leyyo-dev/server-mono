@@ -9,9 +9,11 @@ export {
   type AwsHttpEvent,
   type AwsLambdaContext,
   type AwsLambdaEvent,
+  type AwsLambdaHandlerOptions,
   type AwsLambdaOptions,
   type AwsLambdaResult,
   type AwsLambdaSetupOptions,
+  type AwsLambdaTrigger,
   type AwsRestEvent,
 } from './lambda.ts';
 export { AwsLambdaConfig } from './lambda.config.ts';

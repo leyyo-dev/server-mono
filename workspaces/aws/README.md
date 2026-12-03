@@ -58,6 +58,26 @@ export const handler = AwsLambdaProvider.handler();
 - Lambda ends the environment without a signal, so shutdown hooks are not guaranteed to run.
 - Work a call deferred (`asl.defer`, `backgroundWork.defer`) is waited for before Lambda gets the answer, since Lambda has no `waitUntil` and freezes the environment once the handler returned: at most `SERVER_AWS_SETTLE_MS` (2 seconds by default; `.lambda({ settleMs })` wins, `0` waits for nothing), and never past the time the invocation has left; work still running then is left running and may stop half done (server-t427, server-t428, server-t429).
 
+## Events that are not HTTP
+
+The handler answers HTTP events itself and hands any other event to the first of its `triggers`
+whose `matches(event)` takes it; the trigger's answer goes back to Lambda as it is. An event no
+trigger takes fails the invocation with `leyyo.http.aws.unknown-event` (server-t473). The
+messaging drivers give the triggers of their platform, so this package depends on none of them:
+
+```ts
+import { listeners } from '@leyyo/broker';
+import { lambdaSqs } from '@leyyo/broker-aws';
+
+listeners.useMode('push');
+AwsLambdaProvider.create().http({ contextPath: 'orders-api' }).attach();
+export const handler = AwsLambdaProvider.handler({ triggers: [lambdaSqs.trigger()] });
+```
+
+A function that takes only SQS events needs no server: `export const handler = lambdaSqs.handler();`
+(see the README of `@leyyo/broker-aws`). A trigger is any object with `matches(event: unknown)` and
+`handle(event: unknown)` (`AwsLambdaTrigger`).
+
 ## Node.js 24
 
 Leyyo needs Node.js 24 (`engines: >=24`). Lambda runs it as the managed runtime `nodejs24.x`, GA

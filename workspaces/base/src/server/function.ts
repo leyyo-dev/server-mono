@@ -175,21 +175,12 @@ function withoutBody(method: string, reply: HttpReply): HttpReply {
   };
 }
 
-const START_KEY = Symbol.for('leyyo.http.function-start');
-const slot = globalThis as Record<symbol, Promise<void> | undefined>;
-
 /**
  * Starts the application once, on the first call of a function (its cold start): config,
- * bootstrap, routes. Later calls wait for the same start; a failed start is tried again on the
- * next call. The platform's handler calls it.
+ * bootstrap, routes. Later calls, and calls that come while it starts, wait for the same start
+ * (`lifecycle.startOnce()` of `@leyyo/core`); a failed start answers its error to every later call,
+ * and the platform starts a new environment for it. The platform's handler calls it.
  */
 export function startFunction(): Promise<void> {
-  if (lifecycle.state === 'running') {
-    return Promise.resolve();
-  }
-  slot[START_KEY] ??= lifecycle.start().catch((e: unknown) => {
-    slot[START_KEY] = undefined;
-    throw e;
-  });
-  return slot[START_KEY];
+  return lifecycle.startOnce();
 }

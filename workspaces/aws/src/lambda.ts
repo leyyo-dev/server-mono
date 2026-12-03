@@ -1,4 +1,11 @@
-import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
+import {
+  BaseError,
+  config,
+  correlation,
+  DeveloperError,
+  provider,
+  type ProviderFactory,
+} from '@leyyo/core';
 import {
   errorReply,
   HttpFunctionProvider,
@@ -85,6 +92,23 @@ export interface AwsLambdaOptions {
   readonly settleMs?: number;
 }
 
+/**
+ * A trigger of the function that is not HTTP, as `@leyyo/broker-aws` gives one
+ * (`lambdaSqs.trigger()`): whether it takes an event, and its handling.
+ */
+export interface AwsLambdaTrigger {
+  /** Whether the event is this trigger's. */
+  matches(event: unknown): boolean;
+  /** Handles the event, after the application started; its answer goes back to Lambda. */
+  handle(event: unknown): Promise<unknown>;
+}
+
+/** Options of `AwsLambdaProvider.handler(...)`. */
+export interface AwsLambdaHandlerOptions {
+  /** The triggers of the events that are not HTTP, asked in their order. */
+  readonly triggers?: readonly AwsLambdaTrigger[];
+}
+
 /** Options an AWS Lambda server setup collects. */
 export interface AwsLambdaSetupOptions extends HttpServerSetupOptions {
   readonly lambda?: AwsLambdaOptions;
@@ -117,6 +141,12 @@ const STATUS_TEXT: Readonly<Record<number, string>> = {
 const ANSWER_RESERVE_MS = 100;
 
 const isHttpEvent = (event: AwsLambdaEvent): event is AwsHttpEvent => 'version' in event;
+
+/** Whether an event is one of HTTP: an API Gateway, function URL or ALB event. */
+const isLambdaHttpEvent = (event: unknown): boolean =>
+  typeof event === 'object' &&
+  event !== null &&
+  (('version' in event && 'rawPath' in event) || ('httpMethod' in event && 'path' in event));
 
 /** Header names in lower case; several values of one header joined with `, `. */
 function headersOf(event: AwsLambdaEvent): Record<string, string> {
@@ -210,16 +240,37 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
   }
 
   /**
-   * The function's handler: starts the application on the first call, then answers every event
-   * with the attached `AwsLambdaProvider`.
+   * The function's handler: starts the application on the first call, then answers every HTTP
+   * event with the attached `AwsLambdaProvider`. An event that is not HTTP goes to the first of
+   * `triggers` that takes it (`lambdaSqs.trigger()` of `@leyyo/broker-aws`); an event none takes
+   * fails the invocation.
+   * @throws {DeveloperError} `leyyo.http.aws.unknown-event` for an event no trigger takes.
    */
-  static handler(): (
-    event: AwsLambdaEvent,
-    context?: AwsLambdaContext,
-  ) => Promise<AwsLambdaResult> {
-    return async (event, context) => {
+  static handler(): (event: AwsLambdaEvent, context?: AwsLambdaContext) => Promise<AwsLambdaResult>;
+  static handler(
+    options: AwsLambdaHandlerOptions,
+  ): (event: unknown, context?: AwsLambdaContext) => Promise<unknown>;
+  static handler(
+    options: AwsLambdaHandlerOptions = {},
+  ):
+    | ((event: AwsLambdaEvent, context?: AwsLambdaContext) => Promise<AwsLambdaResult>)
+    | ((event: unknown, context?: AwsLambdaContext) => Promise<unknown>) {
+    const triggers = options.triggers ?? [];
+    return async (event: unknown, context?: AwsLambdaContext): Promise<unknown> => {
       await startFunction();
-      return provider.get(AwsLambdaProvider).invoke(event, context);
+      if (isLambdaHttpEvent(event)) {
+        return provider.get(AwsLambdaProvider).invoke(event as AwsLambdaEvent, context);
+      }
+      const trigger = triggers.find((t) => t.matches(event));
+      if (trigger === undefined) {
+        throw new DeveloperError('leyyo.http.aws.unknown-event', 'No trigger takes the event', {
+          triggers: triggers.length,
+          hint: 'The handler answers HTTP events itself and hands any other event to the first trigger whose matches() takes it.',
+          fix: 'Give the handler the trigger of the event source: AwsLambdaProvider.handler({ triggers: [lambdaSqs.trigger()] }).',
+        });
+      }
+      // A trigger's answer is the platform's own (`{ batchItemFailures }` of SQS), not HTTP.
+      return trigger.handle(event);
     };
   }
 
