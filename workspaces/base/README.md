@@ -52,7 +52,9 @@ import { contract, Get, HttpApi, Path, Post } from '@leyyo/common-http';
 import { Controller } from '@leyyo/server';
 
 class OrderIdDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
 }
 
 @HttpApi('/orders')
