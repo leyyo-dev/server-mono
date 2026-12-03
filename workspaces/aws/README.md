@@ -56,6 +56,7 @@ export const handler = AwsLambdaProvider.handler();
 - Cookies set by a handler go out one header each: `cookies` for HTTP APIs and function URLs, multi-value headers for REST APIs and for ALB when they are on. ALB without multi-value headers sends only the last one.
 - The peer (`HttpRequest.peer`, what `@leyyo/caller-ip` and the trusted gateways read) is API Gateway's `sourceIp` (`requestContext.http` of HTTP APIs and function URLs, `requestContext.identity` of REST APIs): the address that connected to API Gateway, written by the platform, never by a header (server-t390). An ALB event has none, so there it is the right-most `X-Forwarded-For` entry, which the load balancer appends (its default `append` mode; with `preserve` or `remove` the peer is not trustworthy, so keep `append`). A CloudFront or a proxy in front shows as the peer; list it in `CALLER_IP_TRUSTED_PROXIES` to walk past it.
 - Lambda ends the environment without a signal, so shutdown hooks are not guaranteed to run.
+- Work a call deferred (`asl.defer`, `backgroundWork.defer`) is waited for before Lambda gets the answer, since Lambda has no `waitUntil` and freezes the environment once the handler returned: at most `SERVER_AWS_SETTLE_MS` (2 seconds by default; `.lambda({ settleMs })` wins, `0` waits for nothing), and never past the time the invocation has left; work still running then is left running and may stop half done (server-t427, server-t428, server-t429).
 
 ## Node.js 24
 

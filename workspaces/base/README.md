@@ -138,7 +138,9 @@ for every controller (a controller's `isCaseInsensitive: false` keeps its own ca
 parameters and the query keep the case they came in, the handler sees the path as it came, and a
 fixed part still wins over a `:param`. The own router matches such a route in any case; Express and
 Fastify, which have no case option per route, are handed the path with the route's own spelling
-(`casedPath` of the provider) before they route. A path with
+(`casedPath` of the provider) before they route. A successful call answers 200, a `POST` 201,
+and a handler that returns nothing 204 (a `DELETE` that returns nothing, too), unless `@Status`
+says otherwise (server-t150). A path with
 routes of other methods answers 405 `MethodNotAllowedError` with `Allow`, and `OPTIONS` (outside a
 CORS preflight) 204 with `Allow`; `HEAD` is answered by the `GET` route without the body; a path
 without any route is 404. These answers without a route (404, 405, the 204 of `OPTIONS`) run in a
