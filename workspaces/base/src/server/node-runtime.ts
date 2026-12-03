@@ -21,10 +21,15 @@ export interface NodeRuntime {
    * naming the platform and what it offers instead: an older runtime may fail in ways that are
    * hard to trace, and Leyyo's code needs 24. Nothing is stopped.
    * @param platform - The provider's `tech` (`aws-lambda`, `azure-functions`, `google-functions`).
+   * Another runtime (Bun, Deno, Cloudflare Workers) is not checked: it gives a Node.js version
+   * of its compatibility layer, not of the engine that runs the code.
    * @param version - The running version, `process.versions.node` by default.
-   * @returns Whether the version is new enough.
+   * @param userAgent - The runtime's `navigator.userAgent` (`Node.js/24`, `Bun/1.3.0`,
+   * `Deno/2.5.0`, `Cloudflare-Workers`) by default; only one starting with `Node.js/`, or none,
+   * is checked.
+   * @returns Whether the version is new enough; `true` for another runtime.
    */
-  check(platform: string, version?: string): boolean;
+  check(platform: string, version?: string, userAgent?: string): boolean;
   /** Forgets that the warning was given. Only for tests. */
   $testReset(): void;
 }
@@ -32,7 +37,16 @@ export interface NodeRuntime {
 class NodeRuntimeImpl implements NodeRuntime {
   private _isChecked = false;
 
-  check(platform: string, version: string = process.versions.node): boolean {
+  check(
+    platform: string,
+    version: string = process.versions.node,
+    userAgent: string | undefined = (
+      globalThis as { readonly navigator?: { readonly userAgent?: string } }
+    ).navigator?.userAgent,
+  ): boolean {
+    if (userAgent !== undefined && !userAgent.startsWith('Node.js/')) {
+      return true;
+    }
     const major = Number.parseInt(version.replace(/^v/, ''), 10);
     const isEnough = Number.isNaN(major) || major >= NODE_MAJOR;
     if (isEnough || this._isChecked) {

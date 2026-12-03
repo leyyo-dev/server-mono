@@ -847,6 +847,12 @@ export interface SuiteOptions {
    * `127.0.0.1`, by default; on a function platform the address its front end gives (`send`).
    */
   readonly peer?: string;
+  /**
+   * The provider sends a streamed answer as it comes, though it runs through `send` (a fetch
+   * platform: the body stream of a `Response`), so the stream tests run as on a server: a
+   * failing NDJSON stream breaks the answer, and a client that cancels the body stops the stream.
+   */
+  readonly isStreamed?: boolean;
 }
 
 /**
@@ -906,6 +912,25 @@ export function serverSuite(
     send === undefined
       ? read(await fetch(`${origin}/suite${path}`, init))
       : send(server, new Request(`http://function.test/suite${path}`, init));
+
+  /**
+   * Reads the first chunk of a streamed answer, then leaves: aborts the request over the network,
+   * cancels the body of a `Response` through `send`.
+   */
+  const leave = async (path: string): Promise<void> => {
+    const abort = new AbortController();
+    const res =
+      send === undefined
+        ? await fetch(`${origin}/suite${path}`, { signal: abort.signal })
+        : await send(server, new Request(`http://function.test/suite${path}`));
+    const reader = res.body?.getReader();
+    assert.equal((await reader?.read())?.done, false);
+    if (send === undefined) {
+      abort.abort();
+    } else {
+      await reader?.cancel();
+    }
+  };
 
   beforeAll(async () => {
     // The static files of the suite: an application folder of assets with a public folder.
@@ -1343,7 +1368,7 @@ export function serverSuite(
       const text = await sse.text();
       assert.ok(text.includes('data: {"id":1,"title":"event 1"}\n\n'));
       assert.match(text, /event: error\ndata: \{"name":"OrderLockedError"/);
-      if (send !== undefined) {
+      if (send !== undefined && options.isStreamed !== true) {
         // A platform that buffers the answer sends the error instead.
         const ndjson = await call('/orders/13/events');
         assert.equal(ndjson.status, 409);
@@ -1355,15 +1380,11 @@ export function serverSuite(
     });
 
     test(`[server-t95] stops the handler's stream when the client goes away`, async () => {
-      if (send !== undefined) {
+      if (send !== undefined && options.isStreamed !== true) {
         // Buffering platforms read every item; an endless stream has no place there.
         return;
       }
-      const abort = new AbortController();
-      const res = await fetch(`${origin}/suite/orders/99/events`, { signal: abort.signal });
-      const reader = res.body?.getReader();
-      assert.equal((await reader?.read())?.done, false);
-      abort.abort();
+      await leave('/orders/99/events');
       await vi.waitFor(
         () => {
           assert.equal(endless.isStopped, true);
@@ -1408,15 +1429,11 @@ export function serverSuite(
     });
 
     test(`[server-t400] a client that leaves a download stops its generator and aborts the call's signal`, async () => {
-      if (send !== undefined) {
+      if (send !== undefined && options.isStreamed !== true) {
         // Buffering platforms read every chunk; an endless download has no place there.
         return;
       }
-      const abort = new AbortController();
-      const res = await fetch(`${origin}/suite/downloads/endless`, { signal: abort.signal });
-      const reader = res.body?.getReader();
-      assert.equal((await reader?.read())?.done, false);
-      abort.abort();
+      await leave('/downloads/endless');
       await vi.waitFor(
         () => {
           assert.equal(downloads.isEndlessStopped, true);

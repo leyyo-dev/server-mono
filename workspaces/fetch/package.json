@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-fetch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The fetch server of the Leyyo platform: a standard Request answered by the routes of @leyyo/server as a Response",
   "keywords": [
     "leyyo",
@@ -60,13 +60,15 @@
   },
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.60",
-    "@leyyo/core": "^2.0.157",
+    "@leyyo/core": "^2.0.158",
     "@leyyo/server": "^2.0.66"
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.60",
-    "@leyyo/core": "^2.0.157",
+    "@leyyo/core": "^2.0.158",
     "@leyyo/server": "*",
-    "@leyyo/server-testing": "*"
+    "@leyyo/server-testing": "*",
+    "esbuild": "^0.28.2",
+    "miniflare": "^4.20260730.0"
   }
 }

@@ -1,5 +1,6 @@
 import { asl, BaseError, provider, type ProviderFactory } from '@leyyo/core';
 import {
+  ClientGoneError,
   errorReply,
   HttpFunctionProvider,
   HttpServerSetup,
@@ -8,6 +9,7 @@ import {
   replyPayload,
   startFunction,
   type HttpReply,
+  type HttpReplyStream,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
 
@@ -57,6 +59,12 @@ export class FetchSetup extends HttpServerSetup<FetchProvider, FetchSetupOptions
   }
 }
 
+/** What the end of a streamed answer tells the call: the client left, or the stream ended. */
+interface StreamEnds {
+  readonly onGone: () => void;
+  readonly onDone: () => void;
+}
+
 /** Statuses whose answer has no body (RFC 9110 15.3.5, 15.4.5), which `Response` refuses one for. */
 const NO_BODY = new Set([101, 103, 204, 205, 304]);
 
@@ -71,12 +79,14 @@ const NO_BODY = new Set([101, 103, 204, 205, 304]);
  * export default { fetch: FetchProvider.handler() };
  * ```
  *
- * The first call starts the application (`lifecycle.startOnce()`). The answer is read to its end
- * before it is sent, like on every function platform (`@EventStream` routes are warned of). A
- * platform's `waitUntil` keeps the work a call deferred going after the answer.
+ * The first call starts the application (`lifecycle.startOnce()`). A streamed answer
+ * (`@EventStream`, a file) goes out as it comes, as the body stream of the `Response`; the other
+ * answers are whole. A platform's `waitUntil` keeps the work a call deferred going after the
+ * answer.
  */
 export class FetchProvider extends HttpFunctionProvider {
   readonly native = undefined;
+  protected override readonly shouldBufferStreams = false;
   private readonly _peerOf: FetchOptions['peerOf'];
   private readonly _settleMs: number;
 
@@ -110,18 +120,31 @@ export class FetchProvider extends HttpFunctionProvider {
    */
   async fetch(request: Request, env?: unknown, context?: FetchContext): Promise<Response> {
     const waitUntil = context?.waitUntil?.bind(context);
+    // Aborted with ClientGoneError when the client leaves before the answer is written whole.
+    const gone = new AbortController();
+    const onAbort = (): void => {
+      gone.abort(new ClientGoneError());
+    };
+    const onDone = (): void => {
+      request.signal.removeEventListener('abort', onAbort);
+    };
+    request.signal.addEventListener('abort', onAbort, { once: true });
     const reply =
       waitUntil === undefined
-        ? await this._answer(request, env)
-        : await asl.run('http', () => this._answer(request, env), { waitUntil });
+        ? await this._answer(request, env, gone.signal)
+        : await asl.run('http', () => this._answer(request, env, gone.signal), { waitUntil });
     if (waitUntil === undefined) {
       await this.settleDeferred(this._settleMs);
     }
-    return this._response(reply);
+    if (reply.stream === undefined) {
+      // A whole answer is written: a client that leaves now leaves nothing unfinished.
+      onDone();
+    }
+    return this._response(reply, { onGone: onAbort, onDone });
   }
 
   /** The reply of a request, an error included. */
-  private async _answer(request: Request, env: unknown): Promise<HttpReply> {
+  private async _answer(request: Request, env: unknown, signal: AbortSignal): Promise<HttpReply> {
     const headers = Object.fromEntries(request.headers);
     try {
       // Read as a stream, so the limits stop a large body as it comes, never after it was read.
@@ -137,6 +160,7 @@ export class FetchProvider extends HttpFunctionProvider {
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
         files: read.files,
         ...(peer === undefined ? {} : { peer, ip: peer }),
+        signal,
       });
     } catch (e) {
       return this.finish(errorReply(BaseError.cast(e)), headers['origin']);
@@ -144,14 +168,18 @@ export class FetchProvider extends HttpFunctionProvider {
   }
 
   /** The `Response` of a reply; a header of several values (`Set-Cookie`) goes once per value. */
-  private _response(reply: HttpReply): Response {
-    const payload = replyPayload(reply);
+  private _response(reply: HttpReply, ends: StreamEnds): Response {
     const headers = new Headers();
     for (const [name, value] of Object.entries(reply.headers)) {
       for (const one of typeof value === 'string' ? [value] : value) {
         headers.append(name, one);
       }
     }
+    if (reply.stream !== undefined) {
+      headers.set('Content-Type', reply.stream.contentType);
+      return new Response(this._bodyOf(reply.stream, ends), { status: reply.status, headers });
+    }
+    const payload = replyPayload(reply);
     if (payload !== undefined) {
       headers.set('Content-Type', payload.contentType);
     }
@@ -162,5 +190,38 @@ export class FetchProvider extends HttpFunctionProvider {
           ? payload.content
           : new Uint8Array(payload.content);
     return new Response(body, { status: reply.status, headers });
+  }
+
+  /**
+   * The body stream of a streamed answer: a chunk is read when the platform asks for one, so a
+   * slow client holds the handler's items back. A failure (an NDJSON stream throws it) aborts the
+   * answer; a client that leaves stops the handler's items and aborts the call's signal.
+   */
+  private _bodyOf(stream: HttpReplyStream, ends: StreamEnds): ReadableStream<Uint8Array> {
+    const iterator = stream.chunks[Symbol.asyncIterator]();
+    const encoder = new TextEncoder();
+    return new ReadableStream<Uint8Array>({
+      async pull(controller): Promise<void> {
+        try {
+          const step = await iterator.next();
+          if (step.done === true) {
+            ends.onDone();
+            controller.close();
+          } else {
+            controller.enqueue(
+              typeof step.value === 'string' ? encoder.encode(step.value) : step.value,
+            );
+          }
+        } catch (e) {
+          ends.onDone();
+          controller.error(e);
+        }
+      },
+      async cancel(): Promise<void> {
+        ends.onGone();
+        stream.stop?.();
+        await Promise.resolve(iterator.return?.()).catch(() => undefined);
+      },
+    });
   }
 }

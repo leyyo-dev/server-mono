@@ -65,5 +65,5 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/server/testing`.
 
 Types:
 
-- `SuiteOptions`: what a platform does on its own, before Leyyo sees the request.
+- `SuiteOptions`: what a platform does on its own, before Leyyo sees the request; `isStreamed` for a provider that runs through `send` but sends streamed answers as they come (a fetch platform), so the stream tests (a broken NDJSON answer, a client that cancels the body) run as on a server.
 - `SuiteSender`: sends a request to a provider without a network: builds the platform's event from the web `Request` and turns its result into a `Response`.

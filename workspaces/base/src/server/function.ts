@@ -36,7 +36,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    */
   protected mountRoute(route: HttpProviderRoute): void {
     this._router.add(route);
-    if (route.isEventStream === true && this.shouldWarnOfBufferedStreams) {
+    if (
+      route.isEventStream === true &&
+      this.shouldBufferStreams &&
+      this.shouldWarnOfBufferedStreams
+    ) {
       developerWarnings.warn(
         'leyyo.http.event.stream.buffered',
         `${this.tech} cannot send the events of ${route.method} ${route.path} as they come`,
@@ -55,6 +59,14 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    * not, as its streams end.
    */
   protected readonly shouldWarnOfBufferedStreams: boolean = true;
+
+  /**
+   * Whether `dispatch` reads a streamed answer (`@EventStream`, a file) to its end before it
+   * returns it. A platform that sends a body as it comes (a `ReadableStream` of a fetch
+   * `Response`) sets `false`: `dispatch` then returns the reply with its `stream`, and the
+   * provider sends the chunks as they come; `@EventStream` routes are not warned of.
+   */
+  protected readonly shouldBufferStreams: boolean = true;
 
   /**
    * There is nothing to listen on; the platform calls the function. Warns once when the platform
@@ -116,11 +128,19 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     }
     if (found === undefined) {
       // A platform without streams answers a static file read to its end.
+      const unmatched = await this.unmatchedReply(
+        request.method,
+        request.path,
+        request.headers,
+        request.ip,
+      );
       return withoutBody(
         request.method,
-        await bufferReply(
-          await this.unmatchedReply(request.method, request.path, request.headers, request.ip),
-        ),
+        this.shouldBufferStreams
+          ? await bufferReply(unmatched)
+          : request.method === 'HEAD'
+            ? withoutStream(unmatched)
+            : unmatched,
       );
     }
     const reply = await found.route
@@ -134,7 +154,9 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
         // A HEAD request never reads the stream of its GET route: the head alone.
         request.method === 'HEAD'
           ? withoutStream(r)
-          : bufferReply(r, { timeoutMs: this.requestTimeoutMs }),
+          : this.shouldBufferStreams
+            ? bufferReply(r, { timeoutMs: this.requestTimeoutMs })
+            : r,
       );
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }

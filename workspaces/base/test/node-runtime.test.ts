@@ -34,4 +34,14 @@ describe('the Node.js version of a function platform', () => {
     nodeRuntime.check('some-functions', '20.0.0');
     assert.match(String(warned.mock.calls[0]?.[2]?.['fix']), /node:24/);
   });
+
+  test('[server-t476] another runtime is not checked: its Node.js version is of a compatibility layer', () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    assert.equal(nodeRuntime.check('fetch', '22.19.0', 'Cloudflare-Workers'), true);
+    assert.equal(nodeRuntime.check('fetch', '24.3.0', 'Bun/1.3.0'), true);
+    assert.equal(nodeRuntime.check('fetch', '20.0.0', 'Deno/2.5.0'), true);
+    assert.equal(warned.mock.calls.length, 0);
+    assert.equal(nodeRuntime.check('fetch', '22.19.0', 'Node.js/22'), false);
+    assert.equal(warned.mock.calls.length, 1);
+  });
 });

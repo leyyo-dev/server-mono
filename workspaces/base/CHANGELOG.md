@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.68 (2026-12-03)
+
+server-fetch: stream answers as they come, run on workerd, Bun and Deno (server-73); base: shouldBufferStreams, no Node.js check off Node
+
 ## 2.0.67 (2026-12-03)
 
 function providers wait for deferred work through backgroundWork.settleWithin

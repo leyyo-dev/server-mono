@@ -17,5 +17,5 @@ serverSuite(
       .http(http)
       .attach(),
   send,
-  { peer: PEER },
+  { peer: PEER, isStreamed: true },
 );
