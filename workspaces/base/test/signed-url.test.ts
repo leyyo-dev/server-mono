@@ -338,6 +338,22 @@ describe('links made for one use', () => {
     assert.equal(confirmed, 0);
   });
 
+  test('[server-t469] the marks of ended links are pruned on a use, at most once an hour', async () => {
+    const store = memorySignedLinkStore();
+    const prune = vi.spyOn(store, 'prune');
+    signedLinks.use(store);
+    const end = new Date(START + 86_400_000);
+    await signedLinks.consume('a', end);
+    await signedLinks.consume('b', end);
+    vi.setSystemTime(START + 3_599_000);
+    await signedLinks.consume('c', end);
+    assert.equal(prune.mock.calls.length, 1);
+    vi.setSystemTime(START + 3_600_000);
+    await signedLinks.consume('d', end);
+    assert.equal(prune.mock.calls.length, 2);
+    assert.equal(prune.mock.calls[1]?.[0].getTime(), START + 3_600_000);
+  });
+
   test('[server-t359] a link for one use needs an end and a parameter cannot be named once; a second store is refused', async () => {
     signedLinks.use(memorySignedLinkStore());
     await ready();

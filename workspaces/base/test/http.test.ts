@@ -835,6 +835,19 @@ describe('error texts', () => {
     assert.equal(reply.headers['Content-Language'], 'tr-TR-x-legal');
     testMatch.like(reply.body, { message: 'Sipariş 5 kilitli' });
   });
+
+  test('[server-t465] the server never reads Accept-Language itself; only the language of the call counts', async () => {
+    errorTexts.use(TEXTS);
+    const memory = langServer();
+    const missing = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/nothing',
+      headers: { 'Accept-Language': 'tr' },
+    });
+    assert.equal(missing.status, 404);
+    assert.notEqual(missing.headers['Content-Language'], 'tr');
+    testMatch.like(missing.body, { message: 'No route for GET /orders-api/nothing' });
+  });
 });
 
 describe('stereotypes', () => {
@@ -1422,6 +1435,50 @@ describe('what the server does to an answer', () => {
     assert.equal(hasTicked, true);
     assert.equal(finished.headers['Content-Encoding'], 'gzip');
     testMatch.same(JSON.parse(gunzipSync(finished.body as Uint8Array).toString('utf8')), body);
+  });
+
+  test('[server-t466] the Vary values of CORS, versions and compression are joined, never replaced', async () => {
+    const memory = MemoryHttpProvider.create()
+      .http({
+        compression: { thresholdBytes: 0 },
+        cors: { origins: (origin) => origin.endsWith('.example.com') },
+      })
+      .attach();
+    httpServer.mount({ controllers: [VersionedController] });
+    const reply = await memory.inject({
+      method: 'GET',
+      path: '/versioned/7',
+      headers: { Origin: 'https://app.example.com', 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(reply.headers['Content-Encoding'], 'gzip');
+    const names = String(reply.headers['Vary'])
+      .split(',')
+      .map((i) => i.trim());
+    for (const name of ['Origin', 'Accept', 'Accept-Encoding']) {
+      assert.ok(names.includes(name), name);
+    }
+  });
+
+  test('[server-t467] rawBody is a view of the bytes read, never a copy of them', async () => {
+    const concat = vi.spyOn(Buffer, 'concat');
+    onTestFinished(() => {
+      concat.mockRestore();
+    });
+    async function* chunks(): AsyncIterable<Uint8Array> {
+      yield await Promise.resolve(new TextEncoder().encode('{"a":'));
+      yield new TextEncoder().encode('1}');
+    }
+    const read = await readBody(
+      chunks(),
+      { 'content-type': 'application/json' },
+      { bodyLimitBytes: 100, uploadLimitBytes: 100 },
+    );
+    const bytes = concat.mock.results[0]?.value as Buffer;
+    assert.ok(read.raw !== undefined);
+    assert.equal(read.raw.buffer, bytes.buffer);
+    assert.equal(read.raw.byteOffset, bytes.byteOffset);
+    assert.equal(new TextDecoder().decode(read.raw), '{"a":1}');
+    testMatch.same(read.body, { a: 1 });
   });
 });
 
@@ -2597,5 +2654,29 @@ describe('headers of an error', () => {
       reply.headers['www-authenticate'] ?? reply.headers['WWW-Authenticate'],
       'Bearer realm="api"',
     );
+  });
+
+  test('[server-t470] the headers an error asks for are never part of its body', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    @Controller({ path: '/locked-out' })
+    class LockedOutController {
+      @Get('/')
+      @NoInput()
+      @Output('string')
+      read(): string {
+        throw errorHeaders.set(new UnauthorizedError(), {
+          'WWW-Authenticate': 'Bearer realm="api"',
+          'Retry-After': '30',
+        });
+      }
+    }
+    httpServer.mount({ controllers: [LockedOutController] });
+    const reply = await memory.inject({ method: 'GET', path: '/locked-out' });
+    assert.equal(reply.status, 401);
+    assert.equal(reply.headers['Retry-After'] ?? reply.headers['retry-after'], '30');
+    const body = JSON.stringify(reply.body);
+    assert.equal(body.includes('WWW-Authenticate'), false);
+    assert.equal(body.includes('realm'), false);
+    assert.equal(body.includes('Retry-After'), false);
   });
 });

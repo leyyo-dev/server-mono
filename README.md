@@ -47,7 +47,7 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 refuses a route of the application there at startup (see `workspaces/base/README.md`). Routes are
 matched by specificity on every provider (a fixed part before a `:param`), and checked once at
 startup: a route that cannot work, or one without security in production or staging, is a developer
-warning and is closed, never a stop.
+warning and is closed, never a stop (server-t83, server-t259).
 
 ## Commands
 

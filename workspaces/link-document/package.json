@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-document",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "The marks of signed links made for one use on a store of @leyyo/document, for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",

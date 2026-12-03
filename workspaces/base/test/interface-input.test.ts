@@ -137,6 +137,28 @@ describe('inputs typed by an interface', () => {
     );
   });
 
+  test('[server-t468] a field of an interface never comes from a header or a cookie', async () => {
+    recordTypes();
+    const memory = memoryServer([LineController]);
+    const sent = { quantity: '9', cookie: 'quantity=9; orderId=8' };
+    testMatch.like(
+      await memory.inject({
+        method: 'POST',
+        path: '/orders-api/orders/7/lines',
+        headers: sent,
+        body: { quantity: 2 },
+      }),
+      { status: 201, body: { orderId: 7, quantity: 2 } },
+    );
+    const listed = await memory.inject({
+      method: 'GET',
+      path: '/orders-api/orders/7/lines',
+      headers: sent,
+    });
+    assert.notEqual((listed.body as { quantity?: unknown }).quantity, 9);
+    assert.notEqual((listed.body as { quantity?: unknown }).quantity, '9');
+  });
+
   test('[server-t317] an input without recorded fields takes the body as it is with the path parameters; an interface without a field for a :param is warned of', async () => {
     recordTypes();
     const warned = vi.spyOn(developerWarnings, 'warn');
