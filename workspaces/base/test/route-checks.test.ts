@@ -303,6 +303,11 @@ describe('routes that cannot work', () => {
         'leyyo.http.unread-path-param',
       ],
     );
+    // One mistake, two keys: the error names its warning, the warning its error.
+    testMatch.like(written.mock.calls[0]?.[0], {
+      params: { warning: 'leyyo.server.route.param.unread' },
+    });
+    testMatch.like(warned()[0]?.params, { error: 'leyyo.http.unread-path-param' });
     for (const path of [
       '/velo/branches/1/bikes/2',
       '/velo/users/1/orders/2',

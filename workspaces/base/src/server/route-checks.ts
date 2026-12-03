@@ -346,11 +346,21 @@ class RouteChecksImpl implements RouteChecks {
 
   report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined {
     // Passed through: the literal keys are in the problem objects (see the interface).
-    developerWarnings.warn(problem.key, problem.message, problem.params, target);
+    // One mistake, two keys (a warning's are dot case, an error's kebab case): each names the
+    // other, so the log, the answer and .TODO.md lead to the same case.
+    developerWarnings.warn(
+      problem.key,
+      problem.message,
+      { ...problem.params, error: problem.code },
+      target,
+    );
     if (this._isSuppressed(problem.key, target)) {
       return undefined;
     }
-    const error = new DeveloperError(problem.code, problem.message, problem.params);
+    const error = new DeveloperError(problem.code, problem.message, {
+      ...problem.params,
+      warning: problem.key,
+    });
     developerTodos.write(error);
     return error;
   }

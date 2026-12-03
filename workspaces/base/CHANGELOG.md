@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.69 (2026-12-03)
+
+server: a total route order (a fixed part wins whatever paths of other lengths sit between); route checks carry the warning and the error key
+
 ## 2.0.68 (2026-12-03)
 
 server-fetch: stream answers as they come, run on workerd, Bun and Deno (server-73); base: shouldBufferStreams, no Node.js check off Node

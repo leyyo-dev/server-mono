@@ -65,9 +65,10 @@ class RecentCache<V> {
  * The order of two route paths by specificity, for `Array.prototype.sort` (stable, so paths of one
  * specificity keep the order they were added in): compared part by part from the left, a fixed
  * part before a `:param` at the same place, so `/categories/all` comes before
- * `/categories/:category` whichever was added first. A trailing slash is ignored. The own router
- * keeps its routes in this order and the Express provider adds them to Express in it; Fastify's
- * router (find-my-way) lets the fixed part win on its own, so every provider answers alike.
+ * `/categories/:category` whichever was added first; paths of other lengths go shorter first. A
+ * trailing slash is ignored. The own router keeps its routes in this order and the Express provider
+ * adds them to Express in it; Fastify's router (find-my-way) lets the fixed part win on its own, so
+ * every provider answers alike.
  * @param a - A route path with `:param` parts.
  * @param b - Another one.
  * @returns A negative number when `a` comes first, a positive one when `b` does, else 0.
@@ -84,7 +85,9 @@ export function compareRoutePaths(a: string, b: string): number {
       return order;
     }
   }
-  return 0;
+  // Paths of other lengths never match one request; ordering them by length keeps the order total,
+  // so `/bikes` between `/bikes/:id` and `/bikes/count` cannot leave the sort inconsistent.
+  return left.length - right.length;
 }
 
 /**

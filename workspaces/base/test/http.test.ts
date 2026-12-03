@@ -558,6 +558,23 @@ describe('router', () => {
     assert.equal(router.match('GET', '/users')?.route, users);
   });
 
+  test('[server-t480] a fixed part wins over a parameter when paths of other lengths sit between them', () => {
+    const router = new HttpRouter();
+    for (const path of [
+      '/bikes',
+      '/bikes/:id',
+      '/bikes',
+      '/bikes/:id',
+      '/bikes/:id',
+      '/bikes/count',
+    ]) {
+      router.add(route(path));
+    }
+    assert.equal(router.match('GET', '/bikes/count')?.route.path, '/bikes/count');
+    testMatch.same(router.match('GET', '/bikes/7')?.params, { id: '7' });
+    assert.equal(router.match('GET', '/bikes')?.route.path, '/bikes');
+  });
+
   test('[server-t160] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
     const router = new HttpRouter();
     router.add(route('/items/:itemId'));
@@ -1909,6 +1926,8 @@ describe('versions', () => {
       version: 2,
       targets: ['TwiceController.a', 'TwiceController.b'],
       closed: 'TwiceController.b',
+      // The warning names the key of the error the closed route would answer with.
+      error: 'leyyo.http.duplicate-route',
     });
     const answer = await memory.inject({
       method: 'GET',
