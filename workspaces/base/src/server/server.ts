@@ -23,6 +23,8 @@ import {
   isolated,
   Isolated,
   type IsolatedTarget,
+  inputWriteMarks,
+  jsonInput,
   lazyHost,
   lazyRecords,
   type LazyHost,
@@ -1887,12 +1889,25 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
     return request;
   }
   const defaults = mounted.defaultSource === 'body' ? request.body : request.query;
+  // A JSON body is read as JSON: "yes" is no boolean and "22" no number in it (common-1725);
+  // the fields taken from the path, the query or a header stay lenient.
+  const isJson =
+    mounted.defaultSource === 'body' &&
+    (request.headers['content-type'] ?? '').toLowerCase().includes('json');
   if (mounted.inputKind === 'value') {
     // A type without recorded fields takes the query or the body as it is; an object of them
     // gets the path parameters by name, as a field of a recorded type would.
-    return isRecord(defaults) && mounted.route.params.length > 0
-      ? { ...defaults, ...request.params }
-      : defaults;
+    const value =
+      isRecord(defaults) && mounted.route.params.length > 0
+        ? { ...defaults, ...request.params }
+        : defaults;
+    if (typeof value === 'object' && value !== null) {
+      if (isJson) {
+        jsonInput.mark(value, Object.keys(request.params));
+      }
+      markWrite(value, request);
+    }
+    return value;
   }
   // A body that is not an object (an array, text, a number, a boolean, `null`, bytes) is the
   // input as it is, so the DTO type refuses it with one error at `$` (server-366): never read as
@@ -1918,7 +1933,25 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
       raw[source.field] = value;
     }
   }
+  if (isJson) {
+    jsonInput.mark(raw, elsewhere);
+  }
+  markWrite(raw, request);
   return raw;
+}
+
+/**
+ * Marks what the input of a call writes, by its method (common-1726): a `POST` creates, a `PUT`
+ * or a `PATCH` changes. The handler's input pipeline then checks the write rules of its DTO's
+ * fields (`@CanSet`, `@CanUpdate`, `@CanClear` of `@leyyo/security`) before the handler runs.
+ */
+function markWrite(raw: object, request: HttpRequest): void {
+  const method = request.method.toUpperCase();
+  if (method === 'POST') {
+    inputWriteMarks.mark(raw, 'create');
+  } else if (method === 'PUT' || method === 'PATCH') {
+    inputWriteMarks.mark(raw, 'change');
+  }
 }
 
 function valueOf(source: FieldSource, request: HttpRequest): unknown {

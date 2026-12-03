@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.70 (2026-12-03)
+
+Mark a JSON body and the write of an input for the handler pipeline (common-1725, common-1726)
+
 ## 2.0.69 (2026-12-03)
 
 server: a total route order (a fixed part wins whatever paths of other lengths sit between); route checks carry the warning and the error key

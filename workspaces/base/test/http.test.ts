@@ -9,6 +9,7 @@ import { strict as assert } from 'node:assert';
 import {
   BaseError,
   asl,
+  fieldGuard,
   callHandler,
   CALL_REQUEST,
   callLanguage,
@@ -51,6 +52,7 @@ import {
   HttpList,
   HttpPagination,
   PageQuery,
+  Patch,
   Path,
   Post,
   Query,
@@ -2728,5 +2730,93 @@ describe('headers of an error', () => {
     assert.equal(body.includes('WWW-Authenticate'), false);
     assert.equal(body.includes('realm'), false);
     assert.equal(body.includes('Retry-After'), false);
+  });
+});
+
+class RideDto {
+  @Body()
+  @Field('boolean')
+  isElectric!: boolean;
+  @Query()
+  @Field('boolean | undefined')
+  isDryRun?: boolean;
+}
+
+@Controller({ path: '/rides' })
+class RideController {
+  @Post()
+  @Input(RideDto)
+  @Output('unknown')
+  create(input: RideDto): { isElectric: boolean; isDryRun: boolean | undefined } {
+    return { isElectric: input.isElectric, isDryRun: input.isDryRun };
+  }
+
+  @Patch()
+  @Input(RideDto)
+  @Output('unknown')
+  change(input: RideDto): { isElectric: boolean } {
+    return { isElectric: input.isElectric };
+  }
+
+  @Get()
+  @Input(RideDto)
+  @Output('unknown')
+  find(input: RideDto): { isElectric: boolean } {
+    return { isElectric: input.isElectric };
+  }
+}
+
+describe('a JSON body read strictly', () => {
+  test('[server-t482] a JSON body refuses "yes" for a boolean, the query beside it still reads it', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [RideController] });
+    const strict = await memory.inject({
+      method: 'POST',
+      path: '/rides',
+      headers: { 'Content-Type': 'application/json' },
+      body: { isElectric: 'yes' },
+    });
+    assert.equal(strict.status, 422);
+    const lenient = await memory.inject({
+      method: 'POST',
+      path: '/rides?isDryRun=yes',
+      headers: { 'Content-Type': 'application/json' },
+      body: { isElectric: true },
+    });
+    assert.equal(lenient.status, 201);
+    testMatch.same(lenient.body, { isElectric: true, isDryRun: true });
+  });
+});
+
+describe('the write of an input', () => {
+  test('[server-t483] a POST creates and a PATCH changes; a GET writes nothing', async () => {
+    const writes: string[] = [];
+    fieldGuard.use({
+      viewerOf: () => () => true,
+      mayHide: () => false,
+      authorizeInput: (cls, _input, write) => {
+        writes.push(`${cls.name} ${write}`);
+      },
+    });
+    onTestFinished(() => {
+      fieldGuard.$testReset();
+    });
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [RideController] });
+    const json = { 'Content-Type': 'application/json' };
+    await memory.inject({
+      method: 'POST',
+      path: '/rides',
+      headers: json,
+      body: { isElectric: true },
+    });
+    await memory.inject({
+      method: 'PATCH',
+      path: '/rides',
+      headers: json,
+      body: { isElectric: false },
+    });
+    await memory.inject({ method: 'GET', path: '/rides?isElectric=true' });
+    testMatch.same(writes, ['RideDto create', 'RideDto change']);
   });
 });
