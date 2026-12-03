@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -58,7 +59,7 @@
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.60",
     "@leyyo/core": "^2.0.144",
-    "@leyyo/server": "^2.0.0"
+    "@leyyo/server": "^2.0.66"
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.60",

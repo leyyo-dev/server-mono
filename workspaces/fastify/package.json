@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-fastify",
-  "version": "2.0.23",
+  "version": "2.0.24",
   "description": "The Fastify server of the Leyyo platform: Fastify serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -58,7 +59,7 @@
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.60",
     "@leyyo/core": "^2.0.144",
-    "@leyyo/server": "^2.0.0"
+    "@leyyo/server": "^2.0.66"
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.60",

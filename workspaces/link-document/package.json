@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-document",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "The marks of signed links made for one use on a store of @leyyo/document, for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -57,7 +58,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/server": "^2.0.34",
+    "@leyyo/server": "^2.0.66",
     "@leyyo/document": "^2.0.24"
   },
   "devDependencies": {

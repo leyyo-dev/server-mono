@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-03)
+
+raise the @leyyo/server floors to 2.0.66
+
 ## 2.0.27 (2026-12-03)
 
 aws: triggers of events that are not HTTP; startFunction on lifecycle.startOnce (server-464)
