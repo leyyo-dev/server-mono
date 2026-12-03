@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.75 (2026-12-04)
+
+Skip localizing every hidden error name, keep services from outside callers, document upload names
+
 ## 2.0.74 (2026-12-04)
 
 Dots-only upload names take the field name; _OTHER beyond HTTP methods; log a replaced correlation id

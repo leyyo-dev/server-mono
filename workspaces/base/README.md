@@ -242,6 +242,12 @@ async scan(input: ScanDto): Promise<void> {
 }
 ```
 
+The name a file arrives with (`name` of the `HttpFile`) is what the client sent, cut to its last
+path segment; a name empty after its path or only dots (`..`, `a/..`) takes the name of its field
+(`photo`, with no extension; server-t486). It is never unique (two clients may both send
+`photo.jpg`, every nameless file of the field is `photo`) and never safe as a path: store an upload
+under a name of your own (an id, as above) and keep the client's name only as data.
+
 What a crash leaves behind is removed at start, once the routes are mounted: the files of a process
 that no longer runs, and those of this process id from before it started (a restarted container);
 those of another process still running stay. On a function platform the form arrives whole in the

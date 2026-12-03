@@ -1045,9 +1045,10 @@ export function serverSuite(
       assert.equal(locked.status, 409);
       const lockedBody = (await locked.json()) as Record<string, unknown>;
       testMatch.like(lockedBody, { name: 'OrderLockedError' });
-      // The standard body: the time and the services next to the error.
+      // The standard body: the time next to the error; the services it went through only for a
+      // caller inside the platform (PROPAGATION_TRUSTED_KINDS), never for this outside caller.
       assert.equal(typeof lockedBody['time'], 'number');
-      assert.equal(Array.isArray(lockedBody['services']), true);
+      assert.equal('services' in lockedBody, false);
       const missing = await call('/nothing');
       assert.equal(missing.status, 404);
       testMatch.like(await missing.json(), {
