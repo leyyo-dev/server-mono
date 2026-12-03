@@ -1553,11 +1553,20 @@ class HttpServerImpl implements HttpServer {
     settings: AnswerSettings = this._settingsOf(),
   ): Promise<HttpReply> {
     if (mounted.closed !== undefined) {
+      const closed = mounted.closed;
       // The client sees a hidden 500; the log names the problem, as the warning at start did.
-      log.error('a closed route was called', mounted.closed, {
-        route: `${mounted.route.method} ${mounted.fullPath}`,
-      });
-      return errorReply(mounted.closed, { request, filters: mounted.filters });
+      const answer = (): Promise<HttpReply> => {
+        log.error('a closed route was called', closed, {
+          route: `${mounted.route.method} ${mounted.fullPath}`,
+        });
+        return Promise.resolve(errorReply(closed, { request, filters: mounted.filters }));
+      };
+      // In a context of its own, as a call: the answer and the log line carry the correlation id
+      // of this request, never one the process had before (nvl finding of 2026-12-03).
+      const given = correlation.fromHeaders(request.headers);
+      return given === undefined
+        ? asl.run('http', answer)
+        : asl.run('http', answer, { correlationId: given });
     }
     const headers: Record<string, string> = {};
     let status: number | undefined;

@@ -478,6 +478,20 @@ describe('routes without security', () => {
     }
   });
 
+  test('[server-t485] a closed route answers in a context of its own: each call has its correlation id', async () => {
+    config.$testReset();
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'production' })] });
+    const server = mount();
+    const first = await server.inject({ method: 'GET', path: '/shop/open' });
+    const second = await server.inject({ method: 'GET', path: '/shop/open' });
+    const idOf = (reply: { body: unknown }): unknown =>
+      (reply.body as { correlation?: unknown }).correlation;
+    assert.equal(typeof idOf(first), 'string');
+    assert.notEqual(idOf(first), idOf(second));
+  });
+
   test('[server-t262] in production and staging it is closed; SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false keeps it open', async () => {
     for (const env of [{ DEPLOY_ENV: 'production' }, { NODE_ENV: 'staging' }]) {
       config.$testReset();
