@@ -44,6 +44,7 @@ import {
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
+  httpPrefer,
   inputShapes,
   joinPath,
   mediaVersion,
@@ -61,7 +62,6 @@ import {
   viaHeader,
 } from '@leyyo/common-http';
 import { answerLinks } from './answer-links.ts';
-import { httpPrefer } from './http-prefer.ts';
 import { linkHeader } from './link-header.ts';
 import { listLinks } from './list-links.ts';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';

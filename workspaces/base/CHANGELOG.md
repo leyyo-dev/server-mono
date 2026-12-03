@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.71 (2026-12-03)
+
+httpPrefer moves to @leyyo/common-http; re-exported
+
 ## 2.0.70 (2026-12-03)
 
 Mark a JSON body and the write of an input for the handler pipeline (common-1725, common-1726)
