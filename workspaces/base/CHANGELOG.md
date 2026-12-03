@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.74 (2026-12-04)
+
+Dots-only upload names take the field name; _OTHER beyond HTTP methods; log a replaced correlation id
+
 ## 2.0.73 (2026-12-03)
 
 A closed route answers in a context of its own

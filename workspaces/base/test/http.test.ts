@@ -2229,6 +2229,19 @@ describe('multipart limits', () => {
     'Content-Type: application/octet-stream\r\n\r\n';
   const MULTIPART = { 'content-type': 'multipart/form-data; boundary=b' };
 
+  test('[server-t486] a file name that is empty after its path or only dots takes the name of its field', async () => {
+    for (const given of ['..', '.', 'a/..']) {
+      const text =
+        `--b\r\nContent-Disposition: form-data; name="photo"; filename="${given}"\r\n` +
+        'Content-Type: image/png\r\n\r\nxyz\r\n--b--\r\n';
+      const read = await readBody(new TextEncoder().encode(text), MULTIPART, {
+        bodyLimitBytes: 200,
+        uploadLimitBytes: 1000,
+      });
+      assert.equal(read.files['photo']?.[0]?.name, 'photo', given);
+    }
+  });
+
   test('[server-t220] fields count: within bodyLimitBytes, with the files within uploadLimitBytes, 1000 parts', async () => {
     const large = new FormData();
     large.append('caption', 'x'.repeat(300));

@@ -13,7 +13,7 @@ import {
   type LogWriterOptions,
   Output,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
 import {
   Controller,
@@ -100,6 +100,26 @@ describe('access log', () => {
     assert.deepEqual(lines(out), []);
   });
 
+  test('[server-t488] a malformed correlation id is replaced and logged at debug, cut to 32 characters', async () => {
+    const out: string[] = [];
+    ArrayWriterProvider.create(out).attach();
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', LOG_LEVEL: 'debug' }, 'env')],
+    });
+    const sent = 'x'.repeat(2000);
+    const reply = await server().inject({
+      method: 'GET',
+      path: '/orders-api/orders/7',
+      headers: { 'correlation-id': sent },
+    });
+    const given = reply.headers['Correlation-Id'];
+    assert.notEqual(given, sent);
+    const line = out
+      .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
+      .find((l) => l.message === 'a malformed correlation id was replaced');
+    testMatch.like(line?.fields, { length: 2000, start: 'x'.repeat(32), correlationId: given });
+  });
+
   test('[server-t253] HTTP_SHOULD_LOG_ACCESS writes one line per request, without the query', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
@@ -128,6 +148,19 @@ describe('access log', () => {
 });
 
 describe('a request no route takes', () => {
+  test('[server-t487] a method outside HTTP and PATCH is measured as _OTHER, whatever node:http knows', async () => {
+    const infra = testTool.infra();
+    const memory = server();
+    for (const method of ['PURGE', 'PROPFIND', 'REPORT', 'DELETE']) {
+      // A method no route type names reaches the server as the client sent it.
+      await memory.inject({ method: method as 'GET', path: '/orders-api/nothing' });
+    }
+    assert.deepEqual(
+      infra.metrics.get('http_server_requests_total')?.calls.map((c) => c.labels['method']),
+      ['_OTHER', '_OTHER', '_OTHER', 'DELETE'],
+    );
+  });
+
   test('[server-t408] a 404 is measured without a route, logged with its correlation id and filtered in its call', async () => {
     const infra = testTool.infra();
     const out: string[] = [];

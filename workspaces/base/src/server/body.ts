@@ -301,7 +301,15 @@ function readMultipart(
       }
     });
     parser.on('file', (name, stream, info) => {
-      const spool = new UploadSpool(limits.uploads, info.filename ?? name, info.mimeType);
+      // A name the client left empty or made only of dots (`..`, which busboy's basename turns
+      // into '') is no file name: the field's name stands in, so `moveTo(join(dir, file.name))`
+      // never lands on a folder (nvl-t811).
+      const given = info.filename ?? '';
+      const spool = new UploadSpool(
+        limits.uploads,
+        /^\.*$/.test(given) ? name : given,
+        info.mimeType,
+      );
       spools.push({ field: name, spool });
       stream.on('data', (chunk: Buffer) => {
         if (isDone) {

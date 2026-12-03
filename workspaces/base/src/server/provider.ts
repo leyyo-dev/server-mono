@@ -1,5 +1,4 @@
 import {
-  METHODS,
   STATUS_CODES,
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -49,8 +48,23 @@ const log = logger.named('leyyo.http.HttpServerProvider');
 /** The order of the methods of an `Allow` header. */
 const ALLOW_ORDER: readonly string[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-/** The methods `node:http` knows: the metrics label of an unmatched request is one of them. */
-const KNOWN_METHODS: ReadonlySet<string> = new Set(METHODS);
+/**
+ * The methods of the metrics label of an unmatched request: those of HTTP itself and PATCH, as
+ * OpenTelemetry's `http.request.method` names them. The other methods `node:http` knows (PURGE,
+ * PROPFIND, REPORT, ...) are `_OTHER`, so made-up requests add no series (nvl-t766).
+ * @see RFC 9110 9.3
+ */
+const KNOWN_METHODS: ReadonlySet<string> = new Set([
+  'GET',
+  'HEAD',
+  'POST',
+  'PUT',
+  'DELETE',
+  'CONNECT',
+  'OPTIONS',
+  'TRACE',
+  'PATCH',
+]);
 
 /** The metrics label of a method the server does not know (OpenTelemetry `http.request.method`). */
 const OTHER_METHOD = '_OTHER';

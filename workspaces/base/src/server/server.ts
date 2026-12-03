@@ -1545,6 +1545,25 @@ class HttpServerImpl implements HttpServer {
     }
   }
 
+  /**
+   * Logs a correlation id the caller sent that was not taken (malformed, or longer than 128
+   * characters), with the id given instead (nvl-t748, nvl-t750). At debug, since anyone can send
+   * one; the value is cut to its first 32 characters.
+   */
+  private _logDroppedCorrelation(headers: Readonly<Record<string, string>>): void {
+    const name = correlation.header;
+    const raw = name === undefined ? undefined : headers[name.toLowerCase()];
+    if (raw === undefined) {
+      return;
+    }
+    log.debug('a malformed correlation id was replaced', {
+      header: name,
+      length: raw.length,
+      start: raw.slice(0, 32),
+      correlationId: asl.correlationId,
+    });
+  }
+
   /** The answer of the route's call; `refused` fails it before the input is read (a version). */
   private async _answer(
     mounted: MountedRoute,
@@ -1631,6 +1650,8 @@ class HttpServerImpl implements HttpServer {
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
         asl.setCorrelationId(given);
+      } else {
+        this._logDroppedCorrelation(request.headers);
       }
       correlation.toHeaders(correlationHeaders);
       // The caller's trace context, and the fields another service propagated (W3C baggage)
