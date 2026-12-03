@@ -79,19 +79,10 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    * is logged as a warning (`pending`) and left; `0` waits for nothing.
    */
   protected async settleDeferred(limitMs: number): Promise<void> {
-    if (limitMs <= 0 || backgroundWork.pending === 0) {
+    if (limitMs <= 0) {
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const isSettled = await Promise.race([
-      backgroundWork.settle().then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => {
-          resolve(false);
-        }, limitMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    const isSettled = await backgroundWork.settleWithin(limitMs);
     if (!isSettled) {
       log.warn('deferred work is still running when the function answers; it is left', {
         provider: this.tech,

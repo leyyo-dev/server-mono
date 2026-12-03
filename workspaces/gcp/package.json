@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-gcp",
-  "version": "2.0.27",
+  "version": "2.0.28",
   "description": "The Google Cloud servers of the Leyyo platform: Cloud Run functions serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -61,12 +61,12 @@
   },
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.60",
-    "@leyyo/core": "^2.0.153",
+    "@leyyo/core": "^2.0.155",
     "@leyyo/server": "^2.0.66"
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.60",
-    "@leyyo/core": "^2.0.153",
+    "@leyyo/core": "^2.0.155",
     "@leyyo/server": "*",
     "@leyyo/server-testing": "*"
   },
