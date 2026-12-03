@@ -30,6 +30,7 @@
     "workspaces/aws",
     "workspaces/azure",
     "workspaces/gcp",
+    "workspaces/fetch",
     "workspaces/render",
     "workspaces/link-sql",
     "workspaces/link-document"

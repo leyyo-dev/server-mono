@@ -39,6 +39,7 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 | aws           | `workspaces/aws`           | `@leyyo/server-aws`           | the AWS servers: Lambda (`x-be-component`)                                            |
 | azure         | `workspaces/azure`         | `@leyyo/server-azure`         | the Azure servers: Azure Functions (`x-be-component`)                                 |
 | gcp           | `workspaces/gcp`           | `@leyyo/server-gcp`           | the Google Cloud servers: Cloud Run functions (`x-be-component`)                      |
+| fetch         | `workspaces/fetch`         | `@leyyo/server-fetch`         | a standard `Request` to a `Response`: Bun, Deno, fetch platforms (`x-be-component`)   |
 | render        | `workspaces/render`        | `@leyyo/server-render`        | `@Render`: a route answered as an HTML page of a template (`x-be-component`)          |
 | link-sql      | `workspaces/link-sql`      | `@leyyo/server-link-sql`      | the marks of signed links made for one use on a SQL connection (`x-be-component`)     |
 | link-document | `workspaces/link-document` | `@leyyo/server-link-document` | the marks of signed links made for one use on a document store (`x-be-component`)     |
