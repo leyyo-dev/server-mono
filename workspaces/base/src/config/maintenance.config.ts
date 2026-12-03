@@ -7,5 +7,7 @@ import { Alias, Config, Field } from '@leyyo/core';
  */
 @Config('leyyo.http.MaintenanceConfig', { prefix: 'SERVER_MAINTENANCE' })
 export class MaintenanceConfig {
-  @Field('boolean') @Alias('HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB') canSwitchFromHub = false;
+  @Field('boolean')
+  @Alias('HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB')
+  canSwitchFromHub = false;
 }

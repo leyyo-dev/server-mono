@@ -36,8 +36,12 @@ const EMAIL = zofia?.email ?? 'zofia.wojcik@mail.example';
 
 /** The input of the unsubscribe link: the list in the path, the address in the query. */
 class UnsubscribeDto {
-  @Path() @Field('leyyo.core.PlainText') list!: string;
-  @Query() @Field('leyyo.core.PlainText') email!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  list!: string;
+  @Query()
+  @Field('leyyo.core.PlainText')
+  email!: string;
 }
 
 @Fqn('velo.notification.NewsletterController')
@@ -63,7 +67,9 @@ let confirmed = 0;
 
 /** The input of the confirmation link. */
 class ConfirmDto {
-  @Query() @Field('leyyo.core.PlainText') email!: string;
+  @Query()
+  @Field('leyyo.core.PlainText')
+  email!: string;
 }
 
 @Fqn('velo.account.AccountController')

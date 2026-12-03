@@ -17,17 +17,25 @@ import { Controller } from '@leyyo/server';
 
 /** The input of the secured routes. */
 export class SecuredIdDto {
-  @Path() @Field('leyyo.core.PlainText') id!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 /** What the worker saw of its caller. */
 export class SecuredSeenDto {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('boolean') isWorker!: boolean;
-  @Field('leyyo.core.PlainText') subject!: string;
-  @Field('boolean') hasToken!: boolean;
-  @Field('boolean') hasAuthorization!: boolean;
-  @Field('boolean') canAudit!: boolean;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('boolean')
+  isWorker!: boolean;
+  @Field('leyyo.core.PlainText')
+  subject!: string;
+  @Field('boolean')
+  hasToken!: boolean;
+  @Field('boolean')
+  hasAuthorization!: boolean;
+  @Field('boolean')
+  canAudit!: boolean;
 }
 
 /** An isolated controller whose routes need an authenticated caller with grants. */

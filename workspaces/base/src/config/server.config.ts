@@ -22,14 +22,17 @@ export class ServerConfig {
    * set them unless the service says so. An internal service behind the gateway, whose callers
    * are other services, turns it on. `.http({ isBaggageTrusted })` of the setup wins over it.
    */
-  @Field('boolean | undefined') isBaggageTrusted: boolean | undefined;
+  @Field('boolean | undefined')
+  isBaggageTrusted: boolean | undefined;
   /**
    * `SERVER_SHOULD_LOG_ACCESS`: whether the server writes an access log line per answered request;
    * off by default, as what stands in front of the service (an Ingress, a gateway, a load
    * balancer) often writes one already. The older key `HTTP_SHOULD_LOG_ACCESS` is still read when
    * the new one is not set.
    */
-  @Field('boolean') @Alias('HTTP_SHOULD_LOG_ACCESS') shouldLogAccess = false;
+  @Field('boolean')
+  @Alias('HTTP_SHOULD_LOG_ACCESS')
+  shouldLogAccess = false;
   /**
    * `SERVER_STREAM_WRITE_STALL_MS`: the longest time a streamed answer (server-sent events,
    * NDJSON, a multipart answer, a file, gRPC-Web) may wait for its client to take more bytes, its
@@ -39,21 +42,24 @@ export class ServerConfig {
    * turns the limit off; at most 2147483647. `.http({ streamWriteStallMs })` of the setup wins
    * over it.
    */
-  @Field('leyyo.core.Integer') streamWriteStallMs = 60_000;
+  @Field('leyyo.core.Integer')
+  streamWriteStallMs = 60_000;
   /**
    * `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`: whether a route with neither security nor `@Public` is
    * closed in production and staging (`DEPLOY_ENV`, else `NODE_ENV`; it answers a developer error,
    * 500), on by default; `false` keeps it open there too, with the warning only
    * (`leyyo.server.route.unsecured`), as in every other environment.
    */
-  @Field('boolean') shouldCloseUnsecuredRoutes = true;
+  @Field('boolean')
+  shouldCloseUnsecuredRoutes = true;
   /**
    * `SERVER_UPLOAD_TEMP_DIR`: the folder of the temp files of uploads (`uploadStorage` `'temp'`
    * or a spill threshold); `os.tmpdir()` when unset. On Kubernetes an `emptyDir` volume mounted
    * there, counted in the pod's `ephemeral-storage` limit; on Lambda it is `/tmp`. Files are named
    * `leyyo-upload-<pid>-<random>` with mode 0600; what a crash left is removed at start.
    */
-  @Field('string | undefined') uploadTempDir: string | undefined;
+  @Field('string | undefined')
+  uploadTempDir: string | undefined;
 }
 
 /**

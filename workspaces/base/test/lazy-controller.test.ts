@@ -37,7 +37,9 @@ afterEach(async () => {
 
 /** An input that reads no path parameter: a route of `/:orderId` with it cannot work. */
 class SearchDto {
-  @Query() @Field('leyyo.core.PlainText | undefined') q?: string;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  q?: string;
 }
 
 /** The class of a `@Lazy()` controller under an FQN and a base path, as its module defines it. */

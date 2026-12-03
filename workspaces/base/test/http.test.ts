@@ -106,22 +106,32 @@ import { OrderIdDto, memoryServer } from './fixtures.ts';
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('leyyo.core.Integer') id!: number;
-  @Field('leyyo.core.PlainText') title!: string;
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  title!: string;
 }
 
 class NewOrderDto {
-  @Field('leyyo.core.PlainText') title!: string;
-  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
+  @Field('leyyo.core.PlainText')
+  title!: string;
+  @Header('Accept-Language')
+  @Field('leyyo.core.PlainText | undefined')
+  language?: string;
 }
 
 class OrderQuery extends PageQuery {
-  @Field('leyyo.core.PlainText | undefined') title?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  title?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
-  @Body() @Field('leyyo.core.PlainText') caption!: string;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Body()
+  @Field('leyyo.core.PlainText')
+  caption!: string;
   @Upload({ maxSizeBytes: 10, types: ['image/png'] })
   @Field('leyyo.http.HttpFile')
   image!: HttpFile;
@@ -208,8 +218,13 @@ class OrderController extends OrderApi {
 
 // leyyo-sample-start: server#2
 export class RentalDto {
-  @Body() @Field('leyyo.core.PlainText') modelId!: string;
-  @Body() @Field('number') @Integer({ min: 18 }) riderAge!: number;
+  @Body()
+  @Field('leyyo.core.PlainText')
+  modelId!: string;
+  @Body()
+  @Field('number')
+  @Integer({ min: 18 })
+  riderAge!: number;
 }
 // leyyo-sample-end
 
@@ -452,7 +467,9 @@ describe('server', () => {
     @Controller()
     class Twice extends OrderApi {}
     class BadPathDto {
-      @Path() @Field('leyyo.core.Integer') id!: number;
+      @Path()
+      @Field('leyyo.core.Integer')
+      id!: number;
     }
     @Controller({ path: '/bad' })
     class Bad {
@@ -733,8 +750,12 @@ describe('middleware options', () => {
 });
 
 class LangDto {
-  @Path() @Field('leyyo.core.PlainText') lang!: string;
-  @Query() @Field('boolean | undefined') multi?: boolean;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  lang!: string;
+  @Query()
+  @Field('boolean | undefined')
+  multi?: boolean;
 }
 
 /** Sets the call's language as a caller middleware would, then fails. */
@@ -1167,13 +1188,17 @@ describe('reserved path', () => {
 });
 
 class SearchFilter {
-  @Field('leyyo.core.PlainText') status!: string;
-  @Field('leyyo.core.PlainText | undefined') city?: string;
+  @Field('leyyo.core.PlainText')
+  status!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  city?: string;
 }
 
 class SearchInput {
-  @Field(SearchFilter) filter!: SearchFilter;
-  @Field('List<leyyo.core.PlainText>') tags!: string[];
+  @Field(SearchFilter)
+  filter!: SearchFilter;
+  @Field('List<leyyo.core.PlainText>')
+  tags!: string[];
 }
 
 @Controller({ path: '/search' })
@@ -1506,7 +1531,8 @@ describe('a base path read at mount', () => {
 });
 
 class PageDto {
-  @Field('leyyo.core.PlainText') title!: string;
+  @Field('leyyo.core.PlainText')
+  title!: string;
 }
 
 @Controller({ path: '/pages' })
@@ -1726,16 +1752,21 @@ describe('event streams', () => {
 });
 
 class OrderV2Dto {
-  @Field('leyyo.core.Integer') id!: number;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 class OrderKeyDto {
-  @Path() @Field('leyyo.core.Integer') key!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  key!: number;
 }
 
 class RenameDto {
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 @Controller({ path: '/versioned' })

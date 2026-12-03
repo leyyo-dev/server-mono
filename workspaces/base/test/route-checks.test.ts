@@ -64,15 +64,20 @@ const openDef = registry.define({
 const Open = openDef.factory(() => openDef.decorate());
 
 class BikeIdDto {
-  @Path() @Field('leyyo.core.Integer') bikeId!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  bikeId!: number;
 }
 
 class CategoryDto {
-  @Path() @Field('leyyo.core.PlainText') category!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  category!: string;
 }
 
 class BikeDto {
-  @Field('leyyo.core.Integer') id!: number;
+  @Field('leyyo.core.Integer')
+  id!: number;
 }
 
 describe('route order', () => {
@@ -126,7 +131,9 @@ describe('routes no order resolves', () => {
       }
     }
     class SlugDto {
-      @Path() @Field('leyyo.core.PlainText') slug!: string;
+      @Path()
+      @Field('leyyo.core.PlainText')
+      slug!: string;
     }
     @Controller({ path: '/bikes' })
     class BikeBySlugController {
@@ -192,20 +199,29 @@ describe('routes no order resolves', () => {
 
 describe('routes that cannot work', () => {
   class RepeatedDto {
-    @Path() @Field('leyyo.core.Integer') id!: number;
+    @Path()
+    @Field('leyyo.core.Integer')
+    id!: number;
   }
 
   class ShopDto {
-    @Path() @Field('leyyo.core.Integer') branchId!: number;
-    @Field('leyyo.core.Integer') id!: number;
+    @Path()
+    @Field('leyyo.core.Integer')
+    branchId!: number;
+    @Field('leyyo.core.Integer')
+    id!: number;
   }
 
   class SearchDto {
-    @Body() @Field('leyyo.core.PlainText') text!: string;
+    @Body()
+    @Field('leyyo.core.PlainText')
+    text!: string;
   }
 
   class QueryIdDto {
-    @Query() @Field('leyyo.core.Integer') bikeId!: number;
+    @Query()
+    @Field('leyyo.core.Integer')
+    bikeId!: number;
   }
 
   @Controller({ path: '/velo' })

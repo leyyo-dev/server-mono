@@ -9,5 +9,6 @@ export class SignedUrlConfig {
    * e.g. `https://api.velo.example`; never part of the signature. Without it the links are paths
    * (`/notification-api/newsletters/unsubscribe?...`). `baseUrl` of a call wins over it.
    */
-  @Field('leyyo.core.Url | undefined') baseUrl: string | undefined;
+  @Field('leyyo.core.Url | undefined')
+  baseUrl: string | undefined;
 }

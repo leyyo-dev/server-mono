@@ -14,7 +14,10 @@ describe('field sources', () => {
   test('[server-t147] a field has one source, paths are checked, a contract method never runs', () => {
     const twoSources = () => {
       class Both {
-        @Query() @Body() @Field('leyyo.core.PlainText') x!: string;
+        @Query()
+        @Body()
+        @Field('leyyo.core.PlainText')
+        x!: string;
       }
       return routesOf(Both);
     };

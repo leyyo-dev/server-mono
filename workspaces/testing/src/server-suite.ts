@@ -69,27 +69,42 @@ import type { HandlerContext } from '@leyyo/core';
 class OrderLockedError extends ConflictError {}
 
 class OrderDto {
-  @Field('leyyo.core.Integer') id!: number;
-  @Field('leyyo.core.PlainText') title!: string;
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  title!: string;
 }
 
 class OrderIdDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
 }
 
 class FeedQuery {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
-  @Header('Last-Event-ID') @Field('leyyo.core.PlainText | undefined') lastEventId?: string;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Header('Last-Event-ID')
+  @Field('leyyo.core.PlainText | undefined')
+  lastEventId?: string;
 }
 
 class NewOrderDto {
-  @Field('leyyo.core.PlainText') title!: string;
-  @Header('Accept-Language') @Field('leyyo.core.PlainText | undefined') language?: string;
+  @Field('leyyo.core.PlainText')
+  title!: string;
+  @Header('Accept-Language')
+  @Field('leyyo.core.PlainText | undefined')
+  language?: string;
 }
 
 class AvatarDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
-  @Body() @Field('leyyo.core.PlainText') caption!: string;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Body()
+  @Field('leyyo.core.PlainText')
+  caption!: string;
   @Upload({ maxSizeBytes: 10, types: ['image/png'] })
   @Field('leyyo.http.HttpFile')
   image!: HttpFile;
@@ -97,33 +112,47 @@ class AvatarDto {
 
 /** What the avatar route answers: the file's size and text, and the caption. */
 class AvatarReplyDto {
-  @Field('leyyo.core.Integer') size!: number;
-  @Field('string') caption!: string;
-  @Field('string') text!: string;
+  @Field('leyyo.core.Integer')
+  size!: number;
+  @Field('string')
+  caption!: string;
+  @Field('string')
+  text!: string;
 }
 
 /** What the notes route answers. */
 class NoteReplyDto {
-  @Field('leyyo.core.Integer') orderId!: number;
-  @Field('string') text!: string;
-  @Field('string | undefined') theme?: string;
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Field('string')
+  text!: string;
+  @Field('string | undefined')
+  theme?: string;
 }
 
 /** What the scan route answers: the size of the body and whether it came as bytes. */
 class ScanReplyDto {
-  @Field('number') size!: number;
-  @Field('boolean') isBytes!: boolean;
+  @Field('number')
+  size!: number;
+  @Field('boolean')
+  isBytes!: boolean;
 }
 
 /** A search whose fields are all optional: any object passes, a body that is not one never. */
 class SearchDto {
-  @Field('leyyo.core.PlainText | undefined') text?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  text?: string;
 }
 
 class NoteDto {
-  @Path() @Field('leyyo.core.Integer') orderId!: number;
-  @Field('leyyo.core.PlainText') text!: string;
-  @Cookie('Theme') @Field('leyyo.core.PlainText | undefined') theme?: string;
+  @Path()
+  @Field('leyyo.core.Integer')
+  orderId!: number;
+  @Field('leyyo.core.PlainText')
+  text!: string;
+  @Cookie('Theme')
+  @Field('leyyo.core.PlainText | undefined')
+  theme?: string;
 }
 
 @HttpApi('/orders')
@@ -508,12 +537,18 @@ class SuiteMoreController extends SuiteMoreApi {
 }
 
 class PartDto {
-  @Path() @Field('leyyo.core.PlainText') partId!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  partId!: string;
 }
 
 class PartViewDto {
-  @Path() @Field('leyyo.core.PlainText') partId!: string;
-  @Path() @Field('leyyo.core.PlainText') view!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  partId!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  view!: string;
 }
 
 /**
@@ -559,8 +594,12 @@ const downloads = { isEndlessStopped: false, isSignalAborted: false, headReads: 
 
 /** The conditions of the range route. */
 class RangeQuery {
-  @Header('Range') @Field('leyyo.core.PlainText | undefined') range?: string;
-  @Header('If-None-Match') @Field('leyyo.core.PlainText | undefined') ifNoneMatch?: string;
+  @Header('Range')
+  @Field('leyyo.core.PlainText | undefined')
+  range?: string;
+  @Header('If-None-Match')
+  @Field('leyyo.core.PlainText | undefined')
+  ifNoneMatch?: string;
 }
 
 /** Downloads streamed as they are read: a large file, a range, an endless one, a HEAD. */
@@ -703,14 +742,22 @@ class SuiteFixedPartController {
 
 /** A form with one file, and where the handler keeps it (`moveTo`), if anywhere. */
 class StoredFileDto {
-  @Body() @Field('leyyo.core.PlainText | undefined') keepAs?: string;
-  @Upload() @Field('leyyo.http.HttpFile') file!: HttpFile;
+  @Body()
+  @Field('leyyo.core.PlainText | undefined')
+  keepAs?: string;
+  @Upload()
+  @Field('leyyo.http.HttpFile')
+  file!: HttpFile;
 }
 
 /** A form with a small file and a large one. */
 class SpilledFilesDto {
-  @Upload() @Field('leyyo.http.HttpFile') small!: HttpFile;
-  @Upload() @Field('leyyo.http.HttpFile') large!: HttpFile;
+  @Upload()
+  @Field('leyyo.http.HttpFile')
+  small!: HttpFile;
+  @Upload()
+  @Field('leyyo.http.HttpFile')
+  large!: HttpFile;
 }
 
 /** What a file of an upload route looks like to its handler. */

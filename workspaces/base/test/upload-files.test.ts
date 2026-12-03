@@ -18,7 +18,9 @@ import {
 } from '@leyyo/server';
 
 class AvatarDto {
-  @Upload() @Field('leyyo.http.HttpFile') image!: HttpFile;
+  @Upload()
+  @Field('leyyo.http.HttpFile')
+  image!: HttpFile;
 }
 
 @Controller({ path: '/avatars' })

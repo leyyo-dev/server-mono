@@ -19,5 +19,6 @@ export class AzureFunctionsConfig {
    * scaled in. 2 seconds by default; `0` waits for nothing; at most 2147483647.
    * `.functions({ settleMs })` of the setup wins over it.
    */
-  @Field('leyyo.core.Integer') settleMs = 2_000;
+  @Field('leyyo.core.Integer')
+  settleMs = 2_000;
 }

@@ -15,14 +15,19 @@ import { Controller } from '@leyyo/server';
 
 /** The input of the report route. */
 export class ReportIdDto {
-  @Path() @Field('leyyo.core.PlainText') id!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 /** What the isolated route answers: what its worker saw of the call. */
 export class ReportSeenDto {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('boolean') isWorker!: boolean;
-  @Field('leyyo.core.PlainText') correlationId!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('boolean')
+  isWorker!: boolean;
+  @Field('leyyo.core.PlainText')
+  correlationId!: string;
 }
 
 const log = logger.named('server-test.IsolatedReportController');
