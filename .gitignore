@@ -16,3 +16,6 @@ CLAUDE.md
 
 # Vitest output files
 .vitest/
+
+# The bundle of the Lambda real-run test (workspaces/aws/test/real-run.test.ts)
+.lambda/

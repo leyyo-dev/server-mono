@@ -64,3 +64,20 @@ since November 2025 and deprecated on 2028-04-30, in every Region
 ([Lambda runtimes](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html), as of
 2026-11-25). On an older runtime the first call warns `leyyo.server.platform.node` (`nodeRuntime`
 of `@leyyo/server`), naming the platform and its version; nothing is stopped.
+
+## On the Lambda runtime
+
+`test/real-run.test.ts` bundles a function (`test/lambda/function.ts`: the echo controller under
+the context path `orders-api`) into `.lambda/` and calls it through AWS Lambda's own Node.js 24
+image with its runtime interface emulator (`ly-lambda` of leyyo/docker-compose, port 39070): a
+route answers 200, a missing route 404 with its name, an invalid input 422 (server-t471,
+server-t472). It runs when `SERVER_AWS_LAMBDA_URL` is set:
+
+```bash
+LY_LAMBDA_TASK=$PWD/workspaces/aws/.lambda docker compose -f ../docker-compose/test-containers/compose.yaml --profile lambda up -d
+SERVER_AWS_LAMBDA_URL=http://127.0.0.1:39070/2015-03-31/functions/function/invocations npx vitest run workspaces/aws/test/real-run.test.ts
+```
+
+Restart the container after the function changed; the runtime keeps a loaded handler. The
+runtime sets `TZ` in its POSIX form (`:UTC` on AWS, `:/etc/localtime` in the emulator), which
+`@leyyo/core` reads from 2.0.152 on; the provider needs that version.
