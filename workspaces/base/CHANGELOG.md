@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.77 (2026-12-04)
+
+server: README on services and the names of 5xx answers; Node 24
+
 ## 2.0.76 (2026-12-04)
 
 server: check upload fields while reading, refuse undeclared files, listen in @OnServe
