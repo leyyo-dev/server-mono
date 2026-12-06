@@ -1,0 +1,9 @@
+{
+  "leyyo.server.testing.FuzzController": "2.0.0",
+  "leyyo.server.testing.FuzzController.item": "2.0.0",
+  "leyyo.server.testing.FuzzController.read": "2.0.0",
+  "leyyo.server.testing.FuzzController.write": "2.0.0",
+  "leyyo.server.testing.LegacyFuzzController": "2.0.0",
+  "leyyo.server.testing.LegacyFuzzController.all": "2.0.0",
+  "leyyo.server.testing.LegacyFuzzController.item": "2.0.0"
+}

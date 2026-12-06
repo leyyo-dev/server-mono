@@ -25,6 +25,8 @@ import {
   Field,
   Input,
   Integer,
+  Injectable,
+  OnServe,
   languagePolicy,
   MapErrorTextSource,
   MultipleError,
@@ -433,13 +435,37 @@ describe('server', () => {
 
   test('[server-t155] the lifecycle mounts the routes and starts the server when the application is ready', async () => {
     const memory = MemoryHttpProvider.create().attach();
+    const closed = vi.spyOn(memory, 'close');
     const lifecycle = testTool.lifecycle([HttpServerHost, OrderController]);
-    onTestFinished(async () => {
-      await lifecycle.stop();
-    });
     await lifecycle.start();
-    assert.ok(httpServer.routes.length > 0);
-    assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
+    try {
+      assert.ok(httpServer.routes.length > 0);
+      assert.equal((await memory.inject({ method: 'GET', path: '/orders/1' })).status, 200);
+    } finally {
+      await lifecycle.stop();
+    }
+    assert.equal(closed.mock.calls.length, 1);
+  });
+
+  test('[server-t501] a failed serve hook closes the HTTP provider during startup rollback', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    const closed = vi.spyOn(memory, 'close');
+    const listened = vi.spyOn(memory, 'listen');
+
+    @Injectable()
+    class BrokenServe {
+      @OnServe({ after: [HttpServerHost] })
+      serve(): void {
+        assert.equal(listened.mock.calls.length, 1);
+        throw new Error('injected serve failure');
+      }
+    }
+
+    const lifecycle = testTool.lifecycle([HttpServerHost, OrderController, BrokenServe]);
+    await assert.rejects(lifecycle.start());
+    assert.equal(lifecycle.state, 'failed');
+    assert.equal(listened.mock.calls.length, 1);
+    assert.equal(closed.mock.calls.length, 1);
   });
 
   test('[server-t333] the lifecycle mounts only the controllers of its application, from its container', async () => {
@@ -2676,6 +2702,58 @@ describe('starting the server', () => {
     await Promise.all([first, closing]);
     assert.equal(listened.mock.calls.length, 1);
     assert.equal(closed.mock.calls.length, 1);
+  });
+
+  test('[server-t502] a listen that outlasts close is cleaned up when it eventually opens', async () => {
+    vi.useFakeTimers();
+    const memory = memoryServer([]);
+    const late = Promise.withResolvers<{ host: string; port: number }>();
+    const listened = vi.spyOn(memory, 'listen').mockReturnValueOnce(late.promise);
+    const closed = vi.spyOn(memory, 'close');
+    const opening = httpServer.listen();
+
+    try {
+      const closing = httpServer.close({ timeoutMs: 40 });
+      await vi.advanceTimersByTimeAsync(20);
+      assert.deepEqual(closed.mock.calls, [[{ timeoutMs: 0 }]]);
+      await vi.advanceTimersByTimeAsync(20);
+      await closing;
+      await assert.rejects(httpServer.listen());
+      assert.equal(listened.mock.calls.length, 1);
+
+      late.resolve({ host: 'memory', port: 0 });
+      await opening;
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepEqual(closed.mock.calls, [[{ timeoutMs: 0 }], [{ timeoutMs: 0 }]]);
+      await httpServer.listen();
+      assert.equal(listened.mock.calls.length, 2);
+    } finally {
+      late.resolve({ host: 'memory', port: 0 });
+      await opening;
+      await httpServer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  test('[server-t503] concurrent close calls share a provider close that outlasts the deadline', async () => {
+    vi.useFakeTimers();
+    const memory = memoryServer([]);
+    const providerClose = Promise.withResolvers<undefined>();
+    const closed = vi.spyOn(memory, 'close').mockReturnValueOnce(providerClose.promise);
+
+    try {
+      await httpServer.listen();
+      const first = httpServer.close({ timeoutMs: 25 });
+      const second = httpServer.close({ timeoutMs: 25 });
+      await vi.advanceTimersByTimeAsync(25);
+      await Promise.all([first, second]);
+      assert.equal(closed.mock.calls.length, 1);
+      await assert.rejects(httpServer.listen());
+    } finally {
+      providerClose.resolve(undefined);
+      await httpServer.close();
+      vi.useRealTimers();
+    }
   });
 
   test('[server-t231] a failed listen is forgotten: the next one tries again', async () => {

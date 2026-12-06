@@ -1541,6 +1541,33 @@ export function serverSuite(
       assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 
+    test('[server-t507] disposing an upgrade releases its path without removing a later registration', async () => {
+      if (!server.canUpgrade) {
+        return;
+      }
+      const upgrade = {
+        path: '/suite/released-upgrade',
+        handle: (_request: unknown, socket: { end(text: string): void }) => {
+          socket.end(
+            'HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n',
+          );
+        },
+      };
+      const first = server.addUpgrade(upgrade);
+      let second: (() => void) | undefined;
+      try {
+        assert.match(await upgradeTo(origin, upgrade.path), /^HTTP\/1\.1 101 /);
+        first();
+        assert.match(await upgradeTo(origin, upgrade.path), /^HTTP\/1\.1 404 /);
+        second = server.addUpgrade(upgrade);
+        first();
+        assert.match(await upgradeTo(origin, upgrade.path), /^HTTP\/1\.1 101 /);
+      } finally {
+        first();
+        second?.();
+      }
+    });
+
     test(`[server-t97] an upgrade handler that throws fails that upgrade with 500, never the process`, async () => {
       if (!server.canUpgrade) {
         return;

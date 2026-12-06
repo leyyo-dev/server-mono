@@ -580,13 +580,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
-   * Hands the upgrades of a path to `upgrade.handle` (a WebSocket server); called before `listen`.
+   * Hands the upgrades of a path to `upgrade.handle`. Returns a disposer for this registration.
    * The path below the context path must not be under `/leyyo/` unless its owner is Leyyo's.
    * @throws {DeveloperError} `leyyo.http.reserved-path` for a path under `/leyyo/`,
    * `leyyo.http.upgrade-unsupported` when the server cannot,
    * `leyyo.http.duplicate-upgrade` for a path taken already.
    */
-  addUpgrade(upgrade: HttpUpgrade): void {
+  addUpgrade(upgrade: HttpUpgrade): () => void {
     reservedPath.check(
       reservedPath.belowOf(this.contextPath, upgrade.path),
       { path: upgrade.path },
@@ -616,7 +616,15 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         },
       );
     }
-    this._upgrades.set(upgrade.path, upgrade);
+    const path = upgrade.path;
+    this._upgrades.set(path, upgrade);
+    let registered = true;
+    return () => {
+      if (registered) {
+        registered = false;
+        this._upgrades.delete(path);
+      }
+    };
   }
 
   /**

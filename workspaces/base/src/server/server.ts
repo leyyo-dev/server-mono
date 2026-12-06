@@ -13,6 +13,7 @@ import {
   type CallEndpointInput,
   compileHandler,
   type CompileOptions,
+  closing,
   correlation,
   defineHost,
   DeveloperError,
@@ -34,13 +35,16 @@ import {
   OnDrain,
   OnReady,
   OnServe,
+  OnShutdown,
   pipeline,
   propagation,
   provider,
   registry,
+  ServiceUnavailableError,
   setupError,
   stereotypes,
   testResets,
+  timeLimits,
   type WarningTarget,
 } from '@leyyo/core';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
@@ -488,9 +492,8 @@ export interface HttpServer {
    */
   dispatch(request: FunctionRequest, limits?: Pick<BufferLimits, 'maxBytes'>): Promise<HttpReply>;
   /**
-   * Stops taking requests and waits for the running ones; a start still under way is waited for
-   * first, so the server it opens is closed too. `options.timeoutMs` is the time the caller gives
-   * the close; the drain then ends within it (`HttpServerProvider.close`).
+   * Stops taking requests and waits for the running ones within the close budget. If a pending
+   * start outlasts its share of the budget, cleanup begins and runs again if the listener opens late.
    */
   close(options?: HttpCloseOptions): Promise<void>;
   /** Forgets the mounted routes. Only for tests. */
@@ -501,6 +504,7 @@ class HttpServerImpl implements HttpServer {
   private _provider: HttpServerProvider | undefined;
   /** The start of the provider, while it runs or once it listens; see `listen`. */
   private _listening: Promise<void> | undefined;
+  private _closing = new WeakMap<HttpServerProvider, Promise<void>>();
   /** The versions of the controllers' routes mounted so far, eager and lazy. */
   private _versions: RouteVersion[] = [];
   /** The loads of the lazy controllers mounted from their records, by FQN; see `loadLazy`. */
@@ -1080,11 +1084,17 @@ class HttpServerImpl implements HttpServer {
     if (server === undefined) {
       return Promise.resolve();
     }
+    if (this._closing.has(server)) {
+      return Promise.reject(new ServiceUnavailableError({ provider: server.label }));
+    }
     if (this._listening !== undefined) {
       return this._listening;
     }
     const listening = server.listen().then(
       (address) => {
+        if (this._listening !== listening) {
+          return;
+        }
         log.info('http server listening', {
           provider: server.label,
           port: address.port,
@@ -1125,19 +1135,62 @@ class HttpServerImpl implements HttpServer {
   }
 
   async close(options?: HttpCloseOptions): Promise<void> {
+    const server = this._provider;
+    if (server === undefined) {
+      return;
+    }
+    const explicit = options?.timeoutMs;
+    const timeoutMs =
+      explicit !== undefined && Number.isFinite(explicit)
+        ? Math.max(0, explicit)
+        : Math.max(0, server.drainTimeoutMs) + 1000;
+    let pending = this._closing.get(server);
+    if (pending === undefined) {
+      const listening = this._listening;
+      this._listening = undefined;
+      const closingByProvider = this._closing;
+      pending = this._closeProvider(server, listening, timeoutMs, explicit).finally(() => {
+        closingByProvider.delete(server);
+      });
+      closingByProvider.set(server, pending);
+    }
+    if (await timeLimits.outlasts(pending, timeoutMs)) {
+      log.warn('http server close did not finish in time', { provider: server.label, timeoutMs });
+      void pending.catch((e: unknown) => {
+        log.warn('http server close failed after its deadline', e, { provider: server.label });
+      });
+      return;
+    }
+    await pending;
+  }
+
+  private async _closeProvider(
+    server: HttpServerProvider,
+    listening: Promise<void> | undefined,
+    timeoutMs: number,
+    explicit: number | undefined,
+  ): Promise<void> {
     const started = performance.now();
-    const listening = this._listening;
-    this._listening = undefined;
-    await listening?.catch(() => undefined);
-    const timeoutMs = options?.timeoutMs;
-    await this._provider?.close(
-      timeoutMs === undefined ? {} : { timeoutMs: timeoutMs - (performance.now() - started) },
+    const isLate = listening !== undefined && (await timeLimits.outlasts(listening, timeoutMs / 2));
+    if (isLate) {
+      const about = { provider: server.label };
+      const forceClose = (): Promise<void> =>
+        closing.quietly(() => server.close({ timeoutMs: 0 }), about);
+      const lateClose = listening.then(forceClose, () => undefined);
+      await Promise.all([forceClose(), lateClose]);
+      return;
+    }
+    await server.close(
+      explicit === undefined
+        ? {}
+        : { timeoutMs: Math.max(0, timeoutMs - (performance.now() - started)) },
     );
   }
 
   $testReset(): void {
     this._provider = undefined;
     this._listening = undefined;
+    this._closing = new WeakMap();
     this._versions = [];
     this._lazyLoads = new Map();
     this._router = new HttpRouter();
@@ -2134,6 +2187,8 @@ testResets.register('leyyo.http-server.server', async () => {
  */
 @Injectable()
 export class HttpServerHost {
+  private _needsClose = false;
+
   /**
    * Mounts the routes of the application this host runs in (its container and the controllers
    * among its classes, not every controller of the process). In the worker of an isolated
@@ -2145,7 +2200,7 @@ export class HttpServerHost {
     if (isolated.isWorker) {
       return;
     }
-    httpServer.mount({ container: containerOf(this) });
+    this._needsClose = httpServer.mount({ container: containerOf(this) }) !== undefined;
   }
 
   /** Opens the port, after the verify hooks and the start checks; nothing in a worker. */
@@ -2163,6 +2218,16 @@ export class HttpServerHost {
    */
   @OnDrain()
   async stop(call: HookCall): Promise<void> {
+    if (!this._needsClose) {
+      return;
+    }
+    this._needsClose = false;
     await httpServer.close({ timeoutMs: call.timeoutMs });
+  }
+
+  /** Releases a mounted server when startup rolls back and the drain stage is skipped. */
+  @OnShutdown()
+  async rollback(call: HookCall): Promise<void> {
+    await this.stop(call);
   }
 }
