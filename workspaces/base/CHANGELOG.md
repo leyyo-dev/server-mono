@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.86 (2026-12-10)
+
+server: README on cut event-stream readers, unpausable sources and the cost per reader (server-560)
+
 ## 2.0.85 (2026-12-10)
 
 server: stream answers written by a drain-aware loop instead of Readable.from and pipeline (server-560)

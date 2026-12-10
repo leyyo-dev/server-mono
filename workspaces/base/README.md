@@ -422,6 +422,18 @@ leaves event streams to `streamWriteStallMs`. An event source nobody can pause (
 by every reader, `on()` of `node:events`) queues every event for a reader that stopped, so a
 stalled reader held 53 MiB for 60 seconds in the nvl measurements; a reader that keeps up never
 waits 5 seconds for room in its socket (server-535, server-t548).
+The cut is by design: a reader that pauses longer than the limit, even on a small feed, is cut
+and reconnects (after `retry:` of `@EventStream`, sending back the `Last-Event-ID` the handler
+can go on from),
+where a server without the limit keeps writing into memory for it. The queue of a source nobody
+can pause is the handler's own: the server pulls the next event only when the socket has room,
+so what the source made meanwhile waits in that queue. Bound it in the handler (keep the latest
+event per key, or the last few, and drop the rest) when readers may stall for a while; the limit
+only decides how long the queue grows (server-560).
+An open event stream costs about 37 KiB a reader at its peak (200 readers of 1 KiB events,
+heap and buffers): the chunks are written by a loop that waits for `'drain'`, without
+`Readable.from` and `pipeline`, and the call's context is taken once (`asl.capture`) for every
+callback of the answer (server-560).
 A stream is written after its call returned, from the socket's events, so its log lines (a
 failure, a stall) run in the context of its call (`runInCall` of `HttpReplyStream`, set by the
 server): they carry the request's correlation id, not the application's context (server-543,
