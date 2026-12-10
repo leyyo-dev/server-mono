@@ -4,6 +4,7 @@ import { STATUS_CODES } from 'node:http';
 import { asl, correlation, DeveloperError, logger } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import { RequestTooSlowError } from './errors/request-too-slow.error.ts';
+import { httpCall } from './http-call.ctx.ts';
 import { requestTarget } from './request-target.ts';
 import {
   type HttpCloseOptions,
@@ -209,7 +210,6 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         provider: this.label,
         limitMs,
         part: hasHeaders ? 'body' : 'headers',
-        ...(hasHeaders ? { route: this._routeOf(response) } : {}),
         remoteAddress: (socket as Duplex & { remoteAddress?: string }).remoteAddress,
       });
       socket.end(this._rawReply(this.finish(errorReply(new RequestTooSlowError({ limitMs })))));
@@ -223,29 +223,57 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
 
   /**
    * Runs `work` in a context of the request of `response`, as a call (kind `http`), with the
-   * correlation id its client got or sent: a log line about an answer that is no longer in its
-   * call (a cut, a slow body) is found by that id. Without one the context makes its own.
+   * correlation id its client got (in the head already written) or sent, and the request's method
+   * and path (`http.request.method`, `url.path`; the route template is the call's, not known here):
+   * a log line about an answer that is no longer in its call (a cut, a slow body) is found by that
+   * id. Without one the context makes its own.
    */
   private _inCallOf(response: ServerResponse): (work: () => void) => void {
-    const header = correlation.header;
-    const sent = header === undefined ? undefined : response.getHeader(header);
-    const given =
-      typeof sent === 'string' && sent !== ''
-        ? sent
-        : correlation.fromHeaders(response.req.headers);
+    const request = response.req;
+    const given = this._sentCorrelationOf(response) ?? correlation.fromHeaders(request.headers);
     return (work) => {
+      const inContext = (): void => {
+        httpCall.setAll({
+          method: request.method ?? '',
+          path: (request.url ?? '').split('?', 1)[0] ?? '',
+        });
+        work();
+      };
       if (given === undefined) {
-        asl.run('http', work);
+        asl.run('http', inContext);
       } else {
-        asl.run('http', work, { correlationId: given });
+        asl.run('http', inContext, { correlationId: given });
       }
     };
   }
 
-  /** `METHOD /path` of the request of `response`, without its query (it may carry secrets). */
-  private _routeOf(response: ServerResponse): string {
-    const request = response.req;
-    return `${request.method ?? ''} ${(request.url ?? '').split('?', 1)[0] ?? ''}`;
+  /**
+   * The correlation id in the head of `response`: set with `setHeader`, or written with
+   * `writeHead(status, headers)`, which `getHeader` does not see (Node keeps that head only as the
+   * text it sends, `_header`); `undefined` before the head or without the header.
+   */
+  private _sentCorrelationOf(response: ServerResponse): string | undefined {
+    const header = correlation.header;
+    if (header === undefined) {
+      return undefined;
+    }
+    const set = response.getHeader(header);
+    if (typeof set === 'string' && set !== '') {
+      return set;
+    }
+    const head = (response as ServerResponse & { _header?: string | null })._header;
+    if (typeof head !== 'string') {
+      return undefined;
+    }
+    const name = header.toLowerCase();
+    for (const line of head.split('\r\n')) {
+      const colon = line.indexOf(':');
+      if (colon > 0 && line.slice(0, colon).trim().toLowerCase() === name) {
+        const value = line.slice(colon + 1).trim();
+        return value === '' ? undefined : value;
+      }
+    }
+    return undefined;
   }
 
   /** A whole HTTP/1.1 answer as bytes, for a socket that has no answer object. */
@@ -379,7 +407,6 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
           log.warn('an answer was cut, its client read nothing', {
             provider: this.label,
             streamWriteStallMs: stallMs,
-            route: this._routeOf(response),
             status: response.statusCode,
             bufferedBytes: socket.writableLength,
           });

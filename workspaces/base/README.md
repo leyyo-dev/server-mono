@@ -387,7 +387,8 @@ warning ("a request did not arrive within its limit; answered 408 and closed", w
 `headers` or `body`), and its connection is closed; Node sent a bare 408 and logged nothing
 (server-540). A slow body comes after its headers, so its 408 and its warning are in a context of
 the call: the `Correlation-Id` the client sent (or a new one) in the body and the log line, and the
-route (`POST /orders`, never the query) in the warning (server-t556). Slow headers have no request
+request's method and path (`http.request.method`, `url.path`; never the query) in its attributes
+(server-t556). Slow headers have no request
 yet: their 408 is in the application's context. Other errors Node reports before a request exists
 keep Node's answers (400, 431). `.http({ maxConnections })` caps the connections held at once (no
 cap by default); a connection past it is closed as it comes, without a byte; one warning ("connections
@@ -430,8 +431,8 @@ application has off).
 A whole answer (JSON, text, bytes) has the same limit: from the moment it is written until its
 last byte leaves, a client that reads nothing holds it at most `streamWriteStallMs`; then the
 socket is destroyed and one warning is logged ("an answer was cut, its client read nothing", with
-`route`, `status` and `bufferedBytes`), in a context of the call: the correlation id its client got
-in `Correlation-Id`. Before, only streams were bounded and a whole answer was held
+`status` and `bufferedBytes`), in a context of the call: the correlation id its client got in
+`Correlation-Id` (also one the server made), and the method and path in its attributes. Before, only streams were bounded and a whole answer was held
 without a limit (server-539, server-t547).
 
 A listening server keeps an `'error'` listener for its whole life: a failure of the listening

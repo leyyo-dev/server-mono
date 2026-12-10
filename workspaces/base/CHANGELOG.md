@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.81 (2026-12-10)
+
+server: the cut answer logs the correlation id of its written head; method and path as call attributes instead of a route field
+
 ## 2.0.80 (2026-12-10)
 
 server: no eleventh close listener on stream answers, name the stall option that acted, slow-body 408 and cut answers in the call's context, warn of dropped connections, UploadContentMismatchError

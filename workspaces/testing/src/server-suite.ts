@@ -51,6 +51,7 @@ import {
   HTTP_RESPONSE,
   httpRedirect,
   httpErrorFilters,
+  httpCall,
   httpServer,
   httpStatic,
   UPLOAD_FILE_PREFIX,
@@ -2377,7 +2378,11 @@ export function serverSuite(
         const lines: unknown[][] = [];
         const proto = Logger.prototype as unknown as { readonly warn: unknown };
         const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
-          lines.push([...args, asl.correlationId]);
+          lines.push([
+            ...args,
+            asl.correlationId,
+            `${httpCall.method ?? ''} ${httpCall.path ?? ''}`,
+          ]);
         });
         // Far more than the socket buffers of both sides hold.
         slow.title = 'x'.repeat(32 * 1024 * 1024);
@@ -2389,7 +2394,8 @@ export function serverSuite(
         const startedAt = Date.now();
         const socket = connect(Number(url.port), url.hostname, () => {
           socket.write(
-            `GET /suite/orders/7/slow?secret=1 HTTP/1.1\r\nHost: ${url.host}\r\nCorrelation-Id: cut-answer-547\r\n\r\n`,
+            // No Correlation-Id: the server makes one and sends it in the head.
+            `GET /suite/orders/7/slow?secret=1 HTTP/1.1\r\nHost: ${url.host}\r\n\r\n`,
           );
           // Reads nothing: the answer stays in the buffers (a paused socket never sees the close).
           socket.pause();
@@ -2408,9 +2414,24 @@ export function serverSuite(
         assert.ok(tookMs < 10_000, String(tookMs));
         const cut = lines.filter((l) => l[0] === 'an answer was cut, its client read nothing');
         assert.equal(cut.length, 1);
-        // In a context of the call: its correlation id and route, never the query.
-        testMatch.like(cut[0]?.[1], { route: 'GET /suite/orders/7/slow', status: 200 });
-        assert.equal(cut[0]?.[2], 'cut-answer-547');
+        testMatch.like(cut[0]?.[1], { status: 200 });
+        // In a context of the call: the method and path, never the query, and the correlation id
+        // of the head the client got (written with writeHead, which getHeader does not see).
+        assert.equal(cut[0]?.[3], 'GET /suite/orders/7/slow');
+        let head = '';
+        socket.setEncoding('latin1');
+        socket.on('data', (chunk: string) => {
+          if (!head.includes('\r\n\r\n')) {
+            head += chunk.slice(0, 4096);
+          }
+        });
+        socket.resume();
+        await vi.waitFor(() => {
+          assert.ok(head.includes('\r\n\r\n'));
+        });
+        const sent = /^correlation-id:\s*(\S+)/im.exec(head)?.[1];
+        assert.ok(sent !== undefined, head);
+        assert.equal(cut.at(0)?.[2], sent);
       },
     );
 
@@ -2421,7 +2442,7 @@ export function serverSuite(
       const lines: unknown[][] = [];
       const proto = Logger.prototype as unknown as { readonly warn: unknown };
       const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
-        lines.push([...args, asl.correlationId]);
+        lines.push([...args, asl.correlationId, `${httpCall.method ?? ''} ${httpCall.path ?? ''}`]);
       });
       onTestFinished(() => {
         logged.mockRestore();
@@ -2455,8 +2476,9 @@ export function serverSuite(
         (l) => l[0] === 'a request did not arrive within its limit; answered 408 and closed',
       );
       assert.equal(cut.length, 1);
-      testMatch.like(cut[0]?.[1], { part: 'body', route: 'POST /suite/orders/7/slow' });
+      testMatch.like(cut[0]?.[1], { part: 'body' });
       assert.equal(cut[0]?.[2], 'slow-body-556');
+      assert.equal(cut.at(0)?.[3], 'POST /suite/orders/7/slow');
     });
 
     test(`[server-t546] headers that do not arrive in time are answered 408 in the error shape of leyyo within the limit, logged once`, async () => {
