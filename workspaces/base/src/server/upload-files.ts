@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -57,21 +57,75 @@ export const UPLOAD_FILE_PREFIX = 'leyyo-upload-';
 
 const log = logger.named('leyyo.http.UploadFiles');
 
-/** A file of a form kept in memory, with `moveTo`. */
-class MemoryUpload extends File implements UploadedFile {
+/** How many chunks one `writev` takes (below the IOV_MAX of the platforms, 1024). */
+const WRITEV_BATCH = 1024;
+
+/**
+ * A file of a form kept in memory, with `moveTo`. It keeps the chunks as they were read, not a
+ * `File` made of them: a `File` copies every byte once more (the form held the file twice while
+ * the call ran) and `moveTo` then wrote it through a web stream in small pieces; the chunks are
+ * written with `writev` instead, about four times faster for a large file (server-561).
+ */
+class MemoryUpload implements UploadedFile {
+  readonly size: number;
+  /** When it was received, as `File.lastModified`. */
+  readonly lastModified = Date.now();
   private _path: string | undefined;
+  private readonly _chunks: readonly Uint8Array[];
+
+  constructor(
+    chunks: readonly Uint8Array[],
+    readonly name: string,
+    readonly type: string,
+  ) {
+    this._chunks = chunks;
+    this.size = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  }
 
   get path(): string | undefined {
     return this._path;
   }
 
-  /** Streams the bytes to the file, so a large file is not copied into memory once more (server-527). */
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    return Promise.resolve(this._joined().buffer);
+  }
+
+  /** The whole content as bytes, as `File.bytes()`. */
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return Promise.resolve(this._joined());
+  }
+
+  /** The whole content as UTF-8 text, as `File.text()`. */
+  async text(): Promise<string> {
+    return Promise.resolve(new TextDecoder().decode(this._joined()));
+  }
+
+  stream(): ReadableStream<Uint8Array> {
+    return Readable.toWeb(Readable.from(this._chunks)) as ReadableStream<Uint8Array>;
+  }
+
+  /** Writes the chunks as they are, a batch per `writev`, so the file is not copied once more. */
   async moveTo(destination: string): Promise<void> {
-    await pipeline(
-      Readable.fromWeb(this.stream() as Parameters<typeof Readable.fromWeb>[0]),
-      createWriteStream(destination, { mode: 0o600 }),
-    );
+    const handle = await open(destination, 'w', 0o600);
+    try {
+      for (let at = 0; at < this._chunks.length; at += WRITEV_BATCH) {
+        await handle.writev(this._chunks.slice(at, at + WRITEV_BATCH));
+      }
+    } finally {
+      await handle.close();
+    }
     this._path = destination;
+  }
+
+  /** The content in one new buffer of its own. */
+  private _joined(): Uint8Array<ArrayBuffer> {
+    const joined = new Uint8Array(this.size);
+    let at = 0;
+    for (const chunk of this._chunks) {
+      joined.set(chunk, at);
+      at += chunk.byteLength;
+    }
+    return joined;
   }
 }
 
@@ -170,13 +224,8 @@ export class UploadSpool {
     this._isDone = true;
     const out = this._out;
     if (out === undefined) {
-      const file = new MemoryUpload(this._chunks as Uint8Array<ArrayBuffer>[], this._name, {
-        type: this._type,
-      });
-      // The file holds its own copy: the chunks go, or the form keeps the file twice while the
-      // call runs (server-527).
-      this._chunks.length = 0;
-      return file;
+      // The file takes the chunks over: the form holds the bytes once (server-527, server-561).
+      return new MemoryUpload(this._chunks.splice(0), this._name, this._type);
     }
     out.end();
     await finished(out);
@@ -396,7 +445,7 @@ class UploadFilesImpl implements UploadFiles {
     if (!isDisk) {
       return file instanceof MemoryUpload
         ? file
-        : new MemoryUpload([await file.arrayBuffer()], file.name, { type: file.type });
+        : new MemoryUpload([new Uint8Array(await file.arrayBuffer())], file.name, file.type);
     }
     await mkdir(placement.dir, { recursive: true });
     const path = this.newPath(placement.dir);

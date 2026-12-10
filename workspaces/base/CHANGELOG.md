@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.83 (2026-12-10)
+
+server: a file in memory keeps its chunks and moveTo writes them with writev (server-561)
+
 ## 2.0.82 (2026-12-10)
 
 server: a binary body is the bytes read, shared with rawBody, no second copy

@@ -814,6 +814,19 @@ class SuiteUploadController {
     return { ...seen, kept: file.path };
   }
 
+  @Post('/memory')
+  @UploadStorage('memory')
+  @Input(StoredFileDto)
+  @Output('unknown')
+  async memory(input: StoredFileDto): Promise<Record<string, unknown>> {
+    const file = input.file as UploadedFile;
+    const seen = await seenFile(file);
+    if (input.keepAs !== undefined) {
+      await file.moveTo(input.keepAs);
+    }
+    return { ...seen, kept: file.path };
+  }
+
   @Post('/limited')
   @Input(LimitedFileDto)
   @Output('unknown')
@@ -1231,6 +1244,21 @@ export function serverSuite(
       await vi.waitFor(() => {
         testMatch.same(leftUploads(), []);
       });
+    });
+
+    test(`[server-t565] a file in memory is read whole and moveTo writes its bytes as they came (mode 0600)`, async () => {
+      const keepAs = path.join(assets, 'kept-memory.txt');
+      onTestFinished(() => {
+        fs.rmSync(keepAs, { force: true });
+      });
+      const text = Array.from({ length: 400 }, (_, i) => `line ${String(i)};`).join('');
+      const res = await postForm('/uploads/memory', [['file', text]], { keepAs });
+      assert.equal(res.status, 201);
+      const seen = (await res.json()) as Record<string, unknown>;
+      testMatch.like(seen, { text, streamed: text, size: text.length, kept: keepAs });
+      assert.equal(seen['path'], undefined);
+      assert.equal(fs.readFileSync(keepAs, 'utf8'), text);
+      assert.equal(fs.statSync(keepAs).mode & 0o777, 0o600);
     });
 
     test(`[server-t381] a spill threshold keeps a small file in memory and puts a larger one in a temp file`, async () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.13 (2026-12-10)
+
+server: a file in memory keeps its chunks and moveTo writes them with writev (server-561)
+
 ## 2.0.12 (2026-12-10)
 
 server: the cut answer logs the correlation id of its written head; method and path as call attributes instead of a route field
