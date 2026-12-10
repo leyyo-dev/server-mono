@@ -424,12 +424,18 @@ stalled reader held 53 MiB for 60 seconds in the nvl measurements; a reader that
 waits 5 seconds for room in its socket (server-535, server-t548).
 The cut is by design: a reader that pauses longer than the limit, even on a small feed, is cut
 and reconnects (after `retry:` of `@EventStream`, sending back the `Last-Event-ID` the handler
-can go on from),
-where a server without the limit keeps writing into memory for it. The queue of a source nobody
-can pause is the handler's own: the server pulls the next event only when the socket has room,
-so what the source made meanwhile waits in that queue. Bound it in the handler (keep the latest
-event per key, or the last few, and drop the rest) when readers may stall for a while; the limit
-only decides how long the queue grows (server-560).
+can go on from), where a server without the limit keeps writing into memory for it.
+An event stream is also read ahead while its client's socket is full: the events go into a queue
+of the server, counted in bytes, instead of waiting in the source's own queue where nobody sees
+them. A reader more than `eventStreamMaxQueuedBytes` behind (1 MiB by default,
+`SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `.http({ eventStreamMaxQueuedBytes })` wins) is cut the
+same way at once, without waiting for the stall limit; NestJS cuts a reader by the characters
+queued for it too (server-566, server-t568). A reader that keeps up gets every event in order
+(server-t569). `0` turns the queue off: the server pulls the next event only when the socket has
+room and backpressure holds the source, as for NDJSON; a source nobody can pause then queues in
+the handler for up to the stall limit (server-560). An event stream that a slow but reading
+client takes more than 1 MiB behind a fast source (a bulk feed rather than live events) is cut
+too; send such data as NDJSON, or raise the limit.
 An open event stream costs about 37 KiB a reader at its peak (200 readers of 1 KiB events,
 heap and buffers): the chunks are written by a loop that waits for `'drain'`, without
 `Readable.from` and `pipeline`, and the call's context is taken once (`asl.capture`) for every
@@ -936,7 +942,7 @@ a client outside cannot set them unless the service says so. The trace context (
 read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.

@@ -10,10 +10,14 @@ export const MAX_TIMER_MS = 2_147_483_647;
     const isTimer = (ms: unknown): boolean =>
       ms === undefined ||
       (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_TIMER_MS);
+    const isSize = (bytes: unknown): boolean =>
+      bytes === undefined ||
+      (typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0);
     return (
       isTimer(values['streamWriteStallMs']) &&
       isTimer(values['eventStreamWriteStallMs']) &&
-      isTimer(values['loopHoldWarnMs'])
+      isTimer(values['loopHoldWarnMs']) &&
+      isSize(values['eventStreamMaxQueuedBytes'])
     );
   },
 })
@@ -56,6 +60,19 @@ export class ServerConfig {
    */
   @Field('leyyo.core.Integer')
   eventStreamWriteStallMs = 5_000;
+  /**
+   * `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`: the most bytes of server-sent events
+   * (`text/event-stream`) the server holds for a reader that falls behind, 1 MiB by default. An
+   * event stream is read ahead into a queue of the server while its client's socket is full, so
+   * events of a source nobody can pause (a shared ticker) pile up where the server counts them, not
+   * in the producer; past the limit the reader is cut (the stream stopped, the socket destroyed),
+   * as NestJS does with its limit per reader (server-566). `eventStreamWriteStallMs` still frees a
+   * reader that reads nothing of a slow source. `0` turns the queue off: backpressure holds the
+   * producer, as for every other stream. `.http({ eventStreamMaxQueuedBytes })` of the setup wins
+   * over it.
+   */
+  @Field('leyyo.core.Integer')
+  eventStreamMaxQueuedBytes = 1_048_576;
   /**
    * `SERVER_LOOP_HOLD_WARN_MS`: while the server listens, a warning
    * (`the event loop was held`) is logged when one synchronous piece of work held the event loop

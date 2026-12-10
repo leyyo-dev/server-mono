@@ -11,6 +11,7 @@
   "leyyo.http.RouteMaintenanceError": "2.0.0",
   "leyyo.http.RouteNotFoundError": "2.0.0",
   "leyyo.http.ServerConfig": "2.0.0",
+  "leyyo.http.ServerConfig.eventStreamMaxQueuedBytes": "2.0.0",
   "leyyo.http.ServerConfig.eventStreamWriteStallMs": "2.0.0",
   "leyyo.http.ServerConfig.isBaggageTrusted": "2.0.0",
   "leyyo.http.ServerConfig.loopHoldWarnMs": "2.0.0",

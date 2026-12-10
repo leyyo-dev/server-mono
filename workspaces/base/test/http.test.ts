@@ -2941,6 +2941,113 @@ describe('the write stall limit of streams', () => {
     assert.equal(stallOf(memoryServer([]), 'text/event-stream'), 2_000);
   });
 
+  test('[server-t568] an event stream is read ahead; a reader past the queued bytes is cut before its stall limit', async () => {
+    const stuck = new Writable({
+      highWaterMark: 16,
+      write() {
+        // Never done: the client reads nothing.
+      },
+    });
+    let produced = 0;
+    // A shared ticker: it never waits for its reader.
+    async function* ticker(): AsyncGenerator<string> {
+      for (;;) {
+        await testTool.settle(0);
+        produced += 1;
+        yield `data: ${'x'.repeat(100)}\n\n`;
+      }
+    }
+    const stop = vi.fn();
+    const iterator = guardStall(
+      {
+        format: 'sse',
+        contentType: 'text/event-stream; charset=utf-8',
+        chunks: ticker(),
+        stop,
+        writeStallMs: 60_000,
+        maxQueuedBytes: 1_000,
+      },
+      stuck,
+    )[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    assert.equal(first.done, false);
+    stuck.write(first.value);
+    await vi.waitFor(() => {
+      assert.equal(stuck.destroyed, true);
+    });
+    assert.equal(stop.mock.calls.length, 1);
+    // Cut at about 1000 bytes (a few events), long before the stall limit; nothing is read after.
+    const atCut = produced;
+    assert.ok(atCut < 20, `read ${String(atCut)} events`);
+    await testTool.settle(10);
+    assert.ok(produced <= atCut + 1);
+    assert.equal((await iterator.next()).done, true);
+  });
+
+  test('[server-t569] a reader that keeps up gets every event in order, then the error of the source', async () => {
+    const target = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    });
+    async function* failing(): AsyncGenerator<string> {
+      yield 'a';
+      await testTool.settle(0);
+      yield 'b';
+      yield 'c';
+      throw new BaseError('broken source');
+    }
+    const iterator = guardStall(
+      {
+        format: 'sse',
+        contentType: 'text/event-stream',
+        chunks: failing(),
+        writeStallMs: 60_000,
+        maxQueuedBytes: 1_000,
+      },
+      target,
+    )[Symbol.asyncIterator]();
+    const seen: unknown[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      seen.push((await iterator.next()).value);
+    }
+    assert.deepEqual(seen, ['a', 'b', 'c']);
+    await assert.rejects(iterator.next(), /broken source/);
+    assert.equal(target.destroyed, false);
+  });
+
+  test('[server-t570] the queued bytes are for event streams only: 1 MiB by default, the setup and SERVER_EVENT_STREAM_MAX_QUEUED_BYTES', () => {
+    interface Queuer {
+      _queueOf(contentType: string): { maxQueuedBytes?: number };
+    }
+    const queueOf = (server: unknown, type: string): number | undefined =>
+      (server as Queuer)._queueOf(type).maxQueuedBytes;
+    const plain = memoryServer([]);
+    assert.equal(queueOf(plain, 'text/event-stream; charset=utf-8'), 1_048_576);
+    assert.equal(queueOf(plain, 'application/x-ndjson'), undefined);
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    assert.equal(
+      queueOf(
+        MemoryHttpProvider.create().http({ eventStreamMaxQueuedBytes: 0 }).attach(),
+        'text/event-stream',
+      ),
+      0,
+    );
+    provider.$testClear('http-server');
+    assert.equal(
+      thrown(() => MemoryHttpProvider.create().http({ eventStreamMaxQueuedBytes: 1.5 }).attach())
+        .code,
+      'leyyo.http.event-stream-queue',
+    );
+    config.load({
+      sources: [testTool.source({ SERVER_EVENT_STREAM_MAX_QUEUED_BYTES: '4096' }, 'env')],
+    });
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    assert.equal(queueOf(memoryServer([]), 'text/event-stream'), 4_096);
+  });
+
   test('[server-t235] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
     const stuck = new Writable({
       write() {

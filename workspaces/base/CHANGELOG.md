@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.88 (2026-12-11)
+
+base: read event streams ahead and cut a reader past the queued bytes (server-566)
+
 ## 2.0.87 (2026-12-10)
 
 server: a node:http request without a body is not read (server-532); memory-form figures of 2.0.86

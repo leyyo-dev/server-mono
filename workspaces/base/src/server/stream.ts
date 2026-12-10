@@ -43,6 +43,12 @@ export interface HttpReplyStream {
    * the provider, which sets it); `undefined` or `0` is no limit. See `guardStall`.
    */
   readonly writeStallMs?: number;
+  /**
+   * The most bytes read ahead for a client whose socket is full (`eventStreamMaxQueuedBytes` of
+   * the provider, server-sent events only); past it the reader is cut. `undefined` or `0` reads
+   * nothing ahead: backpressure holds the producer. See `guardStall`.
+   */
+  readonly maxQueuedBytes?: number;
   /** The option that set `writeStallMs`, named in the warning of a cut stream. */
   readonly writeStallOption?: 'streamWriteStallMs' | 'eventStreamWriteStallMs';
   /**
@@ -401,8 +407,10 @@ function roomIn(target: Writable): Promise<void> {
  * time between handing out a chunk and the next ask is the time the client keeps the socket's
  * buffer full. Past the limit the stream is stopped (`stop`, the producer's `return()`), `target`
  * is destroyed with its socket, and one warning is logged. The time the stream waits for its own
- * next item never counts, and nothing is read ahead meanwhile: backpressure holds the producer.
- * Without a limit (`undefined` or `0`) the chunks are given as they are. Whatever the limit, a
+ * next item never counts. With `stream.maxQueuedBytes` (server-sent events) the chunks are read
+ * ahead into a queue while the socket is full, and a reader more than that many bytes behind is
+ * cut the same way (server-566); without it nothing is read ahead: backpressure holds the
+ * producer. Without either limit (`undefined` or `0`) the chunks are given as they are. Whatever the limit, a
  * `target` that closes before the end stops the stream (`stop`) at once. Every provider writes its
  * streams through it (`pipeStream` on `node:http`; Fastify pipes it itself).
  * @param stream - The stream of an answer, its limit set by the provider (`finish`).
@@ -442,25 +450,25 @@ function guardChunks(
     }
   });
   const stallMs = stream.writeStallMs ?? 0;
-  if (stallMs <= 0) {
+  const maxQueuedBytes = stream.maxQueuedBytes ?? 0;
+  if (stallMs <= 0 && maxQueuedBytes <= 0) {
     return stream.chunks;
   }
-  const source = stream.chunks[Symbol.asyncIterator]();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const disarm = (): void => {
     clearTimeout(timer);
     timer = undefined;
   };
-  const stall = (): void => {
-    timer = undefined;
+  // Set below, before any chunk is asked for.
+  let source: AsyncIterator<string | Uint8Array> = stream.chunks[Symbol.asyncIterator]();
+  /** Stops the stream and destroys its socket, with one warning. */
+  const cut = (message: string, fields: Readonly<Record<string, unknown>>): void => {
+    disarm();
     if (target.destroyed) {
       return;
     }
     inCallOf(stream)(() => {
-      log.warn('a stream was stopped, its client read nothing', {
-        [stream.writeStallOption ?? 'streamWriteStallMs']: stallMs,
-        bufferedBytes: target.writableLength,
-      });
+      log.warn(message, { ...fields, bufferedBytes: target.writableLength });
     });
     // A `stop` that throws (an own stream, an iterator whose `return()` throws at once) runs in
     // a timer: logged, and the stream ended all the same, never the process.
@@ -472,6 +480,24 @@ function guardChunks(
     // Never awaited: the producer may wait for an item.
     void Promise.resolve(source.return?.()).catch(() => undefined);
     target.destroy();
+  };
+  if (maxQueuedBytes > 0) {
+    source = readAhead(source, maxQueuedBytes, (queuedBytes) => {
+      cut('a stream was stopped, its client fell behind', {
+        eventStreamMaxQueuedBytes: maxQueuedBytes,
+        queuedBytes,
+      });
+    });
+  }
+  if (stallMs <= 0) {
+    const ahead = source;
+    return { [Symbol.asyncIterator]: () => ahead };
+  }
+  const stall = (): void => {
+    timer = undefined;
+    cut('a stream was stopped, its client read nothing', {
+      [stream.writeStallOption ?? 'streamWriteStallMs']: stallMs,
+    });
   };
   const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
   const iterator: AsyncIterableIterator<string | Uint8Array> = {
@@ -492,6 +518,88 @@ function guardChunks(
     [Symbol.asyncIterator]: () => iterator,
   };
   return iterator;
+}
+
+/**
+ * The chunks of `source`, read ahead into a queue while the writer waits for room in its socket,
+ * so the items of a producer nobody can pause pile up where they are counted (server-566).
+ * Past `maxBytes` queued, `onOverflow` is called once and nothing more is read; the writer gets
+ * what was queued, then the end. An error of the source comes after the chunks before it.
+ */
+function readAhead(
+  source: AsyncIterator<string | Uint8Array>,
+  maxBytes: number,
+  onOverflow: (queuedBytes: number) => void,
+): AsyncIterator<string | Uint8Array> {
+  const queue: (string | Uint8Array)[] = [];
+  let queuedBytes = 0;
+  let end: { readonly error?: unknown; readonly isError: boolean } | undefined;
+  let isClosed = false;
+  let isStarted = false;
+  let wake: (() => void) | undefined;
+  const notify = (): void => {
+    const waiting = wake;
+    wake = undefined;
+    waiting?.();
+  };
+  const pump = async (): Promise<void> => {
+    try {
+      for (;;) {
+        const step = await source.next();
+        if (isClosed) {
+          return;
+        }
+        if (step.done === true) {
+          end = { isError: false };
+          break;
+        }
+        const chunk = step.value;
+        queue.push(chunk);
+        queuedBytes += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+        if (queuedBytes > maxBytes) {
+          end = { isError: false };
+          isClosed = true;
+          onOverflow(queuedBytes);
+          break;
+        }
+        notify();
+      }
+    } catch (e) {
+      end = { error: e, isError: true };
+    }
+    notify();
+  };
+  const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
+  return {
+    next: async () => {
+      if (!isStarted) {
+        isStarted = true;
+        void pump();
+      }
+      while (queue.length === 0 && end === undefined) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+      const chunk = queue.shift();
+      if (chunk !== undefined) {
+        queuedBytes -= typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+        return { done: false, value: chunk };
+      }
+      if (end?.isError === true) {
+        throw end.error;
+      }
+      return done;
+    },
+    return: async () => {
+      isClosed = true;
+      queue.length = 0;
+      end ??= { isError: false };
+      notify();
+      await Promise.resolve(source.return?.()).catch(() => undefined);
+      return done;
+    },
+  };
 }
 
 /**

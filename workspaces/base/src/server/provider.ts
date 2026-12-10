@@ -303,6 +303,12 @@ export interface HttpServerOptions {
    */
   readonly eventStreamWriteStallMs?: number;
   /**
+   * The most bytes of server-sent events held for a reader that falls behind before it is cut;
+   * `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES` otherwise, 1 MiB by default; `0` turns the queue off
+   * (backpressure holds the producer).
+   */
+  readonly eventStreamMaxQueuedBytes?: number;
+  /**
    * How long a request may take to arrive in full, headers and body; 300 seconds by default (a
    * slow client sending a large upload). Past it the connection is answered with 408 and closed.
    * `0` turns it off, which lets a client that sends a byte now and then hold a connection forever.
@@ -405,6 +411,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   private readonly _isBaggageTrusted: boolean | undefined;
   private readonly _streamWriteStallMs: number | undefined;
   private readonly _eventStreamWriteStallMs: number | undefined;
+  private readonly _eventStreamMaxQueuedBytes: number | undefined;
   private readonly _cors: CorsPolicy | undefined;
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
@@ -469,6 +476,19 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     }
     this._streamWriteStallMs = options.streamWriteStallMs;
     this._eventStreamWriteStallMs = options.eventStreamWriteStallMs;
+    const maxQueued = options.eventStreamMaxQueuedBytes;
+    if (maxQueued !== undefined && (!Number.isSafeInteger(maxQueued) || maxQueued < 0)) {
+      throw new DeveloperError(
+        'leyyo.http.event-stream-queue',
+        `eventStreamMaxQueuedBytes must be a whole number of bytes from 0, not ${String(maxQueued)}`,
+        {
+          eventStreamMaxQueuedBytes: maxQueued,
+          hint: 'eventStreamMaxQueuedBytes is how much of an event stream the server holds for a reader that falls behind; 0 turns the queue off.',
+          fix: 'Give it in bytes in .http({ eventStreamMaxQueuedBytes: 1_048_576 }), or leave it out (SERVER_EVENT_STREAM_MAX_QUEUED_BYTES, 1 MiB).',
+        },
+      );
+    }
+    this._eventStreamMaxQueuedBytes = maxQueued;
     this.finishSettings = {
       compression:
         options.compression === undefined || options.compression === false
@@ -530,6 +550,17 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * The bytes of server-sent events held for a reader that falls behind: the setup's
+   * `eventStreamMaxQueuedBytes`, else `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, else 1 MiB; `0` is off.
+   */
+  get eventStreamMaxQueuedBytes(): number {
+    return (
+      this._eventStreamMaxQueuedBytes ??
+      (config.isLoaded ? config.get(ServerConfig).eventStreamMaxQueuedBytes : 1_048_576)
+    );
+  }
+
+  /**
    * The stall limit of a stream by its media type: an event stream takes the smaller of
    * `eventStreamWriteStallMs` and `streamWriteStallMs` (the one that is on), every other stream
    * `streamWriteStallMs` (server-535).
@@ -548,6 +579,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       return byStream;
     }
     return { writeStallMs: eventMs, writeStallOption: 'eventStreamWriteStallMs' };
+  }
+
+  /** The read-ahead limit of a stream: server-sent events only (server-566). */
+  private _queueOf(contentType: string): { readonly maxQueuedBytes?: number } {
+    return contentType.toLowerCase().startsWith('text/event-stream')
+      ? { maxQueuedBytes: this.eventStreamMaxQueuedBytes }
+      : {};
   }
 
   /**
@@ -607,6 +645,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
             stream: {
               ...this._tracked(answer.stream),
               ...this._stallOf(answer.stream.contentType),
+              ...this._queueOf(answer.stream.contentType),
             },
           };
     if (this._cors === undefined && this._security === undefined) {
