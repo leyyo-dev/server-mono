@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.87 (2026-12-10)
+
+server: a node:http request without a body is not read (server-532); memory-form figures of 2.0.86
+
 ## 2.0.86 (2026-12-10)
 
 server: README on cut event-stream readers, unpausable sources and the cost per reader (server-560)

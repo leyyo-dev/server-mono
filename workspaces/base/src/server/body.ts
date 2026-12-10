@@ -523,6 +523,9 @@ export async function readBody(
     const { default: busboy } = busboyModule.loaded ?? (await busboyModule.load());
     return readMultipart(busboy, source, headers, limits);
   }
+  if (isWithoutBody(source, headers)) {
+    return NO_BODY;
+  }
   // The bytes of a cut tus chunk are kept, as tus servers do: the client resumes after them.
   const bytes = await readBytes(
     source,
@@ -553,6 +556,20 @@ export async function readBody(
   } catch (e) {
     throw InvalidBodyError.from(e);
   }
+}
+
+/**
+ * Whether a request of `node:http` (an `IncomingMessage`, which has `httpVersion`) has no body: an
+ * HTTP/1.1 request has one only with `Content-Length` (not 0) or `Transfer-Encoding` (RFC 9112
+ * 6.3), and Node's parser holds to it. A GET is then not read through an async iterator at all
+ * (server-532). Other sources (a function platform's stream, a fetch body) are read as they are.
+ */
+function isWithoutBody(source: BodySource, headers: Readonly<Record<string, string>>): boolean {
+  if (typeof (source as { readonly httpVersion?: unknown }).httpVersion !== 'string') {
+    return false;
+  }
+  const length = headers['content-length'];
+  return headers['transfer-encoding'] === undefined && (length === undefined || length === '0');
 }
 
 /**

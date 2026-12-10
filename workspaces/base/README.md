@@ -271,9 +271,9 @@ of `@leyyo/common-http` (`stream()`, `arrayBuffer()`) with `path` when the file 
 `moveTo(destination)` to keep it after the call (a rename, a copy across devices; a file in memory
 is streamed to it, mode 0600). A file in memory is held once while the call runs: the chunks it
 was read in are let go when the file is made, and `moveTo` and the move to a temp file stream it
-instead of copying it again (server-527). Measured 2026-12-10 by the vs-nestjs suite on a
-477 MiB form, the process peaks at about twice the file (1.1 GiB RSS), as multer's memory storage
-does; before, about four times. For large files prefer `'temp'`
+instead of copying it again (server-527). Measured 2026-12-10 by the vs-nestjs suite on
+server 2.0.86: a 500 MB file peaks at 613 MiB RSS (NestJS with multer's memory storage: 1080 MiB),
+a 1000 MB file at 1095 MiB (2040 MiB); three 500 MB uploads at once 1577 MiB (2992 MiB). For large files prefer `'temp'`
 or `spillBytes`: memory keeps the whole file for the whole call:
 
 ```ts
