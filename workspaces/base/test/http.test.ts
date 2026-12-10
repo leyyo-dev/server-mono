@@ -1562,6 +1562,21 @@ describe('what the server does to an answer', () => {
     }
   });
 
+  test('[server-t559] a binary body is the bytes read, the same as rawBody: no second copy of a chunk', async () => {
+    async function* chunks(): AsyncIterable<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array([1, 2, 3]));
+      yield new Uint8Array([4, 5]);
+    }
+    const read = await readBody(
+      chunks(),
+      { 'content-type': 'application/offset+octet-stream' },
+      { bodyLimitBytes: 100, uploadLimitBytes: 100 },
+    );
+    assert.ok(read.body instanceof Uint8Array);
+    assert.equal(read.body, read.raw);
+    testMatch.same([...read.body], [1, 2, 3, 4, 5]);
+  });
+
   test('[server-t467] rawBody is a view of the bytes read, never a copy of them', async () => {
     const concat = vi.spyOn(Buffer, 'concat');
     onTestFinished(() => {

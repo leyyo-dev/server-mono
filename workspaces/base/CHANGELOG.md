@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.82 (2026-12-10)
+
+server: a binary body is the bytes read, shared with rawBody, no second copy
+
 ## 2.0.81 (2026-12-10)
 
 server: the cut answer logs the correlation id of its written head; method and path as call attributes instead of a route field

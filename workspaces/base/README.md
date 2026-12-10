@@ -611,7 +611,7 @@ suite checks every provider: a client's `X-Forwarded-For` never becomes the peer
 
 `HttpRequest.rawBody` holds the bytes of a JSON, url-encoded, text or binary body as the client
 sent them, on every provider, for checks that sign the body (`@VerifyWebhook` of
-`@leyyo/webhook-receiver`); it is a view of the bytes already read, never a copy (server-t345, server-t467). A multipart body
+`@leyyo/webhook-receiver`); it is a view of the bytes already read, never a copy (server-t345, server-t467). A binary body (a file sent as the body, a tus chunk) is that same view: `body` and `rawBody` share the bytes, so a chunk of 8 MiB is held once (server-t559); a signature is checked before the handler, which may change them only after it. A multipart body
 has none: its parts are streamed. `MemoryHttpProvider.inject` sets it too: from `rawBody` of the
 injected request (a string or bytes, parsed as the body when no `body` is given: JSON when the
 `content-type` names JSON, else the text), or else made from `body` (a string as it is, another

@@ -535,8 +535,11 @@ export async function readBody(
   // The bytes read are kept as they are (no copy): a check of a signature needs them unchanged.
   const raw = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (!isTextType(type)) {
-    // A file sent as the body (`application/octet-stream`, `application/pdf`): bytes as they are.
-    return { body: new Uint8Array(bytes), files: {}, raw };
+    // A file sent as the body (`application/octet-stream`, `application/pdf`, a tus chunk): bytes
+    // as they are, the same bytes as `raw`, never a second copy (8 MiB per tus chunk; vs-nestjs,
+    // 2026-12-10). A signature is checked before the handler runs, so the handler may still change
+    // its copy only after that check.
+    return { body: raw, files: {}, raw };
   }
   const text = bytes.toString('utf8');
   if (type.startsWith('application/x-www-form-urlencoded')) {
