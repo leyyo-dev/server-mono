@@ -124,8 +124,20 @@ export class HttpRouter {
     // keeps the case it came in, as the capture holds the request's own characters.
     const flags = route.isCaseInsensitive === true ? 'i' : '';
     this._hasCaseInsensitive ||= flags !== '';
-    this._routes.push({ route, pattern: new RegExp(`^${source}/?$`, flags), names });
-    this._routes.sort((x, y) => compareRoutePaths(x.route.path, y.route.path));
+    // At its place by a binary search, after the routes it ties with: the order a stable sort
+    // gave, without sorting every route again on each add (server-533: start grew per route).
+    let low = 0;
+    let high = this._routes.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const at = this._routes[middle];
+      if (at !== undefined && compareRoutePaths(at.route.path, route.path) <= 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    this._routes.splice(low, 0, { route, pattern: new RegExp(`^${source}/?$`, flags), names });
     this._matches.clear();
   }
 

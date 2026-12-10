@@ -212,7 +212,11 @@ limit is passed (413). The rest of a refused body (too large or malformed) is re
 answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
 socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
 instead of the 413 or 400. Past that much the socket is destroyed after all, so a client cannot
-keep the server reading. Function platforms get the body whole and are not concerned. A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
+keep the server reading. Function platforms get the body whole and are not concerned.
+A chunk of a resumable upload (tus, `application/offset+octet-stream`) whose body is cut, because
+the client went or the server cut a stalled request, reaches its route with the bytes that arrived
+before the cut, as tus servers keep them: the route stores them and the client resumes after them
+(server-t553, server-t554); any other cut body fails as before. A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
 only, so no large form is buffered before its checks run; a route a package adds
 (`httpServer.addRoute`) takes uploads unless it says `acceptsUploads: false`.
 
@@ -222,6 +226,15 @@ The form reader knows the upload fields of the route while it reads (server-490)
   passes the limit, with `UploadTooLargeError` (413) naming the field and its limit; it is never
   received whole first, in memory or in a temp file (server-t492, server-t496). The media type
   (`types`, 422 `UploadTypeError`) is checked once the file is read.
+- **The content of a file of `types`** is checked too, not only the type its client declared,
+  once the application imported `@leyyo/file-probe` (it keeps its `fileProber` on `globalThis`
+  under `FILE_PROBER_KEY`; the server never imports it): the first bytes of each file
+  (`fileProber.headBytes`) are read and a file whose content contradicts its declared type, such as
+  a program sent as `image/png` or a "PNG" without PNG bytes, is refused with `UploadTypeError`
+  (422, `declared` and `detected` in its params), by the rule of `fileProber.storedType`
+  (server-t551). Without `@leyyo/file-probe`, each route with `types` is warned of once at mount
+  (`leyyo.http.upload.content.unchecked`, with `route` and `fields`), never per request: only the
+  declared type is checked there (server-t552). `uploadContent.isChecked` tells which.
 - **A file in a field the route does not declare** is refused before any of it is kept:
   `UnexpectedUploadError` (400, the field in its params), with a debug line
   `a file in a field the route does not declare is refused` (`field`, `declared`) of
@@ -255,7 +268,11 @@ formidable do). The limits run on the stream either way. The temp files are in
 refused midway leaves none (server-t379, server-t382). A handler gets the same shape either way, `UploadedFile`: the `HttpFile`
 of `@leyyo/common-http` (`stream()`, `arrayBuffer()`) with `path` when the file is on disk and
 `moveTo(destination)` to keep it after the call (a rename, a copy across devices; a file in memory
-is written, mode 0600):
+is streamed to it, mode 0600). A file in memory is held once while the call runs: the chunks it
+was read in are let go when the file is made, and `moveTo` and the move to a temp file stream it
+instead of copying it again (server-527; measured 2026-12-10 for 200 MiB: the read and `moveTo`
+together peak at about 285 MiB over the start, 610 MiB before). For large files prefer `'temp'`
+or `spillBytes`: memory keeps the whole file for the whole call:
 
 ```ts
 import { UploadStorage, type UploadedFile } from '@leyyo/server';
@@ -350,9 +367,25 @@ platforms bound a buffered stream.
 
 The servers on `node:http` (node, express, fastify) share their timeouts, options of `.http(...)`:
 `requestTimeoutMs` (300 seconds by default; the whole request, a slow upload included),
-`headersTimeoutMs` (60 seconds; at most `requestTimeoutMs`) and `keepAliveTimeoutMs` (72 seconds,
-longer than the idle timeout of a load balancer in front), so a client that sends a byte now and
-then (slowloris) cannot hold a connection.
+`headersTimeoutMs` (60 seconds; at most `requestTimeoutMs`) and `keepAliveTimeoutMs` (72 seconds),
+so a client that sends a byte now and then (slowloris) cannot hold a connection.
+
+The idle keep-alive time is long on purpose: Node's own 5 seconds (Express, NestJS) is shorter
+than the idle timeout of the load balancers in front (60 seconds on AWS ALB, GCP and Azure), so a
+balancer may send a request on a connection the server is closing that moment, and the client
+gets a 502. An idle connection costs a socket and a few kilobytes; without a balancer in front,
+`.http({ keepAliveTimeoutMs: 5_000 })` frees them sooner (server-536).
+
+Node looks for requests past these limits only every 30 seconds by default, so a limit of 2
+seconds acted after 30. The servers look a quarter of the smaller limit apart instead (from 250
+milliseconds to 30 seconds; 15 seconds with the defaults), `.http({ timeoutCheckMs })` wins
+(server-538). A request past its limit is answered `408 leyyo.http.RequestTooSlowError` in the
+error shape of leyyo, its params `{ limitMs }`, with the error filters' headers, logged once as a
+warning ("a request did not arrive within its limit; answered 408 and closed", with `part`:
+`headers` or `body`), and its connection is closed; Node sent a bare 408 and logged nothing
+(server-540). Other errors Node reports before a request exists keep Node's answers (400, 431).
+`.http({ maxConnections })` caps the connections held at once (no cap by default); a connection
+past it is closed as it comes (server-541).
 
 `drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
 requests, then stops the streams still open (`return()` of the handler's iterator) and closes every
@@ -373,6 +406,25 @@ and one warning is logged. The time a stream waits for its own next item (an eve
 happened yet) never counts (server-t233). Every provider on `node:http` applies it (node and express through
 `pipeStream`, Fastify through `guardStall`); function platforms read streams whole and are not
 concerned.
+
+Server-sent events (`text/event-stream`) have a shorter limit of their own,
+`eventStreamWriteStallMs` (5 seconds by default, `SERVER_EVENT_STREAM_WRITE_STALL_MS`,
+`.http({ eventStreamWriteStallMs })` wins); the smaller of it and `streamWriteStallMs` acts, `0`
+leaves event streams to `streamWriteStallMs`. An event source nobody can pause (one ticker shared
+by every reader, `on()` of `node:events`) queues every event for a reader that stopped, so a
+stalled reader held 53 MiB for 60 seconds in the nvl measurements; a reader that keeps up never
+waits 5 seconds for room in its socket (server-535, server-t548).
+A stream is written after its call returned, from the socket's events, so its log lines (a
+failure, a stall) run in the context of its call (`runInCall` of `HttpReplyStream`, set by the
+server): they carry the request's correlation id, not the application's context (server-543,
+server-t549). `logStreamFailure(stream, error)` of `@leyyo/server/node` logs a failure that way
+for a provider whose framework pipes the stream itself (Fastify, whose own logger a leyyo
+application has off).
+A whole answer (JSON, text, bytes) has the same limit: from the moment it is written until its
+last byte leaves, a client that reads nothing holds it at most `streamWriteStallMs`; then the
+socket is destroyed and one warning is logged ("an answer was cut, its client read nothing", with
+`status` and `bufferedBytes`). Before, only streams were bounded and a whole answer was held
+without a limit (server-539, server-t547).
 
 A listening server keeps an `'error'` listener for its whole life: a failure of the listening
 socket (an `accept` that runs out of file descriptors, `EMFILE`) is logged by
@@ -863,10 +915,16 @@ a client outside cannot set them unless the service says so. The trace context (
 read either way, so traces still link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
+
+While the server listens it watches the event loop: when one synchronous piece of work held the
+process `SERVER_LOOP_HOLD_WARN_MS` (1 second by default; `0` turns the watch off) or longer, a
+warning `the event loop was held` is logged with `heldMs` and the routes that ran since the watch
+looked before (server-t529). Every other call, health probes too, waited that long; the routes
+point at the work to profile (`node --cpu-prof`) and move off the loop.
 
 Signed links to the application's own routes, like Laravel's `signedRoute` and
 `temporarySignedRoute` (an unsubscribe, an e-mail verification, a password reset link), work

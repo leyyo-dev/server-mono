@@ -297,6 +297,12 @@ export interface HttpServerOptions {
    */
   readonly streamWriteStallMs?: number;
   /**
+   * The stall limit of server-sent events (`text/event-stream`); `SERVER_EVENT_STREAM_WRITE_STALL_MS`
+   * otherwise, 5 seconds by default. The smaller of it and `streamWriteStallMs` wins; `0` leaves
+   * event streams to `streamWriteStallMs`.
+   */
+  readonly eventStreamWriteStallMs?: number;
+  /**
    * How long a request may take to arrive in full, headers and body; 300 seconds by default (a
    * slow client sending a large upload). Past it the connection is answered with 408 and closed.
    * `0` turns it off, which lets a client that sends a byte now and then hold a connection forever.
@@ -310,6 +316,17 @@ export interface HttpServerOptions {
    * server is closing.
    */
   readonly keepAliveTimeoutMs?: number;
+  /**
+   * How often the server looks for requests past `headersTimeoutMs` or `requestTimeoutMs`. Node
+   * looks every 30 seconds by default, so a limit of 2 seconds acted after 30; by default it is a
+   * quarter of the smallest of the two limits, from 250 milliseconds to 30 seconds (server-538).
+   */
+  readonly timeoutCheckMs?: number;
+  /**
+   * The most connections the server holds at once; a connection past it is closed as it comes.
+   * No limit by default (server-541).
+   */
+  readonly maxConnections?: number;
 }
 
 /** Options of `HttpServerProvider.close`. */
@@ -387,6 +404,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   private readonly _upgrades = new Map<string, HttpUpgrade>();
   private readonly _isBaggageTrusted: boolean | undefined;
   private readonly _streamWriteStallMs: number | undefined;
+  private readonly _eventStreamWriteStallMs: number | undefined;
   private readonly _cors: CorsPolicy | undefined;
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
@@ -425,22 +443,32 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.uploadStorage = options.uploadStorage ?? 'memory';
     this._uploadTempDir = options.uploadTempDir;
     this._isBaggageTrusted = options.isBaggageTrusted;
-    const stallMs = options.streamWriteStallMs;
-    if (
-      stallMs !== undefined &&
-      (!Number.isSafeInteger(stallMs) || stallMs < 0 || stallMs > MAX_TIMER_MS)
-    ) {
-      throw new DeveloperError(
-        'leyyo.http.stream-write-stall',
-        `streamWriteStallMs must be a whole number from 0 to ${String(MAX_TIMER_MS)}, not ${String(stallMs)}`,
-        {
-          streamWriteStallMs: stallMs,
-          hint: 'streamWriteStallMs is how long a streamed answer waits for a client that reads nothing; 0 turns the limit off, and Node.js runs no longer timer.',
-          fix: 'Give it in milliseconds in .http({ streamWriteStallMs: 60_000 }), or leave it out (SERVER_STREAM_WRITE_STALL_MS, 60 seconds).',
-        },
-      );
+    for (const [field, stallMs, env, defaultMs] of [
+      ['streamWriteStallMs', options.streamWriteStallMs, 'SERVER_STREAM_WRITE_STALL_MS', 60_000],
+      [
+        'eventStreamWriteStallMs',
+        options.eventStreamWriteStallMs,
+        'SERVER_EVENT_STREAM_WRITE_STALL_MS',
+        5_000,
+      ],
+    ] as const) {
+      if (
+        stallMs !== undefined &&
+        (!Number.isSafeInteger(stallMs) || stallMs < 0 || stallMs > MAX_TIMER_MS)
+      ) {
+        throw new DeveloperError(
+          'leyyo.http.stream-write-stall',
+          `${field} must be a whole number from 0 to ${String(MAX_TIMER_MS)}, not ${String(stallMs)}`,
+          {
+            [field]: stallMs,
+            hint: `${field} is how long a streamed answer waits for a client that reads nothing; 0 turns the limit off, and Node.js runs no longer timer.`,
+            fix: `Give it in milliseconds in .http({ ${field}: ${String(defaultMs)} }), or leave it out (${env}, ${String(defaultMs / 1000)} seconds).`,
+          },
+        );
+      }
     }
-    this._streamWriteStallMs = stallMs;
+    this._streamWriteStallMs = options.streamWriteStallMs;
+    this._eventStreamWriteStallMs = options.eventStreamWriteStallMs;
     this.finishSettings = {
       compression:
         options.compression === undefined || options.compression === false
@@ -488,6 +516,34 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       this._streamWriteStallMs ??
       (config.isLoaded ? config.get(ServerConfig).streamWriteStallMs : 60_000)
     );
+  }
+
+  /**
+   * The stall limit of server-sent events: the setup's `eventStreamWriteStallMs`, else
+   * `SERVER_EVENT_STREAM_WRITE_STALL_MS`, else 5 seconds; `0` is off.
+   */
+  get eventStreamWriteStallMs(): number {
+    return (
+      this._eventStreamWriteStallMs ??
+      (config.isLoaded ? config.get(ServerConfig).eventStreamWriteStallMs : 5_000)
+    );
+  }
+
+  /**
+   * The stall limit of a stream by its media type: an event stream takes the smaller of
+   * `eventStreamWriteStallMs` and `streamWriteStallMs` (the one that is on), every other stream
+   * `streamWriteStallMs` (server-535).
+   */
+  private _stallOf(contentType: string): number {
+    const streamMs = this.streamWriteStallMs;
+    if (!contentType.toLowerCase().startsWith('text/event-stream')) {
+      return streamMs;
+    }
+    const eventMs = this.eventStreamWriteStallMs;
+    if (eventMs === 0) {
+      return streamMs;
+    }
+    return streamMs === 0 ? eventMs : Math.min(eventMs, streamMs);
   }
 
   /**
@@ -544,7 +600,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         ? answer
         : {
             ...answer,
-            stream: { ...this._tracked(answer.stream), writeStallMs: this.streamWriteStallMs },
+            stream: {
+              ...this._tracked(answer.stream),
+              writeStallMs: this._stallOf(answer.stream.contentType),
+            },
           };
     if (this._cors === undefined && this._security === undefined) {
       return reply;

@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import {
   asl,
   config,
@@ -32,6 +32,17 @@ class OrderController {
   @Output('number')
   one(): number {
     return 1;
+  }
+
+  /** Holds the event loop for 300 ms, as a large synchronous copy would. */
+  @Get('/held/now')
+  @Output('number')
+  held(): number {
+    const until = performance.now() + 300;
+    while (performance.now() < until) {
+      // Busy: nothing else runs.
+    }
+    return 2;
   }
 }
 
@@ -233,5 +244,33 @@ describe('a refused upload', () => {
       .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
       .find((l) => l.message === 'a file in a field the route does not declare is refused');
     testMatch.like(line?.fields, { field: 'other', declared: ['photo'] });
+  });
+});
+
+describe('the watch of the event loop', () => {
+  test('[server-t529] a call that holds the event loop past SERVER_LOOP_HOLD_WARN_MS is logged with its route', async () => {
+    const out: string[] = [];
+    ArrayWriterProvider.create(out).attach();
+    config.load({
+      sources: [testTool.source({ LOG_FORMAT: 'json', SERVER_LOOP_HOLD_WARN_MS: '200' }, 'env')],
+    });
+    const memory = server();
+    await httpServer.listen();
+    const held = (): { fields: Record<string, unknown> } | undefined =>
+      out
+        .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
+        .find((l) => l.message === 'the event loop was held');
+    // A tick of the watch first, so the hold is measured from a running watch.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/orders/held/now' });
+    assert.equal(reply.status, 200);
+    await vi.waitFor(() => {
+      assert.notEqual(held(), undefined);
+    });
+    testMatch.like(held()?.fields, {
+      thresholdMs: 200,
+      routes: ['GET /orders-api/orders/held/now'],
+    });
+    assert.ok((held()?.fields['heldMs'] as number) >= 200);
   });
 });

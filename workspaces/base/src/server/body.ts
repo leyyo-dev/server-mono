@@ -54,6 +54,8 @@ export interface BodyLimits {
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
 export type BodySource = AsyncIterable<Uint8Array> | Uint8Array;
 
+const bodyLog = logger.named('leyyo.http.RequestBody');
+
 const NO_BODY: ReadBody = { body: undefined, files: {} };
 
 function streamOf(source: BodySource): Readable {
@@ -69,10 +71,22 @@ function streamOf(source: BodySource): Readable {
 export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
 
 /**
- * The whole body as bytes, refusing more than `limitBytes`. A body past the limit is read to its
- * end and dropped (at most `BODY_DRAIN_LIMIT_BYTES` more), so the client gets the 413.
+ * The media type of a chunk of the tus protocol (`PATCH` of a resumable upload), whose bytes are
+ * kept when its body is cut (`readBody`).
  */
-async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer> {
+const CUT_KEPT_MEDIA_TYPE = 'application/offset+octet-stream';
+
+/**
+ * The whole body as bytes, refusing more than `limitBytes`. A body past the limit is read to its
+ * end and dropped (at most `BODY_DRAIN_LIMIT_BYTES` more), so the client gets the 413. With
+ * `keepsCut`, a source that fails (the client went, the server cut a stalled request) gives the
+ * bytes that arrived in full before it failed instead of failing.
+ */
+async function readBytes(
+  source: BodySource,
+  limitBytes: number,
+  keepsCut = false,
+): Promise<Buffer> {
   if (source instanceof Uint8Array) {
     if (source.length > limitBytes) {
       throw new BodyTooLargeError({ limitBytes });
@@ -82,19 +96,27 @@ async function readBytes(source: BodySource, limitBytes: number): Promise<Buffer
   const chunks: Uint8Array[] = [];
   let size = 0;
   let isOver = false;
-  for await (const chunk of source) {
-    size += chunk.length;
-    if (isOver) {
-      // Leaving the loop destroys the request, and the client gets a reset instead of the 413.
-      if (size > limitBytes + BODY_DRAIN_LIMIT_BYTES) {
-        break;
+  try {
+    for await (const chunk of source) {
+      size += chunk.length;
+      if (isOver) {
+        // Leaving the loop destroys the request, and the client gets a reset instead of the 413.
+        if (size > limitBytes + BODY_DRAIN_LIMIT_BYTES) {
+          break;
+        }
+      } else if (size > limitBytes) {
+        isOver = true;
+        chunks.length = 0;
+      } else {
+        chunks.push(chunk);
       }
-    } else if (size > limitBytes) {
-      isOver = true;
-      chunks.length = 0;
-    } else {
-      chunks.push(chunk);
     }
+  } catch (e) {
+    if (!keepsCut || isOver) {
+      throw e;
+    }
+    // A chunk event carries whole bytes: what arrived before the cut is kept (server-t553).
+    bodyLog.debug('a cut body kept the bytes that arrived', { keptBytes: size });
   }
   if (isOver) {
     throw new BodyTooLargeError({ limitBytes });
@@ -482,7 +504,10 @@ function readMultipart(
  * `bodyLimitBytes`, at most `MULTIPART_PARTS_LIMIT` parts and `MULTIPART_FILES_LIMIT` files, only
  * the files of `uploadFields` when given, each within its `maxSizeBytes`), text bodies
  * (`text/*`, XML) as text and any other body (a file: `application/octet-stream`, gRPC and
- * gRPC-Web) as bytes. A route that takes no files passes `bodyLimitBytes` as `uploadLimitBytes`
+ * gRPC-Web) as bytes. A chunk of the tus protocol (`application/offset+octet-stream`) whose body
+ * is cut (the client went, a stalled request was cut) is read as the bytes that arrived before the
+ * cut, so its route keeps them and the client resumes after them (server-t553, server-t554); any
+ * other cut body fails. A route that takes no files passes `bodyLimitBytes` as `uploadLimitBytes`
  * (`HttpServerProvider.bodyLimitsOf`).
  * Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413,
@@ -498,7 +523,12 @@ export async function readBody(
     const { default: busboy } = busboyModule.loaded ?? (await busboyModule.load());
     return readMultipart(busboy, source, headers, limits);
   }
-  const bytes = await readBytes(source, limits.bodyLimitBytes);
+  // The bytes of a cut tus chunk are kept, as tus servers do: the client resumes after them.
+  const bytes = await readBytes(
+    source,
+    limits.bodyLimitBytes,
+    type.startsWith(CUT_KEPT_MEDIA_TYPE),
+  );
   if (bytes.length === 0) {
     return NO_BODY;
   }

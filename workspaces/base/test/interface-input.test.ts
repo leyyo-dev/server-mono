@@ -61,6 +61,16 @@ class LineController {
     return { input };
   }
 
+  @Post('/:orderId/chunks')
+  @Input('unknown')
+  @Output('unknown')
+  chunk(input: unknown): unknown {
+    return {
+      isBytes: input instanceof Uint8Array,
+      length: input instanceof Uint8Array ? input.length : Object.keys(input as object).length,
+    };
+  }
+
   @Post('/:orderId/quantity')
   quantity(input: QuantityOnly): QuantityOnly {
     return input;
@@ -157,6 +167,20 @@ describe('inputs typed by an interface', () => {
     });
     assert.notEqual((listed.body as { quantity?: unknown }).quantity, 9);
     assert.notEqual((listed.body as { quantity?: unknown }).quantity, '9');
+  });
+
+  test('[server-t528] a bytes body of an input without recorded fields stays bytes beside path parameters, never spread into an object', async () => {
+    recordTypes();
+    const memory = memoryServer([LineController]);
+    testMatch.like(
+      await memory.inject({
+        method: 'POST',
+        path: '/orders-api/orders/7/chunks',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: new Uint8Array(1024 * 1024),
+      }),
+      { status: 201, body: { isBytes: true, length: 1024 * 1024 } },
+    );
   });
 
   test('[server-t317] an input without recorded fields takes the body as it is with the path parameters; an interface without a field for a :param is warned of', async () => {

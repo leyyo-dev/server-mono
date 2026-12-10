@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { finished } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 import {
   type AnyClass,
   BaseError,
@@ -65,8 +65,12 @@ class MemoryUpload extends File implements UploadedFile {
     return this._path;
   }
 
+  /** Streams the bytes to the file, so a large file is not copied into memory once more (server-527). */
   async moveTo(destination: string): Promise<void> {
-    await writeFile(destination, new Uint8Array(await this.arrayBuffer()), { mode: 0o600 });
+    await pipeline(
+      Readable.fromWeb(this.stream() as Parameters<typeof Readable.fromWeb>[0]),
+      createWriteStream(destination, { mode: 0o600 }),
+    );
     this._path = destination;
   }
 }
@@ -166,9 +170,13 @@ export class UploadSpool {
     this._isDone = true;
     const out = this._out;
     if (out === undefined) {
-      return new MemoryUpload(this._chunks as Uint8Array<ArrayBuffer>[], this._name, {
+      const file = new MemoryUpload(this._chunks as Uint8Array<ArrayBuffer>[], this._name, {
         type: this._type,
       });
+      // The file holds its own copy: the chunks go, or the form keeps the file twice while the
+      // call runs (server-527).
+      this._chunks.length = 0;
+      return file;
     }
     out.end();
     await finished(out);
@@ -393,7 +401,10 @@ class UploadFilesImpl implements UploadFiles {
     await mkdir(placement.dir, { recursive: true });
     const path = this.newPath(placement.dir);
     try {
-      await writeFile(path, new Uint8Array(await file.arrayBuffer()), { flag: 'wx', mode: 0o600 });
+      await pipeline(
+        Readable.fromWeb(file.stream() as Parameters<typeof Readable.fromWeb>[0]),
+        createWriteStream(path, { flags: 'wx', mode: 0o600 }),
+      );
     } catch (e) {
       await this.remove(path);
       throw BaseError.cast(e);

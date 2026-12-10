@@ -5,6 +5,7 @@
     "FileRangeError": "The range {{range}} is outside the file of {{sizeBytes}} bytes",
     "InvalidBodyError": "The request body cannot be read",
     "InvalidPathError": "The request path cannot be read",
+    "RequestTooSlowError": "The request did not arrive within {{limitMs}} ms",
     "RouteMaintenanceError": "The route is off for maintenance",
     "RouteNotFoundError": "No route for {{method}} {{path}}",
     "StreamBufferTimeoutError": "The stream did not end within {{timeoutMs}} ms",

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { request as httpRequest, type Server } from 'node:http';
+import { request as httpRequest, ServerResponse, type Server } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  asl,
   BaseError,
   CALL_REQUEST,
   ConflictError,
@@ -464,13 +465,13 @@ class SuiteLateController extends SuiteLateApi {
 }
 
 /** How long a slow answer takes (`SuiteSlowController`), changed by each drain test. */
-const slow = { delayMs: 0 };
+const slow = { delayMs: 0, title: 'slow' };
 
 @Controller()
 class SuiteSlowController extends SuiteSlowApi {
   override async slow(input: OrderIdDto): Promise<OrderDto> {
     await testTool.settle(slow.delayMs);
-    return Object.assign(new OrderDto(), { id: input.orderId, title: 'slow' });
+    return Object.assign(new OrderDto(), { id: input.orderId, title: slow.title });
   }
 }
 
@@ -1035,6 +1036,24 @@ export function serverSuite(
       assert.equal(list.headers.get('result-offset'), null);
     });
 
+    test(`[server-t530] a JSON answer is written to the socket as bytes, never as text`, async () => {
+      // Node holds a text answer that the client does not read three times (the text, the text
+      // joined to the head, its bytes in the socket), bytes once (slow-client finding, 2026-12-10).
+      const end = vi.spyOn(ServerResponse.prototype, 'end');
+      onTestFinished(() => {
+        end.mockRestore();
+      });
+      const one = await call('/orders/7');
+      assert.equal(one.status, 200);
+      const bodies = end.mock.calls
+        .map((c) => c[0] as unknown)
+        .filter((c) => c !== undefined && typeof c !== 'function');
+      // A provider that does not write through node:http (a function platform) writes nothing here.
+      for (const body of bodies) {
+        assert.ok(body instanceof Uint8Array, `written as ${typeof body}`);
+      }
+    });
+
     test(`[server-t85] reads a JSON body and headers; statuses and response headers follow the handler`, async () => {
       const created = await call('/orders', {
         method: 'POST',
@@ -1424,6 +1443,30 @@ export function serverSuite(
       const ndjson = await call('/orders/13/events');
       assert.equal(ndjson.status, 200);
       await assert.rejects(ndjson.text());
+    });
+
+    test(`[server-t549] a stream that fails while written is logged with the context of its request`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const seen: (string | undefined)[] = [];
+      const proto = Logger.prototype as unknown as { readonly warn: unknown };
+      const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+        if (args[0] === 'a stream was not written to its end') {
+          seen.push(asl.correlationId);
+        }
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      const ndjson = await call('/orders/13/events', {
+        headers: { 'correlation-id': 'suite-t549' },
+      });
+      await assert.rejects(ndjson.text());
+      await vi.waitFor(() => {
+        assert.equal(seen.length, 1);
+      });
+      testMatch.same(seen, ['suite-t549']);
     });
 
     test(`[server-t95] stops the handler's stream when the client goes away`, async () => {
@@ -2012,6 +2055,9 @@ export function serverSuite(
       assert.equal(native.requestTimeout, 120_000);
       assert.equal(native.headersTimeout, 60_000);
       assert.equal(native.keepAliveTimeout, 72_000);
+      // A quarter of the headers limit: Node's own 30 s let a 60 s limit act after 90 s.
+      const checked = native as typeof native & { connectionsCheckingInterval: number };
+      assert.equal(checked.connectionsCheckingInterval, 15_000);
     });
 
     test(`[server-t119] gRPC-Web bodies reach the handler as their bytes, JSON ones too`, async () => {
@@ -2079,6 +2125,31 @@ export function serverSuite(
       native.emit('error', Object.assign(Object.create(null) as object, { code: 'EMFILE' }));
       assert.equal(lines.filter((l) => l[0] === 'the http server failed').length, 2);
       assert.equal((await call('/orders/7')).status, 200);
+    });
+
+    test(`[server-t531] a stream read to its end logs no warning`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const lines: unknown[][] = [];
+      // `warn` is a getter that gives the method; typed as a plain property to spy on its getter.
+      const proto = Logger.prototype as unknown as { readonly warn: unknown };
+      const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+        lines.push(args);
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      for (const path of ['/downloads/1/lines', '/downloads/big', '/orders/1/events']) {
+        const res = await call(path);
+        assert.equal(res.status, 200, path);
+        await res.arrayBuffer();
+      }
+      await testTool.settle(50);
+      testMatch.same(
+        lines.filter((l) => String(l[0]).startsWith('a stream')),
+        [],
+      );
     });
 
     test(
@@ -2222,6 +2293,129 @@ export function serverSuite(
       assert.ok(closedAfterMs >= 800, String(closedAfterMs));
       // The request was cut: its connection closed without an answer.
       assert.ok((await answering) instanceof Error);
+    });
+  });
+
+  // Each test here closes the shared server and starts one with short limits.
+  describe(`slow clients`, () => {
+    let slowOrigin = '';
+
+    beforeEach(async () => {
+      if (send !== undefined) {
+        return;
+      }
+      await httpServer.close();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      server = attach({
+        port: 0,
+        host: '127.0.0.1',
+        contextPath: 'suite',
+        headersTimeoutMs: 400,
+        requestTimeoutMs: 800,
+        maxConnections: 50,
+        streamWriteStallMs: 300,
+      });
+      httpServer.mount({ controllers: [SuiteSlowController] });
+      const address = await server.listen();
+      slowOrigin = `http://127.0.0.1:${String(address.port)}`;
+    });
+
+    test(`[server-t545] a limit below 30 s is looked at a quarter of it apart, and the most connections is set`, () => {
+      const native = send === undefined ? options.nodeServer?.(server) : undefined;
+      if (native === undefined) {
+        return;
+      }
+      const checked = native as typeof native & { connectionsCheckingInterval: number };
+      assert.equal(checked.connectionsCheckingInterval, 250);
+      assert.equal(native.maxConnections, 50);
+    });
+
+    test(
+      `[server-t547] a whole answer its client does not read is cut after streamWriteStallMs, logged once`,
+      { timeout: 30_000 },
+      async () => {
+        if (send !== undefined || options.nodeServer?.(server) === undefined) {
+          return;
+        }
+        const lines: unknown[][] = [];
+        const proto = Logger.prototype as unknown as { readonly warn: unknown };
+        const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+          lines.push(args);
+        });
+        // Far more than the socket buffers of both sides hold.
+        slow.title = 'x'.repeat(32 * 1024 * 1024);
+        onTestFinished(() => {
+          logged.mockRestore();
+          slow.title = 'slow';
+        });
+        const url = new URL(slowOrigin);
+        const startedAt = Date.now();
+        const socket = connect(Number(url.port), url.hostname, () => {
+          socket.write(`GET /suite/orders/7/slow HTTP/1.1\r\nHost: ${url.host}\r\n\r\n`);
+          // Reads nothing: the answer stays in the buffers (a paused socket never sees the close).
+          socket.pause();
+        });
+        socket.on('error', () => undefined);
+        onTestFinished(() => {
+          socket.destroy();
+        });
+        await vi.waitFor(
+          () => {
+            assert.ok(lines.some((l) => l[0] === 'an answer was cut, its client read nothing'));
+          },
+          { timeout: 10_000, interval: 20 },
+        );
+        const tookMs = Date.now() - startedAt;
+        assert.ok(tookMs < 10_000, String(tookMs));
+        const cut = lines.filter((l) => l[0] === 'an answer was cut, its client read nothing');
+        assert.equal(cut.length, 1);
+      },
+    );
+
+    test(`[server-t546] headers that do not arrive in time are answered 408 in the error shape of leyyo within the limit, logged once`, async () => {
+      if (send !== undefined || options.nodeServer?.(server) === undefined) {
+        return;
+      }
+      const lines: unknown[][] = [];
+      const proto = Logger.prototype as unknown as { readonly warn: unknown };
+      const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+        lines.push(args);
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      const url = new URL(slowOrigin);
+      const startedAt = Date.now();
+      const answer = await new Promise<string>((resolve, reject) => {
+        const socket = connect(Number(url.port), url.hostname, () => {
+          // The headers never end: no empty line.
+          socket.write(`GET /suite/orders/7/slow HTTP/1.1\r\nHost: ${url.host}\r\n`);
+        });
+        let text = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        socket.on('error', reject);
+        socket.on('close', () => {
+          resolve(text);
+        });
+      });
+      const tookMs = Date.now() - startedAt;
+      // Node looked every 30 s before: the answer came after 30 s whatever the limit.
+      assert.ok(tookMs < 2_000, String(tookMs));
+      assert.ok(tookMs >= 400, String(tookMs));
+      const [head = '', body = ''] = answer.split('\r\n\r\n');
+      assert.match(head, /^HTTP\/1\.1 408 /);
+      testMatch.like(JSON.parse(body), {
+        name: 'leyyo.http.RequestTooSlowError',
+        params: { limitMs: 400 },
+      });
+      const cut = lines.filter(
+        (l) => l[0] === 'a request did not arrive within its limit; answered 408 and closed',
+      );
+      assert.equal(cut.length, 1);
     });
   });
 }

@@ -46,7 +46,9 @@ import {
   testResets,
   timeLimits,
   type WarningTarget,
+  config,
 } from '@leyyo/core';
+import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
   httpPrefer,
@@ -97,9 +99,11 @@ import { reservedPath } from './reserved-path.ts';
 import { isolatedCaller, type RecordedSecurity } from './isolated-caller.ts';
 import { signedLinks } from './signed-links.ts';
 import { routeChecks, type ConflictingRoute } from './route-checks.ts';
+import { uploadContent } from './upload-content.ts';
 import { routeDeprecation } from './route-deprecation.ts';
 import { varyHeader } from './vary.ts';
 import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
+import { loopWatch } from './loop-watch.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import {
   bufferReply,
@@ -1100,6 +1104,7 @@ class HttpServerImpl implements HttpServer {
           port: address.port,
           routes: this._versions.length,
         });
+        loopWatch.start(config.isLoaded ? config.get(ServerConfig).loopHoldWarnMs : 1000);
       },
       (e: unknown) => {
         if (this._listening === listening) {
@@ -1144,6 +1149,7 @@ class HttpServerImpl implements HttpServer {
       explicit !== undefined && Number.isFinite(explicit)
         ? Math.max(0, explicit)
         : Math.max(0, server.drainTimeoutMs) + 1000;
+    loopWatch.stop();
     let pending = this._closing.get(server);
     if (pending === undefined) {
       const listening = this._listening;
@@ -1282,6 +1288,8 @@ class HttpServerImpl implements HttpServer {
       ...(sourceError === undefined ? {} : { sourceError }),
     };
     const target: WarningTarget = { cls, member: route.member };
+    // A route with `@Upload({ types })` and nothing to read the bytes of its files (server-t552).
+    uploadContent.warnUnchecked(checked.sources, `${route.method} ${fullPath}`, target);
     let closed: DeveloperError | undefined;
     for (const problem of routeChecks.problemsOf(checked)) {
       // Every problem is warned of; the first one not silenced closes the route.
@@ -1669,11 +1677,26 @@ class HttpServerImpl implements HttpServer {
   }
 
   /** The answer of the route's call; `refused` fails it before the input is read (a version). */
+  /** Answers a call of a route, marked as running for the watch of the event loop (server-526). */
   private async _answer(
     mounted: MountedRoute,
     request: HttpRequest,
     refused?: BaseError,
     settings: AnswerSettings = this._settingsOf(),
+  ): Promise<HttpReply> {
+    const done = loopWatch.enter(`${mounted.route.method} ${mounted.fullPath}`);
+    try {
+      return await this._answerRoute(mounted, request, refused, settings);
+    } finally {
+      done();
+    }
+  }
+
+  private async _answerRoute(
+    mounted: MountedRoute,
+    request: HttpRequest,
+    refused: BaseError | undefined,
+    settings: AnswerSettings,
   ): Promise<HttpReply> {
     if (mounted.closed !== undefined) {
       const closed = mounted.closed;
@@ -1723,6 +1746,10 @@ class HttpServerImpl implements HttpServer {
     // The preferences of `Prefer` the call applied (`httpPrefer.apply`), read once it has run.
     let appliedOf = (): string | undefined => undefined;
     let isMinimalOf = (): boolean => false;
+    // Runs a piece of work of the answer's stream (its failure log) in the call's context.
+    let runInCall = (work: () => void): void => {
+      work();
+    };
     let isRepresentationOf = (): boolean => false;
     let applyPrefer: (name: string) => void = () => undefined;
     // The writer runs in the call's context too: its helpers read the language and the fields.
@@ -1736,6 +1763,10 @@ class HttpServerImpl implements HttpServer {
           }
         : request;
     const raw = inputOf(mounted, read);
+    // The content of the files of `@Upload({ types })`, read before the call (`prepare` cannot
+    // wait) and refused in it, after the declared values (server-t551).
+    const contentRefusal =
+      refused === undefined ? await uploadContent.refusalOf(mounted.sources, request) : undefined;
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inCall = asl.bind(answerError);
       streamError = asl.bind(streamError);
@@ -1744,6 +1775,9 @@ class HttpServerImpl implements HttpServer {
       );
       appliedOf = asl.bind(() => httpPrefer.applied);
       isMinimalOf = asl.bind(() => httpPrefer.valueOf('return') === 'minimal');
+      runInCall = asl.bind((work: () => void) => {
+        work();
+      });
       isRepresentationOf = asl.bind(() => httpPrefer.valueOf('return') === 'representation');
       applyPrefer = asl.bind((name: string) => {
         httpPrefer.apply(name);
@@ -1798,6 +1832,9 @@ class HttpServerImpl implements HttpServer {
       }
       checkMaintenance(mounted, headers);
       checkUploads(mounted.sources, request);
+      if (contentRefusal !== undefined) {
+        throw contentRefusal;
+      }
     });
     Object.assign(headers, correlationHeaders);
     const replyHeaders: Record<string, string | readonly string[]> =
@@ -1861,7 +1898,7 @@ class HttpServerImpl implements HttpServer {
     ) {
       // A handler with its own media type (a file, a zip, an export) answers its chunks as they
       // come, with its status (200, 206) and headers (Content-Length, Content-Range, ETag).
-      const stream = byteStream(result.stream, contentType, mounted.route.member);
+      const stream = { ...byteStream(result.stream, contentType, mounted.route.member), runInCall };
       // A HEAD request (answered by this GET route) never reads the chunks: the provider stops
       // the stream and sends the head alone (`withoutStream`, `pipeStream`).
       const success = status ?? mounted.route.status ?? 200;
@@ -1878,6 +1915,7 @@ class HttpServerImpl implements HttpServer {
       const stream = {
         ...encoded,
         contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
+        runInCall,
       };
       const streamHeaders =
         stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...answerHeaders } : answerHeaders;
@@ -2030,9 +2068,11 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
     (request.headers['content-type'] ?? '').toLowerCase().includes('json');
   if (mounted.inputKind === 'value') {
     // A type without recorded fields takes the query or the body as it is; an object of them
-    // gets the path parameters by name, as a field of a recorded type would.
+    // gets the path parameters by name, as a field of a recorded type would. Bytes (a chunk of
+    // a tus upload) stay as they came: spreading a `Uint8Array` copies every byte into a key of
+    // an object, 1.8 s and hundreds of MiB for 8 MiB (server-525).
     const value =
-      isRecord(defaults) && mounted.route.params.length > 0
+      isObjectBody(defaults) && mounted.route.params.length > 0
         ? { ...defaults, ...request.params }
         : defaults;
     if (typeof value === 'object' && value !== null) {

@@ -76,6 +76,7 @@ import {
   HTTP_REQUEST,
   HTTP_RESPONSE,
   httpCall,
+  compareRoutePaths,
   HttpRouter,
   httpServer,
   HttpServerHost,
@@ -605,6 +606,34 @@ describe('router', () => {
     assert.equal(router.match('GET', '/bikes/count')?.route.path, '/bikes/count');
     testMatch.same(router.match('GET', '/bikes/7')?.params, { id: '7' });
     assert.equal(router.match('GET', '/bikes')?.route.path, '/bikes');
+  });
+
+  test('[server-t550] routes added in any order match as a stable sort by specificity orders them', () => {
+    const paths: string[] = [];
+    for (let index = 0; index < 60; index++) {
+      paths.push(
+        `/r${String(index % 7)}`,
+        `/r${String(index % 7)}/:id`,
+        `/r${String(index % 5)}/count`,
+      );
+      paths.push(
+        `/r${String(index % 3)}/:id/parts/:partId`,
+        `/:any/fixed`,
+        `/r${String(index % 7)}/:id`,
+      );
+    }
+    const added = paths.map((path) => route(path));
+    const router = new HttpRouter();
+    for (const each of added) {
+      router.add(each);
+    }
+    const sorted = [...added].sort((x, y) => compareRoutePaths(x.path, y.path));
+    for (const request of ['/r1', '/r1/7', '/r2/count', '/r0/9/parts/3', '/r4/fixed', '/r6/x']) {
+      const expected = sorted.find((r) =>
+        new RegExp(`^${r.path.replaceAll(/:[^/]+/g, '[^/]+')}/?$`).test(request),
+      );
+      assert.equal(router.match('GET', request)?.route, expected, request);
+    }
   });
 
   test('[server-t160] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
@@ -2855,6 +2884,42 @@ describe('the write stall limit of streams', () => {
       config.$testReset();
     }
   });
+  test('[server-t548] server-sent events take the smaller of their own limit (5 seconds) and the stream limit', () => {
+    interface Staller {
+      _stallOf(contentType: string): number;
+    }
+    const plain = memoryServer([]);
+    assert.equal(plain.eventStreamWriteStallMs, 5_000);
+    const stallOf = (server: unknown, type: string): number => (server as Staller)._stallOf(type);
+    assert.equal(stallOf(plain, 'text/event-stream; charset=utf-8'), 5_000);
+    assert.equal(stallOf(plain, 'application/x-ndjson'), 60_000);
+    const cases: [Record<string, number>, number][] = [
+      [{ streamWriteStallMs: 1_000 }, 1_000],
+      [{ streamWriteStallMs: 0 }, 5_000],
+      [{ eventStreamWriteStallMs: 0 }, 60_000],
+      [{ eventStreamWriteStallMs: 0, streamWriteStallMs: 0 }, 0],
+    ];
+    for (const [http, expected] of cases) {
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      assert.equal(
+        stallOf(MemoryHttpProvider.create().http(http).attach(), 'text/event-stream'),
+        expected,
+      );
+    }
+    provider.$testClear('http-server');
+    assert.equal(
+      thrown(() => MemoryHttpProvider.create().http({ eventStreamWriteStallMs: -1 }).attach()).code,
+      'leyyo.http.stream-write-stall',
+    );
+    config.load({
+      sources: [testTool.source({ SERVER_EVENT_STREAM_WRITE_STALL_MS: '2000' }, 'env')],
+    });
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    assert.equal(stallOf(memoryServer([]), 'text/event-stream'), 2_000);
+  });
+
   test('[server-t235] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
     const stuck = new Writable({
       write() {

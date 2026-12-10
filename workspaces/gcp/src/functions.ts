@@ -209,8 +209,11 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
       res.end();
     } else {
       res.setHeader('Content-Type', payload.contentType);
+      // Bytes, never text: a text answer a client does not read is held three times by Node.
       res.send(
-        typeof payload.content === 'string' ? payload.content : Buffer.from(payload.content),
+        typeof payload.content === 'string'
+          ? Buffer.from(payload.content, 'utf8')
+          : Buffer.from(payload.content),
       );
     }
   }

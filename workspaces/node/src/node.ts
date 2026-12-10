@@ -62,9 +62,18 @@ function write(res: ServerResponse, reply: HttpReply): void {
     res.writeHead(reply.status, replyHeaders(reply)).end();
     return;
   }
+  // Bytes, never text: Node keeps a text answer that the client does not read three times (the
+  // text, the text joined to the head, its bytes in the socket), bytes once (slow-client
+  // finding of 2026-12-10, server-t530).
+  const content =
+    typeof payload.content === 'string' ? Buffer.from(payload.content, 'utf8') : payload.content;
   res
-    .writeHead(reply.status, { ...replyHeaders(reply), 'Content-Type': payload.contentType })
-    .end(payload.content);
+    .writeHead(reply.status, {
+      ...replyHeaders(reply),
+      'Content-Type': payload.contentType,
+      'Content-Length': String(content.byteLength),
+    })
+    .end(content);
 }
 
 /**

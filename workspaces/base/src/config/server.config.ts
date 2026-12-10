@@ -7,10 +7,13 @@ export const MAX_TIMER_MS = 2_147_483_647;
 @Config('leyyo.http.ServerConfig', {
   prefix: 'SERVER',
   validate: (values) => {
-    const ms = values['streamWriteStallMs'];
-    return (
+    const isTimer = (ms: unknown): boolean =>
       ms === undefined ||
-      (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_TIMER_MS)
+      (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= MAX_TIMER_MS);
+    return (
+      isTimer(values['streamWriteStallMs']) &&
+      isTimer(values['eventStreamWriteStallMs']) &&
+      isTimer(values['loopHoldWarnMs'])
     );
   },
 })
@@ -44,6 +47,23 @@ export class ServerConfig {
    */
   @Field('leyyo.core.Integer')
   streamWriteStallMs = 60_000;
+  /**
+   * `SERVER_EVENT_STREAM_WRITE_STALL_MS`: the same limit for server-sent events
+   * (`text/event-stream`), 5 seconds by default: an event source nobody can pause (a shared
+   * ticker) queues every event for a reader that stopped, so a stalled reader is freed sooner than
+   * a download (server-535). The smaller of the two limits wins; `0` leaves event streams to
+   * `streamWriteStallMs`. `.http({ eventStreamWriteStallMs })` of the setup wins over it.
+   */
+  @Field('leyyo.core.Integer')
+  eventStreamWriteStallMs = 5_000;
+  /**
+   * `SERVER_LOOP_HOLD_WARN_MS`: while the server listens, a warning
+   * (`the event loop was held`) is logged when one synchronous piece of work held the event loop
+   * this long or longer, with the routes running then (server-526); every other call, health
+   * probes too, waited that long. 1 second by default; `0` turns the watch off.
+   */
+  @Field('leyyo.core.Integer')
+  loopHoldWarnMs = 1000;
   /**
    * `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`: whether a route with neither security nor `@Public` is
    * closed in production and staging (`DEPLOY_ENV`, else `NODE_ENV`; it answers a developer error,

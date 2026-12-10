@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.79 (2026-12-10)
+
+server: slow-client limits (timeout check, leyyo 408, maxConnections, whole-answer stall, SSE stall), stream logs in the call's context, bytes answers, loop-hold watch, upload content check, cut tus chunks kept, router insert
+
 ## 2.0.78 (2026-12-07)
 
 Close the listener when a later start step fails; bound close while a listen is pending

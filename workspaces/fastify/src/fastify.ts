@@ -24,7 +24,7 @@ import {
   type HttpServerSetupOptions,
   type ReadBody,
 } from '@leyyo/server';
-import { NodeHttpServerProvider, guardStall } from '@leyyo/server/node';
+import { NodeHttpServerProvider, guardStall, logStreamFailure } from '@leyyo/server/node';
 
 const log = logger.named('leyyo.http.FastifyProvider');
 
@@ -62,16 +62,23 @@ function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   if (answer.stream !== undefined) {
     // Fastify pipes the stream and destroys it when the client goes away (`return()`); a client
     // that reads nothing for `streamWriteStallMs` is cut, as on the other providers.
-    return reply
-      .type(answer.stream.contentType)
-      .send(Readable.from(guardStall(answer.stream, reply.raw)));
+    const stream = answer.stream;
+    const source = Readable.from(guardStall(stream, reply.raw));
+    // Fastify logs a failing stream with its own logger, which a leyyo application has off.
+    source.once('error', (e: unknown) => {
+      logStreamFailure(stream, e);
+    });
+    return reply.type(stream.contentType).send(source);
   }
   const payload = replyPayload(answer);
   return payload === undefined
     ? reply.send()
-    : reply
-        .type(payload.contentType)
-        .send(typeof payload.content === 'string' ? payload.content : Buffer.from(payload.content));
+    : reply.type(payload.contentType).send(
+        // Bytes, never text: a text answer a client does not read is held three times.
+        typeof payload.content === 'string'
+          ? Buffer.from(payload.content, 'utf8')
+          : Buffer.from(payload.content),
+      );
 }
 
 /** The status of an error Fastify raised itself (body parsing), if it has one. */
@@ -120,6 +127,10 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
     this.native = Fastify({
       requestTimeout: requestTimeoutMs,
       keepAliveTimeout: keepAliveTimeoutMs,
+      // A request past its limit answers the 408 of leyyo, not Fastify's (server-540).
+      clientErrorHandler: (e, socket) => {
+        this.answerClientError(e, socket);
+      },
       // A URL Fastify cannot read answers like every other failure, with the leyyo headers.
       frameworkErrors: (error, req, reply) => {
         const mapped =
@@ -144,6 +155,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       bodyLimit: this.bodyLimitBytes,
     });
     this.native.server.headersTimeout = headersTimeoutMs;
+    this.applyLimits(this.native.server);
     this.native.server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });

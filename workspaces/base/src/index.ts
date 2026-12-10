@@ -55,6 +55,7 @@ export {
   type UploadPlacement,
   type UploadStorageMode,
 } from './server/upload-files.ts';
+export { uploadContent, type UploadContent } from './server/upload-content.ts';
 export {
   httpBodyWriters,
   type HttpBodyWriter,
@@ -65,6 +66,7 @@ export {
 } from './server/body-writer.ts';
 export { errorReply, type ErrorReplyOptions, localizeErrorReply } from './server/errors.ts';
 export { BodyTooLargeError } from './server/errors/body-too-large.error.ts';
+export { RequestTooSlowError } from './server/errors/request-too-slow.error.ts';
 export { StreamBufferTimeoutError } from './server/errors/stream-buffer-timeout.error.ts';
 export { StreamBufferTooLargeError } from './server/errors/stream-buffer-too-large.error.ts';
 export { ClientGoneError } from './server/errors/client-gone.error.ts';

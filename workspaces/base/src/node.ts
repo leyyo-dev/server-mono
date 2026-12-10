@@ -5,4 +5,4 @@
  * runtime can run too.
  */
 export { NodeHttpServerProvider, type HttpServerTimeouts } from './server/node-provider.ts';
-export { guardStall, pipeStream } from './server/stream.ts';
+export { guardStall, logStreamFailure, pipeStream } from './server/stream.ts';

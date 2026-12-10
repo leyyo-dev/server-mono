@@ -43,6 +43,12 @@ export interface HttpReplyStream {
    * the provider, which sets it); `undefined` or `0` is no limit. See `guardStall`.
    */
   readonly writeStallMs?: number;
+  /**
+   * Runs work of the stream in the context of its call, so the log lines of its failure and its
+   * stall carry the call's correlation id: a provider writes the stream after the call returned,
+   * from the socket's events (server-543). The server's own streams have it.
+   */
+  readonly runInCall?: (work: () => void) => void;
 }
 
 const CONTENT_TYPES: Readonly<Record<'sse' | 'ndjson', string>> = {
@@ -324,8 +330,11 @@ export function pipeStream(stream: HttpReplyStream, target: Writable): void {
   }
   try {
     pipeline(source, target, (e) => {
-      if (e !== null) {
-        logFailure(e);
+      // A pipeline that ended well calls back with `undefined` (Node 22+), though typed `null`.
+      const failed = e as Error | null | undefined;
+      if (failed !== null && failed !== undefined) {
+        // In the call's context: the pipeline calls back from the socket's events (server-543).
+        logStreamFailure(stream, failed);
       }
     });
   } catch (e) {
@@ -386,9 +395,11 @@ export function guardStall(
     if (target.destroyed) {
       return;
     }
-    log.warn('a stream was stopped, its client read nothing', {
-      streamWriteStallMs: stallMs,
-      bufferedBytes: target.writableLength,
+    inCallOf(stream)(() => {
+      log.warn('a stream was stopped, its client read nothing', {
+        streamWriteStallMs: stallMs,
+        bufferedBytes: target.writableLength,
+      });
     });
     // A `stop` that throws (an own stream, an iterator whose `return()` throws at once) runs in
     // a timer: logged, and the stream ended all the same, never the process.
@@ -420,6 +431,27 @@ export function guardStall(
     [Symbol.asyncIterator]: () => iterator,
   };
   return iterator;
+}
+
+/**
+ * Logs a stream that could not be written to its end, in the context of its call (server-543):
+ * `debug` for a client gone, `warn` otherwise. `pipeStream` calls it; a provider whose framework
+ * pipes the stream itself (Fastify) calls it on the source's `'error'`.
+ */
+export function logStreamFailure(stream: HttpReplyStream, error: unknown): void {
+  inCallOf(stream)(() => {
+    logFailure(error);
+  });
+}
+
+/** Runs work in the context of the stream's call, or as it is for a stream without one. */
+function inCallOf(stream: HttpReplyStream): (work: () => void) => void {
+  return (
+    stream.runInCall ??
+    ((work) => {
+      work();
+    })
+  );
 }
 
 /** A stream that could not be written to its end: a client gone is expected, anything else not. */

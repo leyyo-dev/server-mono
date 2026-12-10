@@ -1,8 +1,17 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { STATUS_CODES } from 'node:http';
 import { DeveloperError, logger } from '@leyyo/core';
+import { errorReply } from './errors.ts';
+import { RequestTooSlowError } from './errors/request-too-slow.error.ts';
 import { requestTarget } from './request-target.ts';
-import { type HttpCloseOptions, HttpServerProvider, type HttpServerOptions } from './provider.ts';
+import {
+  type HttpCloseOptions,
+  type HttpReply,
+  HttpServerProvider,
+  type HttpServerOptions,
+  replyPayload,
+} from './provider.ts';
 
 const log = logger.named('leyyo.http.NodeHttpServerProvider');
 
@@ -16,7 +25,16 @@ export interface HttpServerTimeouts {
   readonly requestTimeoutMs: number;
   readonly headersTimeoutMs: number;
   readonly keepAliveTimeoutMs: number;
+  /** How often Node looks for requests past their limits (`connectionsCheckingInterval`). */
+  readonly timeoutCheckMs: number;
+  /** The most connections at once; `undefined` for no limit. */
+  readonly maxConnections: number | undefined;
 }
+
+/** The fewest milliseconds between two looks for requests past their limits. */
+const TIMEOUT_CHECK_MIN_MS = 250;
+/** Node's own interval, the most a look waits. */
+const TIMEOUT_CHECK_MAX_MS = 30_000;
 
 /**
  * The HTTP servers on Node.js's `node:http` (Node, Express, Fastify): the parts a fetch runtime
@@ -37,6 +55,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _watched = new WeakSet<Server>();
   /** The servers whose answers `watchAnswers` follows. */
   private readonly _answered = new WeakSet<Server>();
+  /** The servers whose client errors `applyLimits` answers. */
+  private readonly _clientErrors = new WeakSet<Server>();
   /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
   private readonly _answers = new Set<ServerResponse>();
   /** Whether `drain` runs: an answer then closes its keep-alive connection. */
@@ -52,8 +72,32 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       requestTimeoutMs: this.requestTimeoutMs,
       headersTimeoutMs: options.headersTimeoutMs ?? 60_000,
       keepAliveTimeoutMs: options.keepAliveTimeoutMs ?? 72_000,
+      timeoutCheckMs: 0,
+      maxConnections: options.maxConnections,
     };
     const { requestTimeoutMs, headersTimeoutMs } = this.timeouts;
+    this.timeouts = {
+      ...this.timeouts,
+      timeoutCheckMs:
+        options.timeoutCheckMs ?? this._timeoutCheckOf(requestTimeoutMs, headersTimeoutMs),
+    };
+    for (const [field, value, min] of [
+      ['timeoutCheckMs', options.timeoutCheckMs, 1],
+      ['maxConnections', options.maxConnections, 0],
+    ] as const) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < min)) {
+        throw new DeveloperError(
+          'leyyo.http.invalid-limit',
+          `${field} must be a whole number from ${String(min)}, not ${String(value)}`,
+          {
+            field,
+            value,
+            hint: `${field} is an option of the node:http servers; Node.js takes whole numbers only.`,
+            fix: `Give ${field} a whole number in .http({ ${field}: ... }), or leave it out.`,
+          },
+        );
+      }
+    }
     if (requestTimeoutMs > 0 && headersTimeoutMs > requestTimeoutMs) {
       throw new DeveloperError(
         'leyyo.http.headers-timeout',
@@ -76,6 +120,97 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     server.requestTimeout = this.timeouts.requestTimeoutMs;
     server.headersTimeout = this.timeouts.headersTimeoutMs;
     server.keepAliveTimeout = this.timeouts.keepAliveTimeoutMs;
+    this.applyLimits(server);
+  }
+
+  /**
+   * Sets how often Node looks for requests past their limits and the most connections, before the
+   * server listens (Node starts its look on `'listening'`); `applyTimeouts` calls it, a provider
+   * that sets the timeouts through its framework calls it itself.
+   */
+  protected applyLimits(server: Server): void {
+    // A server option of Node (`createServer({ connectionsCheckingInterval })`) that its types
+    // do not show as a property; Node reads the property when the server starts listening.
+    (server as Server & { connectionsCheckingInterval: number }).connectionsCheckingInterval =
+      this.timeouts.timeoutCheckMs;
+    if (this.timeouts.maxConnections !== undefined) {
+      server.maxConnections = this.timeouts.maxConnections;
+    }
+    // A framework with its own answer to client errors (Fastify) hands them to `answerClientError`.
+    if (!this._clientErrors.has(server) && server.listenerCount('clientError') === 0) {
+      this._clientErrors.add(server);
+      server.on('clientError', (e: unknown, socket: Duplex) => {
+        this.answerClientError(e, socket);
+      });
+    }
+  }
+
+  /**
+   * Answers what Node reports as a client error (`'clientError'`): a request past its limit gets
+   * the 408 of `RequestTooSlowError` in the error shape of leyyo, logged once, where Node sent a
+   * bare one (server-540); the other errors get Node's own answers (400, 431). The connection is
+   * closed either way.
+   */
+  protected answerClientError(e: unknown, socket: Duplex): void {
+    const code = (e as { code?: unknown } | null)?.code;
+    const written = (socket as Duplex & { bytesWritten?: number }).bytesWritten ?? 0;
+    if (!socket.writable || written > 0) {
+      socket.destroy();
+      return;
+    }
+    if (code !== 'ERR_HTTP_REQUEST_TIMEOUT') {
+      const status =
+        code === 'HPE_HEADER_OVERFLOW' ? 431 : code === 'HPE_CHUNK_EXTENSIONS_OVERFLOW' ? 413 : 400;
+      socket.end(
+        `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\n\r\n`,
+      );
+      return;
+    }
+    // The answer object exists once the headers arrived: then the body was too slow.
+    const hasHeaders = (socket as Duplex & { _httpMessage?: unknown })._httpMessage != null;
+    const limitMs = hasHeaders ? this.timeouts.requestTimeoutMs : this.timeouts.headersTimeoutMs;
+    log.warn('a request did not arrive within its limit; answered 408 and closed', {
+      provider: this.label,
+      limitMs,
+      part: hasHeaders ? 'body' : 'headers',
+      remoteAddress: (socket as Duplex & { remoteAddress?: string }).remoteAddress,
+    });
+    socket.end(this._rawReply(this.finish(errorReply(new RequestTooSlowError({ limitMs })))));
+  }
+
+  /** A whole HTTP/1.1 answer as bytes, for a socket that has no answer object. */
+  private _rawReply(reply: HttpReply): Buffer {
+    const payload = replyPayload(reply);
+    const body =
+      payload === undefined
+        ? Buffer.alloc(0)
+        : typeof payload.content === 'string'
+          ? Buffer.from(payload.content, 'utf8')
+          : Buffer.from(payload.content);
+    const lines = [
+      `HTTP/1.1 ${String(reply.status)} ${reply.statusText ?? STATUS_CODES[reply.status] ?? ''}`,
+      'Connection: close',
+      `Content-Length: ${String(body.length)}`,
+    ];
+    if (payload !== undefined) {
+      lines.push(`Content-Type: ${payload.contentType}`);
+    }
+    for (const [name, value] of Object.entries(reply.headers)) {
+      for (const one of typeof value === 'string' ? [value] : value) {
+        lines.push(`${name}: ${one}`);
+      }
+    }
+    return Buffer.concat([Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'), body]);
+  }
+
+  /** A quarter of the smallest limit that is on, from 250 milliseconds to 30 seconds. */
+  private _timeoutCheckOf(requestTimeoutMs: number, headersTimeoutMs: number): number {
+    const limits = [requestTimeoutMs, headersTimeoutMs].filter((ms) => ms > 0);
+    if (limits.length === 0) {
+      return TIMEOUT_CHECK_MAX_MS;
+    }
+    const quarter = Math.ceil(Math.min(...limits) / 4);
+    return Math.min(TIMEOUT_CHECK_MAX_MS, Math.max(TIMEOUT_CHECK_MIN_MS, quarter));
   }
 
   /**
@@ -140,7 +275,47 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       response.once('close', () => {
         this._answers.delete(response);
       });
+      this._guardWholeStall(response);
     });
+  }
+
+  /**
+   * Bounds an answer that is written in full but not taken by its client (server-539): from the
+   * moment the answer ended (`'prefinish'`) until its last byte left (`'finish'`), at most
+   * `streamWriteStallMs`; past it the socket is destroyed and one warning is logged. A stream is
+   * bounded while it runs by `guardStall`; this covers what is left of it after its end too.
+   */
+  private _guardWholeStall(response: ServerResponse): void {
+    const stallMs = this.streamWriteStallMs;
+    if (stallMs <= 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const disarm = (): void => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    response.once('prefinish', () => {
+      if (response.writableFinished) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (response.writableFinished || response.socket === null || response.socket.destroyed) {
+          return;
+        }
+        log.warn('an answer was cut, its client read nothing', {
+          provider: this.label,
+          streamWriteStallMs: stallMs,
+          status: response.statusCode,
+          bufferedBytes: response.socket.writableLength,
+        });
+        response.socket.destroy();
+      }, stallMs);
+      timer.unref();
+    });
+    response.once('finish', disarm);
+    response.once('close', disarm);
   }
 
   /**
