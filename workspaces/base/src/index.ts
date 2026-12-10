@@ -77,6 +77,7 @@ export { TooManyFilesError } from './server/errors/too-many-files.error.ts';
 export { TooManyPartsError } from './server/errors/too-many-parts.error.ts';
 export { UnexpectedUploadError } from './server/errors/unexpected-upload.error.ts';
 export { UploadTooLargeError } from './server/errors/upload-too-large.error.ts';
+export { UploadContentMismatchError } from './server/errors/upload-content-mismatch.error.ts';
 export { UploadTypeError } from './server/errors/upload-type.error.ts';
 export {
   httpMaintenance,

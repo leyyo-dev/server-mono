@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { STATUS_CODES } from 'node:http';
-import { DeveloperError, logger } from '@leyyo/core';
+import { asl, correlation, DeveloperError, logger } from '@leyyo/core';
 import { errorReply } from './errors.ts';
 import { RequestTooSlowError } from './errors/request-too-slow.error.ts';
 import { requestTarget } from './request-target.ts';
@@ -13,6 +13,8 @@ import {
   replyPayload,
 } from './provider.ts';
 
+/** How often a warning of connections past `maxConnections` comes at most. */
+const DROP_WARN_EVERY_MS = 60_000;
 const log = logger.named('leyyo.http.NodeHttpServerProvider');
 
 /** The share of a close's time kept for cutting the connections after the drain (`close`). */
@@ -55,6 +57,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _watched = new WeakSet<Server>();
   /** The servers whose answers `watchAnswers` follows. */
   private readonly _answered = new WeakSet<Server>();
+  /** The servers whose dropped connections `applyLimits` warns of. */
+  private readonly _dropWatched = new WeakSet<Server>();
   /** The servers whose client errors `applyLimits` answers. */
   private readonly _clientErrors = new WeakSet<Server>();
   /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
@@ -135,6 +139,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       this.timeouts.timeoutCheckMs;
     if (this.timeouts.maxConnections !== undefined) {
       server.maxConnections = this.timeouts.maxConnections;
+      this._warnDrops(server, this.timeouts.maxConnections);
     }
     // A framework with its own answer to client errors (Fastify) hands them to `answerClientError`.
     if (!this._clientErrors.has(server) && server.listenerCount('clientError') === 0) {
@@ -143,6 +148,34 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         this.answerClientError(e, socket);
       });
     }
+  }
+
+  /**
+   * Node closes a connection past `maxConnections` without a byte and without a word (`'drop'`):
+   * one warning for the first, then at most one a minute with the count since the last, so a limit
+   * set too low shows in the log without a line per connection.
+   */
+  private _warnDrops(server: Server, maxConnections: number): void {
+    if (this._dropWatched.has(server)) {
+      return;
+    }
+    this._dropWatched.add(server);
+    let dropped = 0;
+    let warnedAt: number | undefined;
+    server.on('drop', () => {
+      dropped++;
+      const now = Date.now();
+      if (warnedAt !== undefined && now - warnedAt < DROP_WARN_EVERY_MS) {
+        return;
+      }
+      log.warn('connections past maxConnections were closed', {
+        provider: this.label,
+        maxConnections,
+        dropped,
+      });
+      warnedAt = now;
+      dropped = 0;
+    });
   }
 
   /**
@@ -166,16 +199,53 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       );
       return;
     }
-    // The answer object exists once the headers arrived: then the body was too slow.
-    const hasHeaders = (socket as Duplex & { _httpMessage?: unknown })._httpMessage != null;
+    // The answer object exists once the headers arrived: then the body was too slow, and the
+    // warning and the 408 carry the request's correlation id and route (vs-nestjs, 2026-12-10).
+    const response = (socket as Duplex & { _httpMessage?: ServerResponse | null })._httpMessage;
+    const hasHeaders = response != null;
     const limitMs = hasHeaders ? this.timeouts.requestTimeoutMs : this.timeouts.headersTimeoutMs;
-    log.warn('a request did not arrive within its limit; answered 408 and closed', {
-      provider: this.label,
-      limitMs,
-      part: hasHeaders ? 'body' : 'headers',
-      remoteAddress: (socket as Duplex & { remoteAddress?: string }).remoteAddress,
-    });
-    socket.end(this._rawReply(this.finish(errorReply(new RequestTooSlowError({ limitMs })))));
+    const answer = (): void => {
+      log.warn('a request did not arrive within its limit; answered 408 and closed', {
+        provider: this.label,
+        limitMs,
+        part: hasHeaders ? 'body' : 'headers',
+        ...(hasHeaders ? { route: this._routeOf(response) } : {}),
+        remoteAddress: (socket as Duplex & { remoteAddress?: string }).remoteAddress,
+      });
+      socket.end(this._rawReply(this.finish(errorReply(new RequestTooSlowError({ limitMs })))));
+    };
+    if (hasHeaders) {
+      this._inCallOf(response)(answer);
+    } else {
+      answer();
+    }
+  }
+
+  /**
+   * Runs `work` in a context of the request of `response`, as a call (kind `http`), with the
+   * correlation id its client got or sent: a log line about an answer that is no longer in its
+   * call (a cut, a slow body) is found by that id. Without one the context makes its own.
+   */
+  private _inCallOf(response: ServerResponse): (work: () => void) => void {
+    const header = correlation.header;
+    const sent = header === undefined ? undefined : response.getHeader(header);
+    const given =
+      typeof sent === 'string' && sent !== ''
+        ? sent
+        : correlation.fromHeaders(response.req.headers);
+    return (work) => {
+      if (given === undefined) {
+        asl.run('http', work);
+      } else {
+        asl.run('http', work, { correlationId: given });
+      }
+    };
+  }
+
+  /** `METHOD /path` of the request of `response`, without its query (it may carry secrets). */
+  private _routeOf(response: ServerResponse): string {
+    const request = response.req;
+    return `${request.method ?? ''} ${(request.url ?? '').split('?', 1)[0] ?? ''}`;
   }
 
   /** A whole HTTP/1.1 answer as bytes, for a socket that has no answer object. */
@@ -304,18 +374,23 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         if (response.writableFinished || response.socket === null || response.socket.destroyed) {
           return;
         }
-        log.warn('an answer was cut, its client read nothing', {
-          provider: this.label,
-          streamWriteStallMs: stallMs,
-          status: response.statusCode,
-          bufferedBytes: response.socket.writableLength,
+        const socket = response.socket;
+        this._inCallOf(response)(() => {
+          log.warn('an answer was cut, its client read nothing', {
+            provider: this.label,
+            streamWriteStallMs: stallMs,
+            route: this._routeOf(response),
+            status: response.statusCode,
+            bufferedBytes: socket.writableLength,
+          });
         });
-        response.socket.destroy();
+        socket.destroy();
       }, stallMs);
       timer.unref();
     });
+    // No `close` listener: a stream answer already has ten (the pipeline's and leyyo's), and an
+    // eleventh made Node warn on every reader; a timer of a closed answer finds the socket gone.
     response.once('finish', disarm);
-    response.once('close', disarm);
   }
 
   /**

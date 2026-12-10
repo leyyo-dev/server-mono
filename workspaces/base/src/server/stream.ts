@@ -43,6 +43,8 @@ export interface HttpReplyStream {
    * the provider, which sets it); `undefined` or `0` is no limit. See `guardStall`.
    */
   readonly writeStallMs?: number;
+  /** The option that set `writeStallMs`, named in the warning of a cut stream. */
+  readonly writeStallOption?: 'streamWriteStallMs' | 'eventStreamWriteStallMs';
   /**
    * Runs work of the stream in the context of its call, so the log lines of its failure and its
    * stall carry the call's correlation id: a provider writes the stream after the call returned,
@@ -397,7 +399,7 @@ export function guardStall(
     }
     inCallOf(stream)(() => {
       log.warn('a stream was stopped, its client read nothing', {
-        streamWriteStallMs: stallMs,
+        [stream.writeStallOption ?? 'streamWriteStallMs']: stallMs,
         bufferedBytes: target.writableLength,
       });
     });

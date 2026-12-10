@@ -534,16 +534,20 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * `eventStreamWriteStallMs` and `streamWriteStallMs` (the one that is on), every other stream
    * `streamWriteStallMs` (server-535).
    */
-  private _stallOf(contentType: string): number {
+  private _stallOf(contentType: string): {
+    readonly writeStallMs: number;
+    readonly writeStallOption: 'streamWriteStallMs' | 'eventStreamWriteStallMs';
+  } {
     const streamMs = this.streamWriteStallMs;
+    const byStream = { writeStallMs: streamMs, writeStallOption: 'streamWriteStallMs' } as const;
     if (!contentType.toLowerCase().startsWith('text/event-stream')) {
-      return streamMs;
+      return byStream;
     }
     const eventMs = this.eventStreamWriteStallMs;
-    if (eventMs === 0) {
-      return streamMs;
+    if (eventMs === 0 || (streamMs !== 0 && streamMs <= eventMs)) {
+      return byStream;
     }
-    return streamMs === 0 ? eventMs : Math.min(eventMs, streamMs);
+    return { writeStallMs: eventMs, writeStallOption: 'eventStreamWriteStallMs' };
   }
 
   /**
@@ -602,7 +606,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
             ...answer,
             stream: {
               ...this._tracked(answer.stream),
-              writeStallMs: this._stallOf(answer.stream.contentType),
+              ...this._stallOf(answer.stream.contentType),
             },
           };
     if (this._cors === undefined && this._security === undefined) {

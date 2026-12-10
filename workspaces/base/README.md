@@ -230,8 +230,9 @@ The form reader knows the upload fields of the route while it reads (server-490)
   once the application imported `@leyyo/file-probe` (it keeps its `fileProber` on `globalThis`
   under `FILE_PROBER_KEY`; the server never imports it): the first bytes of each file
   (`fileProber.headBytes`) are read and a file whose content contradicts its declared type, such as
-  a program sent as `image/png` or a "PNG" without PNG bytes, is refused with `UploadTypeError`
-  (422, `declared` and `detected` in its params), by the rule of `fileProber.storedType`
+  a program sent as `image/png` or a "PNG" without PNG bytes, is refused with
+  `UploadContentMismatchError` (422, "The content of the file of {field} is {detected}, not
+  {declared}", `field`, `declared` and `detected` in its params), by the rule of `fileProber.storedType`
   (server-t551). Without `@leyyo/file-probe`, each route with `types` is warned of once at mount
   (`leyyo.http.upload.content.unchecked`, with `route` and `fields`), never per request: only the
   declared type is checked there (server-t552). `uploadContent.isChecked` tells which.
@@ -270,8 +271,9 @@ of `@leyyo/common-http` (`stream()`, `arrayBuffer()`) with `path` when the file 
 `moveTo(destination)` to keep it after the call (a rename, a copy across devices; a file in memory
 is streamed to it, mode 0600). A file in memory is held once while the call runs: the chunks it
 was read in are let go when the file is made, and `moveTo` and the move to a temp file stream it
-instead of copying it again (server-527; measured 2026-12-10 for 200 MiB: the read and `moveTo`
-together peak at about 285 MiB over the start, 610 MiB before). For large files prefer `'temp'`
+instead of copying it again (server-527). Measured 2026-12-10 by the vs-nestjs suite on a
+477 MiB form, the process peaks at about twice the file (1.1 GiB RSS), as multer's memory storage
+does; before, about four times. For large files prefer `'temp'`
 or `spillBytes`: memory keeps the whole file for the whole call:
 
 ```ts
@@ -383,9 +385,14 @@ milliseconds to 30 seconds; 15 seconds with the defaults), `.http({ timeoutCheck
 error shape of leyyo, its params `{ limitMs }`, with the error filters' headers, logged once as a
 warning ("a request did not arrive within its limit; answered 408 and closed", with `part`:
 `headers` or `body`), and its connection is closed; Node sent a bare 408 and logged nothing
-(server-540). Other errors Node reports before a request exists keep Node's answers (400, 431).
-`.http({ maxConnections })` caps the connections held at once (no cap by default); a connection
-past it is closed as it comes (server-541).
+(server-540). A slow body comes after its headers, so its 408 and its warning are in a context of
+the call: the `Correlation-Id` the client sent (or a new one) in the body and the log line, and the
+route (`POST /orders`, never the query) in the warning (server-t556). Slow headers have no request
+yet: their 408 is in the application's context. Other errors Node reports before a request exists
+keep Node's answers (400, 431). `.http({ maxConnections })` caps the connections held at once (no
+cap by default); a connection past it is closed as it comes, without a byte; one warning ("connections
+past maxConnections were closed", with `maxConnections` and `dropped`) comes for the first and then at
+most one a minute, so a limit set too low shows in the log (server-541, server-t558).
 
 `drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
 requests, then stops the streams still open (`return()` of the handler's iterator) and closes every
@@ -423,7 +430,8 @@ application has off).
 A whole answer (JSON, text, bytes) has the same limit: from the moment it is written until its
 last byte leaves, a client that reads nothing holds it at most `streamWriteStallMs`; then the
 socket is destroyed and one warning is logged ("an answer was cut, its client read nothing", with
-`status` and `bufferedBytes`). Before, only streams were bounded and a whole answer was held
+`route`, `status` and `bufferedBytes`), in a context of the call: the correlation id its client got
+in `Correlation-Id`. Before, only streams were bounded and a whole answer was held
 without a limit (server-539, server-t547).
 
 A listening server keeps an `'error'` listener for its whole life: a failure of the listening

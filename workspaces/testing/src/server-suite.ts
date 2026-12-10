@@ -253,6 +253,15 @@ class SuiteSlowApi {
   slow(input: OrderIdDto): Promise<OrderDto> {
     return contract(input);
   }
+
+  // A body read in full before the call: a client that sends it slowly is cut by requestTimeoutMs.
+  @Post('/:orderId/slow')
+  @Input('unknown')
+  @Output(ScanReplyDto)
+  @Status(200)
+  take(input: unknown): Promise<{ size: number; isBytes: boolean }> {
+    return contract(input);
+  }
 }
 
 /** The raw body, the redirect and the refused header, apart from `SuiteApi` as well. */
@@ -472,6 +481,11 @@ class SuiteSlowController extends SuiteSlowApi {
   override async slow(input: OrderIdDto): Promise<OrderDto> {
     await testTool.settle(slow.delayMs);
     return Object.assign(new OrderDto(), { id: input.orderId, title: slow.title });
+  }
+
+  override take(input: unknown): Promise<{ size: number; isBytes: boolean }> {
+    const isBytes = input instanceof Uint8Array;
+    return Promise.resolve({ size: isBytes ? input.length : -1, isBytes });
   }
 }
 
@@ -1469,6 +1483,28 @@ export function serverSuite(
       testMatch.same(seen, ['suite-t549']);
     });
 
+    test(`[server-t555] a stream answer adds no listener past Node's limit (no MaxListenersExceededWarning)`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      const warnings: string[] = [];
+      const onWarning = (warning: Error): void => {
+        warnings.push(warning.name);
+      };
+      process.on('warning', onWarning);
+      onTestFinished(() => {
+        process.off('warning', onWarning);
+      });
+      const sse = await call('/orders/1/events', { headers: { accept: 'text/event-stream' } });
+      await sse.text();
+      // Node emits the warning on the next tick.
+      await testTool.settle(20);
+      testMatch.same(
+        warnings.filter((w) => w === 'MaxListenersExceededWarning'),
+        [],
+      );
+    });
+
     test(`[server-t95] stops the handler's stream when the client goes away`, async () => {
       if (send !== undefined && options.isStreamed !== true) {
         // Buffering platforms read every item; an endless stream has no place there.
@@ -2341,7 +2377,7 @@ export function serverSuite(
         const lines: unknown[][] = [];
         const proto = Logger.prototype as unknown as { readonly warn: unknown };
         const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
-          lines.push(args);
+          lines.push([...args, asl.correlationId]);
         });
         // Far more than the socket buffers of both sides hold.
         slow.title = 'x'.repeat(32 * 1024 * 1024);
@@ -2352,7 +2388,9 @@ export function serverSuite(
         const url = new URL(slowOrigin);
         const startedAt = Date.now();
         const socket = connect(Number(url.port), url.hostname, () => {
-          socket.write(`GET /suite/orders/7/slow HTTP/1.1\r\nHost: ${url.host}\r\n\r\n`);
+          socket.write(
+            `GET /suite/orders/7/slow?secret=1 HTTP/1.1\r\nHost: ${url.host}\r\nCorrelation-Id: cut-answer-547\r\n\r\n`,
+          );
           // Reads nothing: the answer stays in the buffers (a paused socket never sees the close).
           socket.pause();
         });
@@ -2370,8 +2408,56 @@ export function serverSuite(
         assert.ok(tookMs < 10_000, String(tookMs));
         const cut = lines.filter((l) => l[0] === 'an answer was cut, its client read nothing');
         assert.equal(cut.length, 1);
+        // In a context of the call: its correlation id and route, never the query.
+        testMatch.like(cut[0]?.[1], { route: 'GET /suite/orders/7/slow', status: 200 });
+        assert.equal(cut[0]?.[2], 'cut-answer-547');
       },
     );
+
+    test(`[server-t556] a body that does not arrive in time is answered 408 in the call's context, with its correlation id and route`, async () => {
+      if (send !== undefined || options.nodeServer?.(server) === undefined) {
+        return;
+      }
+      const lines: unknown[][] = [];
+      const proto = Logger.prototype as unknown as { readonly warn: unknown };
+      const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+        lines.push([...args, asl.correlationId]);
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      const url = new URL(slowOrigin);
+      const answer = await new Promise<string>((resolve, reject) => {
+        const socket = connect(Number(url.port), url.hostname, () => {
+          // The headers end, the body never comes in full.
+          socket.write(
+            `POST /suite/orders/7/slow HTTP/1.1\r\nHost: ${url.host}\r\nCorrelation-Id: slow-body-556\r\nContent-Type: application/octet-stream\r\nContent-Length: 10\r\n\r\nab`,
+          );
+        });
+        let text = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        socket.on('error', reject);
+        socket.on('close', () => {
+          resolve(text);
+        });
+      });
+      const [head = '', body = ''] = answer.split('\r\n\r\n');
+      assert.match(head, /^HTTP\/1\.1 408 /);
+      testMatch.like(JSON.parse(body), {
+        name: 'leyyo.http.RequestTooSlowError',
+        params: { limitMs: 800 },
+        correlation: 'slow-body-556',
+      });
+      const cut = lines.filter(
+        (l) => l[0] === 'a request did not arrive within its limit; answered 408 and closed',
+      );
+      assert.equal(cut.length, 1);
+      testMatch.like(cut[0]?.[1], { part: 'body', route: 'POST /suite/orders/7/slow' });
+      assert.equal(cut[0]?.[2], 'slow-body-556');
+    });
 
     test(`[server-t546] headers that do not arrive in time are answered 408 in the error shape of leyyo within the limit, logged once`, async () => {
       if (send !== undefined || options.nodeServer?.(server) === undefined) {

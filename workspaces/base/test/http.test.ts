@@ -2886,11 +2886,17 @@ describe('the write stall limit of streams', () => {
   });
   test('[server-t548] server-sent events take the smaller of their own limit (5 seconds) and the stream limit', () => {
     interface Staller {
-      _stallOf(contentType: string): number;
+      _stallOf(contentType: string): { writeStallMs: number; writeStallOption: string };
     }
     const plain = memoryServer([]);
     assert.equal(plain.eventStreamWriteStallMs, 5_000);
-    const stallOf = (server: unknown, type: string): number => (server as Staller)._stallOf(type);
+    const stallOf = (server: unknown, type: string): number =>
+      (server as Staller)._stallOf(type).writeStallMs;
+    // The warning of a cut stream names the option that acted.
+    const optionOf = (type: string): string =>
+      (plain as unknown as Staller)._stallOf(type).writeStallOption;
+    assert.equal(optionOf('text/event-stream'), 'eventStreamWriteStallMs');
+    assert.equal(optionOf('application/x-ndjson'), 'streamWriteStallMs');
     assert.equal(stallOf(plain, 'text/event-stream; charset=utf-8'), 5_000);
     assert.equal(stallOf(plain, 'application/x-ndjson'), 60_000);
     const cases: [Record<string, number>, number][] = [

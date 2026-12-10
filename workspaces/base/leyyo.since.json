@@ -26,6 +26,7 @@
   "leyyo.http.TooManyFilesError": "2.0.0",
   "leyyo.http.TooManyPartsError": "2.0.0",
   "leyyo.http.UnexpectedUploadError": "2.0.0",
+  "leyyo.http.UploadContentMismatchError": "2.0.0",
   "leyyo.http.UploadTooLargeError": "2.0.0",
   "leyyo.http.UploadTypeError": "2.0.0",
   "leyyo.http.UrlSignatureExpiredError": "2.0.0",

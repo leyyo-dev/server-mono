@@ -82,7 +82,7 @@ describe('the content of uploads', () => {
     assert.equal(heads[0]?.length, 8);
     testMatch.like(await send(file(PROGRAM, 'image/png')), {
       status: 422,
-      body: { name: 'leyyo.http.UploadTypeError' },
+      body: { name: 'leyyo.http.UploadContentMismatchError' },
     });
     // A declared type the field refuses is answered on its own, its content never read
     const sniffed = heads.length;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.25 (2026-12-10)
+
+server: no eleventh close listener on stream answers, name the stall option that acted, slow-body 408 and cut answers in the call's context, warn of dropped connections, UploadContentMismatchError
+
 ## 2.0.24 (2026-12-10)
 
 server: slow-client limits (timeout check, leyyo 408, maxConnections, whole-answer stall, SSE stall), stream logs in the call's context, bytes answers, loop-hold watch, upload content check, cut tus chunks kept, router insert

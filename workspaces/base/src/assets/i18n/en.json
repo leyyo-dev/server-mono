@@ -14,6 +14,7 @@
     "TooManyPartsError": "The form has more than {{limit}} parts",
     "UnexpectedUploadError": "The route takes no file in {{field}}",
     "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",
+    "UploadContentMismatchError": "The content of the file of {{field}} is {{detected}}, not {{declared}}",
     "UploadTypeError": "The file of {{field}} must be one of {{types}}",
     "UrlSignatureExpiredError": "The link expired at {{expiredAt}}",
     "UrlSignatureInvalidError": "The signature of the link is wrong",

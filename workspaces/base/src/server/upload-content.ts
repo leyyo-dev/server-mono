@@ -1,6 +1,6 @@
 import { BaseError, developerWarnings, type WarningTarget } from '@leyyo/core';
 import type { FieldSource, HttpFile, HttpRequest } from '@leyyo/common-http';
-import { UploadTypeError } from './errors/upload-type.error.ts';
+import { UploadContentMismatchError } from './errors/upload-content-mismatch.error.ts';
 
 /**
  * The key under which `@leyyo/file-probe` keeps its `fileProber` on `globalThis`
@@ -48,7 +48,7 @@ export interface UploadContent {
   ): void;
   /**
    * The error of the first file of an upload field with `types` whose content contradicts its
-   * declared type (`UploadTypeError`, with `declared` and `detected`), or of a file whose first
+   * declared type (`UploadContentMismatchError`, with `declared` and `detected`), or of a file whose first
    * bytes could not be read; `undefined` when every file fits or nothing can check them. A file
    * whose declared type or size its field refuses is left to the checks of the declared values.
    */
@@ -115,9 +115,8 @@ class UploadContentImpl implements UploadContent {
           return BaseError.cast(e);
         }
         if (!sniff.isMatch) {
-          return new UploadTypeError({
+          return new UploadContentMismatchError({
             field: source.field,
-            types: types.join(', '),
             declared: file.type,
             detected: sniff.detected,
           });
