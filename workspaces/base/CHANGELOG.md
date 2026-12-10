@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.84 (2026-12-10)
+
+server: one capture of the call's context instead of nine binds per call (server-560, server-532)
+
 ## 2.0.83 (2026-12-10)
 
 server: a file in memory keeps its chunks and moveTo writes them with writev (server-561)

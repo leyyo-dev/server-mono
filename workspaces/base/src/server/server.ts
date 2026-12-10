@@ -1737,24 +1737,46 @@ class HttpServerImpl implements HttpServer {
     // context, `Content-Language` the language the call's middleware set: `callLanguage`).
     const answerError = (thrown: unknown): HttpReply =>
       errorReply(thrown, { request, filters: mounted.filters });
-    let inCall = answerError;
+    // The call's context, taken once in it (server-560): every piece of work of the answer that
+    // reads the context runs through it. One capture instead of a `bind` per callback, about a
+    // quarter of the memory and the time; before the call ran, the work runs as it is.
+    let inScope: <R>(work: () => R) => R = (work) => work();
+    let isInCall = false;
+    const inCall = (thrown: unknown): HttpReply => inScope(() => answerError(thrown));
     // The error event of an SSE stream, through the filters of the route, in the call's context.
-    let streamError = (thrown: unknown): unknown =>
-      errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body;
+    const streamError = (thrown: unknown): unknown =>
+      inScope(
+        () => errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
+      );
     // The locale a middleware set for the call (`callLanguage.set`), read once the call has run.
-    let localeOf = (): string | undefined => undefined;
+    const localeOf = (): string | undefined =>
+      isInCall
+        ? inScope(() => (callLanguage.given === undefined ? undefined : callLanguage.locale))
+        : undefined;
     // The preferences of `Prefer` the call applied (`httpPrefer.apply`), read once it has run.
-    let appliedOf = (): string | undefined => undefined;
-    let isMinimalOf = (): boolean => false;
-    // Runs a piece of work of the answer's stream (its failure log) in the call's context.
-    let runInCall = (work: () => void): void => {
-      work();
+    const appliedOf = (): string | undefined =>
+      isInCall ? inScope(() => httpPrefer.applied) : undefined;
+    const isMinimalOf = (): boolean =>
+      isInCall && inScope(() => httpPrefer.valueOf('return') === 'minimal');
+    const isRepresentationOf = (): boolean =>
+      isInCall && inScope(() => httpPrefer.valueOf('return') === 'representation');
+    const applyPrefer = (name: string): void => {
+      if (isInCall) {
+        inScope(() => {
+          httpPrefer.apply(name);
+        });
+      }
     };
-    let isRepresentationOf = (): boolean => false;
-    let applyPrefer: (name: string) => void = () => undefined;
+    // Runs a piece of work of the answer's stream (its failure log) in the call's context.
+    const runInCall = (work: () => void): void => {
+      inScope(work);
+    };
     // The writer runs in the call's context too: its helpers read the language and the fields.
-    let write =
-      mounted.writer === undefined ? undefined : mounted.writer.write.bind(mounted.writer);
+    const writer = mounted.writer;
+    const write =
+      writer === undefined
+        ? undefined
+        : (body: unknown): ReturnType<typeof writer.write> => inScope(() => writer.write(body));
     const read =
       settings.queryMode === 'nested'
         ? {
@@ -1768,23 +1790,8 @@ class HttpServerImpl implements HttpServer {
     const contentRefusal =
       refused === undefined ? await uploadContent.refusalOf(mounted.sources, request) : undefined;
     const result = await mounted.plan.invoke(raw, (ctx) => {
-      inCall = asl.bind(answerError);
-      streamError = asl.bind(streamError);
-      localeOf = asl.bind(() =>
-        callLanguage.given === undefined ? undefined : callLanguage.locale,
-      );
-      appliedOf = asl.bind(() => httpPrefer.applied);
-      isMinimalOf = asl.bind(() => httpPrefer.valueOf('return') === 'minimal');
-      runInCall = asl.bind((work: () => void) => {
-        work();
-      });
-      isRepresentationOf = asl.bind(() => httpPrefer.valueOf('return') === 'representation');
-      applyPrefer = asl.bind((name: string) => {
-        httpPrefer.apply(name);
-      });
-      if (write !== undefined) {
-        write = asl.bind(write);
-      }
+      inScope = asl.capture();
+      isInCall = true;
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
         asl.setCorrelationId(given);
