@@ -32,6 +32,11 @@ export interface HttpServerTimeouts {
   readonly timeoutCheckMs: number;
   /** The most connections at once; `undefined` for no limit. */
   readonly maxConnections: number | undefined;
+  /**
+   * The most connections of one address still sending their first headers; `undefined` for no
+   * limit (server-564).
+   */
+  readonly maxPendingHeadersPerAddress: number | undefined;
 }
 
 /** The fewest milliseconds between two looks for requests past their limits. */
@@ -60,6 +65,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _answered = new WeakSet<Server>();
   /** The servers whose dropped connections `applyLimits` warns of. */
   private readonly _dropWatched = new WeakSet<Server>();
+  /** The servers whose connections still sending headers `applyLimits` counts per address. */
+  private readonly _pendingWatched = new WeakSet<Server>();
   /** The servers whose client errors `applyLimits` answers. */
   private readonly _clientErrors = new WeakSet<Server>();
   /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
@@ -79,6 +86,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       keepAliveTimeoutMs: options.keepAliveTimeoutMs ?? 72_000,
       timeoutCheckMs: 0,
       maxConnections: options.maxConnections,
+      maxPendingHeadersPerAddress: options.maxPendingHeadersPerAddress,
     };
     const { requestTimeoutMs, headersTimeoutMs } = this.timeouts;
     this.timeouts = {
@@ -89,6 +97,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     for (const [field, value, min] of [
       ['timeoutCheckMs', options.timeoutCheckMs, 1],
       ['maxConnections', options.maxConnections, 0],
+      ['maxPendingHeadersPerAddress', options.maxPendingHeadersPerAddress, 1],
     ] as const) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < min)) {
         throw new DeveloperError(
@@ -142,12 +151,81 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       server.maxConnections = this.timeouts.maxConnections;
       this._warnDrops(server, this.timeouts.maxConnections);
     }
+    if (this.timeouts.maxPendingHeadersPerAddress !== undefined) {
+      this._limitPendingHeaders(server, this.timeouts.maxPendingHeadersPerAddress);
+    }
     // A framework with its own answer to client errors (Fastify) hands them to `answerClientError`.
     if (!this._clientErrors.has(server) && server.listenerCount('clientError') === 0) {
       this._clientErrors.add(server);
       server.on('clientError', (e: unknown, socket: Duplex) => {
         this.answerClientError(e, socket);
       });
+    }
+  }
+
+  /**
+   * Counts the connections of each address until their first request has its headers (Node's
+   * `'request'`, `'checkContinue'`, `'checkExpectation'` or `'upgrade'`) or they close; a
+   * connection past `max` for its address is destroyed as it comes, without a byte, like Node's
+   * own `maxConnections` (server-564). One warning for the first, then at most one a minute.
+   */
+  private _limitPendingHeaders(server: Server, max: number): void {
+    if (this._pendingWatched.has(server)) {
+      return;
+    }
+    this._pendingWatched.add(server);
+    const pending = new Map<string, number>();
+    const counted = new WeakMap<Duplex, string>();
+    const release = (socket: Duplex): void => {
+      const address = counted.get(socket);
+      if (address === undefined) {
+        return;
+      }
+      counted.delete(socket);
+      const left = (pending.get(address) ?? 1) - 1;
+      if (left <= 0) {
+        pending.delete(address);
+      } else {
+        pending.set(address, left);
+      }
+    };
+    let refused = 0;
+    let warnedAt: number | undefined;
+    server.on('connection', (socket: Duplex & { remoteAddress?: string }) => {
+      const address = socket.remoteAddress;
+      if (address === undefined) {
+        return;
+      }
+      const count = pending.get(address) ?? 0;
+      if (count >= max) {
+        socket.destroy();
+        refused++;
+        const now = Date.now();
+        if (warnedAt === undefined || now - warnedAt >= DROP_WARN_EVERY_MS) {
+          log.warn(
+            'connections still sending headers past maxPendingHeadersPerAddress were closed',
+            {
+              provider: this.label,
+              maxPendingHeadersPerAddress: max,
+              refused,
+            },
+          );
+          warnedAt = now;
+          refused = 0;
+        }
+        return;
+      }
+      pending.set(address, count + 1);
+      counted.set(socket, address);
+      socket.once('close', () => {
+        release(socket);
+      });
+    });
+    const arrived = (request: IncomingMessage): void => {
+      release(request.socket);
+    };
+    for (const event of ['request', 'checkContinue', 'checkExpectation', 'upgrade'] as const) {
+      server.prependListener(event, arrived);
     }
   }
 

@@ -333,6 +333,14 @@ export interface HttpServerOptions {
    * No limit by default (server-541).
    */
   readonly maxConnections?: number;
+  /**
+   * The most connections from one address that may be still sending the headers of their first
+   * request; one past it is closed as it comes (server-564). No limit by default: behind an
+   * ingress, a gateway or a load balancer every connection comes from its address, so set it only
+   * where clients connect directly, and stop slow headers at the edge otherwise.
+   * `headersTimeoutMs` still frees each of them.
+   */
+  readonly maxPendingHeadersPerAddress?: number;
 }
 
 /** Options of `HttpServerProvider.close`. */

@@ -394,6 +394,14 @@ keep Node's answers (400, 431). `.http({ maxConnections })` caps the connections
 cap by default); a connection past it is closed as it comes, without a byte; one warning ("connections
 past maxConnections were closed", with `maxConnections` and `dropped`) comes for the first and then at
 most one a minute, so a limit set too low shows in the log (server-541, server-t558).
+`.http({ maxPendingHeadersPerAddress })` caps the connections of one address that are still
+sending the headers of their first request (no cap by default): one past it is closed as it comes,
+without a byte, with the same kind of warning ("connections still sending headers past
+maxPendingHeadersPerAddress were closed", with `refused`); a connection whose headers arrived no
+longer counts (server-564, server-t571). Set it only where clients connect directly: behind an
+ingress, a gateway or a load balancer every connection comes from its address, and slow headers
+are stopped at that edge (nginx's `client_header_timeout`, HAProxy's `timeout http-request`).
+`headersTimeoutMs` (60 seconds, Node's default) still frees each of them.
 
 `drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
 requests, then stops the streams still open (`return()` of the handler's iterator) and closes every

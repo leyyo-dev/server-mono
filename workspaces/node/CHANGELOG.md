@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-11)
+
+base: cap the connections of one address still sending headers (server-564)
+
 ## 2.0.25 (2026-12-10)
 
 server: no eleventh close listener on stream answers, name the stall option that acted, slow-body 408 and cut answers in the call's context, warn of dropped connections, UploadContentMismatchError

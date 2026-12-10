@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.89 (2026-12-11)
+
+base: cap the connections of one address still sending headers (server-564)
+
 ## 2.0.88 (2026-12-11)
 
 base: read event streams ahead and cut a reader past the queued bytes (server-566)
