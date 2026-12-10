@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { Readable, pipeline, type Writable } from 'node:stream';
+import type { Writable } from 'node:stream';
 import { DeveloperError, logger } from '@leyyo/core';
 import { EVENT_STREAM_DEFAULTS, type EventStreamOptions } from '@leyyo/common-http';
 import { errorReply } from './errors.ts';
@@ -312,12 +312,16 @@ async function nextOrTick<T>(
  * gone before the first chunk (the client left while the handler ran) is never written: the stream
  * is stopped (`stop`) and its chunks closed, so the handler's items and a file being read are
  * released. A failure of the transport is logged (`debug` for a client gone, `warn` otherwise).
+ *
+ * The chunks are written by a loop that waits for `'drain'` when the socket is full, not through
+ * `Readable.from` and `pipeline`: their streams and end-of-stream listeners held about 10 KiB more
+ * per open answer, which counts for a feed with many readers (server-560).
  */
 export function pipeStream(stream: HttpReplyStream, target: Writable): void {
-  const source = Readable.from(guardStall(stream, target), { objectMode: false });
   const abandon = (): void => {
     stream.stop?.();
-    source.destroy();
+    // Never awaited: the chunks close in their own time (a file being read).
+    void Promise.resolve(stream.chunks[Symbol.asyncIterator]().return?.()).catch(() => undefined);
   };
   if (target.destroyed || target.writableEnded) {
     abandon();
@@ -330,20 +334,65 @@ export function pipeStream(stream: HttpReplyStream, target: Writable): void {
     target.end();
     return;
   }
-  try {
-    pipeline(source, target, (e) => {
-      // A pipeline that ended well calls back with `undefined` (Node 22+), though typed `null`.
-      const failed = e as Error | null | undefined;
-      if (failed !== null && failed !== undefined) {
-        // In the call's context: the pipeline calls back from the socket's events (server-543).
-        logStreamFailure(stream, failed);
-      }
+  // A client gone closes the chunks at once, as a pipe did: the loop may wait for an item. The
+  // close comes from an event, after `chunks` is set.
+  const guarded = guardChunks(stream, target, () => {
+    void Promise.resolve(chunks.return?.()).catch(() => undefined);
+    inCallOf(stream)(() => {
+      log.debug('a stream was not written to its end, its client went away', {
+        code: 'ERR_STREAM_PREMATURE_CLOSE',
+      });
     });
+  });
+  const chunks = guarded[Symbol.asyncIterator]();
+  void writeChunks(stream, chunks, target);
+}
+
+/** Writes the chunks to `target` and ends it; a failing stream aborts it and is logged. */
+async function writeChunks(
+  stream: HttpReplyStream,
+  chunks: AsyncIterator<string | Uint8Array>,
+  target: Writable,
+): Promise<void> {
+  try {
+    for (;;) {
+      const step = await chunks.next();
+      if (step.done === true || target.destroyed) {
+        break;
+      }
+      if (!target.write(step.value)) {
+        await roomIn(target);
+      }
+    }
   } catch (e) {
-    // Node refuses to pipe into a writable that was destroyed meanwhile.
-    logFailure(e);
-    abandon();
+    if (!target.destroyed) {
+      // In the call's context: the loop runs on from the socket's events (server-543).
+      logStreamFailure(stream, e);
+      // Broken after what was written: Node sends the writes of a tick together on the next one,
+      // so the head and the items before the failure go out first (an empty write calls back once
+      // they did), then the connection ends without the end of the body.
+      target.write('', () => {
+        target.destroy();
+      });
+    }
+    return;
   }
+  if (!target.destroyed && !target.writableEnded) {
+    target.end();
+  }
+}
+
+/** Waits until `target` takes more bytes (`'drain'`) or closes. */
+function roomIn(target: Writable): Promise<void> {
+  return new Promise((resolve) => {
+    const settle = (): void => {
+      target.off('drain', settle);
+      target.off('close', settle);
+      resolve();
+    };
+    target.on('drain', settle);
+    target.on('close', settle);
+  });
 }
 
 /**
@@ -363,6 +412,15 @@ export function guardStall(
   stream: HttpReplyStream,
   target: Writable,
 ): AsyncIterable<string | Uint8Array> {
+  return guardChunks(stream, target, undefined);
+}
+
+/** `guardStall`, with `onGone` called once when `target` closes before the end. */
+function guardChunks(
+  stream: HttpReplyStream,
+  target: Writable,
+  onGone: (() => void) | undefined,
+): AsyncIterable<string | Uint8Array> {
   // A client that goes away stops the handler's items at once: the writer notices a closed
   // socket only when it writes, so a stream waiting for its next item (an SSE feed between
   // events) would hold its handler until the next item or keep-alive.
@@ -380,6 +438,7 @@ export function guardStall(
       } catch (e) {
         log.warn('stopping the stream of a client gone failed', e);
       }
+      onGone?.();
     }
   });
   const stallMs = stream.writeStallMs ?? 0;

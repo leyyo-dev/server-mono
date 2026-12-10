@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.85 (2026-12-10)
+
+server: stream answers written by a drain-aware loop instead of Readable.from and pipeline (server-560)
+
 ## 2.0.84 (2026-12-10)
 
 server: one capture of the call's context instead of nine binds per call (server-560, server-532)

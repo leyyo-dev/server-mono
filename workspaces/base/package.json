@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server",
-  "version": "2.0.84",
+  "version": "2.0.85",
   "description": "The Leyyo server for Node.js: the HTTP contract (routes, sources, statuses), the http-server area and its providers' base, the router and function platforms",
   "keywords": [
     "leyyo",
