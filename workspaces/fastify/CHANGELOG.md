@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-10)
+
+server-fastify: peer @leyyo/server ^2.0.79 for logStreamFailure
+
 ## 2.0.26 (2026-12-10)
 
 server: slow-client limits (timeout check, leyyo 408, maxConnections, whole-answer stall, SSE stall), stream logs in the call's context, bytes answers, loop-hold watch, upload content check, cut tus chunks kept, router insert
