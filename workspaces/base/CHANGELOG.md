@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.105 (2026-12-11)
+
+server: the partial-param check reads route.partialParams of common-http 2.0.74 (common-1289)
+
 ## 2.0.104 (2026-12-11)
 
 server: the signed-link memory refusal leads with the one-line reason (common-1872)

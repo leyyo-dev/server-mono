@@ -54,12 +54,6 @@ interface CheckedRoute {
 /** The environments where a route without security is closed; elsewhere it is a warning. */
 const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
 
-/**
- * A path part that is a whole parameter: `:` and a name of letters, digits and `_`, the form every
- * provider reads alike (server-39).
- */
-const WHOLE_PARAM = /^:[A-Za-z_][A-Za-z0-9_]*$/;
-
 /** Methods whose requests carry no body: `fetch` sends none with `GET`, proxies drop it. */
 const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
 
@@ -187,9 +181,7 @@ class RouteChecksImpl implements RouteChecks {
         },
       });
     }
-    const partial = route.path
-      .split('/')
-      .filter((segment) => segment.includes(':') && !WHOLE_PARAM.test(segment));
+    const partial = route.partialParams;
     if (partial.length > 0) {
       problems.push({
         key: 'leyyo.server.route.param.partial',
