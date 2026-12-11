@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.91 (2026-12-11)
+
+server: a body cut past the drain limit answers Connection: close
+
 ## 2.0.90 (2026-12-11)
 
 base: only an @EventStream({ source: 'push' }) is read ahead; a pull source keeps its backpressure; the read-nothing warning names the queued bytes (server-572)

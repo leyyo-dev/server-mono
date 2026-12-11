@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import type { Busboy, BusboyConfig } from 'busboy';
-import { BaseError, logger } from '@leyyo/core';
+import { BaseError, errorHeaders, logger } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
@@ -66,7 +66,9 @@ function streamOf(source: BodySource): Readable {
  * The most bytes of a refused body (past its limit, or malformed) that are read and dropped
  * before the answer, 8 MiB. A request whose body is not read to its end has its socket destroyed
  * by Node: a client still sending gets a reset (`ECONNRESET`, `EPIPE`) and never sees the 413 or
- * 400. Past this the socket is destroyed after all, so a client cannot keep the server reading.
+ * 400. Past this the read stops and the answer carries `Connection: close`, so the connection is
+ * closed once it is sent (server-489): a client cannot keep the server reading, and one that keeps
+ * writing is not left waiting on an open, unread socket.
  */
 export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
 
@@ -119,33 +121,44 @@ async function readBytes(
     bodyLog.debug('a cut body kept the bytes that arrived', { keptBytes: size });
   }
   if (isOver) {
-    throw new BodyTooLargeError({ limitBytes });
+    const error = new BodyTooLargeError({ limitBytes });
+    throw size > limitBytes + BODY_DRAIN_LIMIT_BYTES ? closing(error) : error;
   }
   return Buffer.concat(chunks);
 }
 
+/** The error of a body whose rest was not read: its answer closes the connection (server-489). */
+function closing<E extends object>(error: E): E {
+  return errorHeaders.set(error, { Connection: 'close' });
+}
+
 /**
  * Reads the rest of a refused body and drops it, then calls `done`: at most
- * `BODY_DRAIN_LIMIT_BYTES`, past which the source is destroyed (`done` is called then too).
+ * `BODY_DRAIN_LIMIT_BYTES`, past which the source is destroyed and `done` is called with `true`
+ * (the rest of the body is left unread).
  */
-function drain(input: Readable, done: () => void): void {
+function drain(input: Readable, done: (isCut: boolean) => void): void {
   let isCalled = false;
   let drained = 0;
-  const finish = (): void => {
+  const finish = (isCut: boolean): void => {
     if (!isCalled) {
       isCalled = true;
-      done();
+      done(isCut);
     }
   };
   input.on('data', (chunk: Uint8Array) => {
     drained += chunk.length;
     if (drained > BODY_DRAIN_LIMIT_BYTES) {
       input.destroy();
-      finish();
+      finish(true);
     }
   });
-  input.once('end', finish);
-  input.once('close', finish);
+  input.once('end', () => {
+    finish(false);
+  });
+  input.once('close', () => {
+    finish(false);
+  });
   input.resume();
 }
 
@@ -395,8 +408,8 @@ function readMultipart(
         reject(error);
         return;
       }
-      drain(input, () => {
-        reject(error);
+      drain(input, (isCut) => {
+        reject(isCut ? closing(error) : error);
       });
     };
     const tooMany = (): void => {

@@ -211,8 +211,10 @@ together within `bodyLimitBytes`, at most 1000 parts and 100 files: `MULTIPART_P
 limit is passed (413). The rest of a refused body (too large or malformed) is read and dropped before the
 answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
 socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
-instead of the 413 or 400. Past that much the socket is destroyed after all, so a client cannot
-keep the server reading. Function platforms get the body whole and are not concerned.
+instead of the 413 or 400. Past that much the read stops and the answer carries
+`Connection: close`, so the connection is closed once the 413 or 400 is sent: a client cannot keep
+the server reading, nor wait on an open socket nobody reads. Function platforms get the body whole
+and are not concerned.
 A chunk of a resumable upload (tus, `application/offset+octet-stream`) whose body is cut, because
 the client went or the server cut a stalled request, reaches its route with the bytes that arrived
 before the cut, as tus servers keep them: the route stores them and the client resumes after them

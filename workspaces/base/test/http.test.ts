@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { Writable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -2391,6 +2391,29 @@ describe('multipart limits', () => {
       },
       { timeout: 250, interval: 5 },
     );
+  });
+
+  test('[server-t575] a form cut past the drain limit closes the connection with its answer; one read to its end keeps it', async () => {
+    async function* endless(): AsyncIterable<Uint8Array> {
+      yield Buffer.from(HEAD);
+      for (;;) {
+        await Promise.resolve();
+        yield Buffer.alloc(64 * 1024, 'x');
+      }
+    }
+    const cut = await testTool.rejectionOf(
+      readBody(endless(), MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+    );
+    assert.ok(cut instanceof UploadTooLargeError);
+    assert.equal(errorReply(cut).headers['Connection'], 'close');
+    const drained = await testTool.rejectionOf(
+      readBody(Readable.from([Buffer.from(HEAD), Buffer.alloc(8 * 1024, 'x')]), MULTIPART, {
+        bodyLimitBytes: 200,
+        uploadLimitBytes: 4096,
+      }),
+    );
+    assert.ok(drained instanceof UploadTooLargeError);
+    assert.equal(errorReply(drained).headers['Connection'], undefined);
   });
 
   test('[server-t222] a source that fails mid-upload (a client gone) rejects the read', async () => {
