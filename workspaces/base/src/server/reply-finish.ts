@@ -37,14 +37,15 @@ const COMPRESSIBLE =
 export interface ReplyFinisher {
   /**
    * The answer with what the settings ask for; a streamed answer goes as it is. Compression runs
-   * off the event loop.
+   * off the event loop: only then is the answer a promise, so an answer without it adds no
+   * `await` layer (server-532).
    */
   finish(
     reply: HttpReply,
     request: HttpRequest,
     settings: ReplyFinishSettings,
     durationMs: number,
-  ): Promise<HttpReply>;
+  ): HttpReply | Promise<HttpReply>;
   /**
    * The entity tag of a body: a hash of its bytes, quoted (`"Xy3..."`); the `ETag` option writes
    * it weak (`W/"Xy3..."`), static files strong, as the same bytes always give the same tag.
@@ -59,12 +60,12 @@ export interface ReplyFinisher {
 }
 
 class ReplyFinisherImpl implements ReplyFinisher {
-  async finish(
+  finish(
     reply: HttpReply,
     request: HttpRequest,
     settings: ReplyFinishSettings,
     durationMs: number,
-  ): Promise<HttpReply> {
+  ): HttpReply | Promise<HttpReply> {
     if (reply.stream !== undefined) {
       return reply;
     }
@@ -75,10 +76,9 @@ class ReplyFinisherImpl implements ReplyFinisher {
     if (settings.isEtag) {
       answer = this._etag(answer, request);
     }
-    if (settings.compression !== undefined) {
-      answer = await this._compress(answer, request, settings.compression);
-    }
-    return answer;
+    return settings.compression === undefined
+      ? answer
+      : this._compress(answer, request, settings.compression);
   }
 
   /**

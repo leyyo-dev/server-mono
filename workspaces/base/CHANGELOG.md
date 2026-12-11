@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.100 (2026-12-11)
+
+server: three await layers less per request (mounted load, content look without files, finish without compression)
+
 ## 2.0.99 (2026-12-11)
 
 server: the answer reads what the call left in one context run, no closures per request for it (server-532 cut 4)

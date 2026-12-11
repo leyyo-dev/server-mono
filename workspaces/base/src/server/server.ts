@@ -1381,9 +1381,12 @@ class HttpServerImpl implements HttpServer {
       refused = BaseError.cast(e);
     }
     picked.observe();
+    // A mounted route goes on at once: no `await` of a load that already happened (server-532).
     const loaded =
       picked.isolated === undefined
-        ? await this._loadOf(picked, request)
+        ? picked.mounted === undefined
+          ? await this._loadOf(picked, request)
+          : { mounted: picked.mounted }
         : {
             reply: await this._answerIsolated(
               picked,
@@ -1425,9 +1428,12 @@ class HttpServerImpl implements HttpServer {
     const durationMs = performance.now() - started;
     httpServerMetrics.measured(request.method, picked.fullPath, reply.status, durationMs / 1000);
     accessLog.write(request, picked.fullPath, reply, durationMs);
-    return server === undefined
-      ? reply
-      : await replyFinisher.finish(reply, request, server.finishSettings, durationMs);
+    if (server === undefined) {
+      return reply;
+    }
+    // Awaited only when compressed: `await` of a plain value still costs a turn.
+    const finished = replyFinisher.finish(reply, request, server.finishSettings, durationMs);
+    return finished instanceof Promise ? await finished : finished;
   }
 
   /** The settings of the attached provider an answer reads. */
@@ -1753,8 +1759,11 @@ class HttpServerImpl implements HttpServer {
     const raw = inputOf(mounted, read);
     // The content of the files of `@Upload({ types })`, read before the call (`prepare` cannot
     // wait) and refused in it, after the declared values (server-t551).
+    // A call without files has nothing to look at: no `await` for it (server-532).
     const contentRefusal =
-      refused === undefined ? await uploadContent.refusalOf(mounted.sources, request) : undefined;
+      refused === undefined && hasFiles(request)
+        ? await uploadContent.refusalOf(mounted.sources, request)
+        : undefined;
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inScope = asl.capture();
       call.isIn = true;
@@ -1997,6 +2006,16 @@ class HttpServerImpl implements HttpServer {
       ? { status: success, headers: finalHeaders, body: answered, version: mounted.route.version }
       : { status: success, headers: finalHeaders, body: answered, contentType };
   }
+}
+
+/** Whether the request carries a file of a form; without building a list of its keys. */
+function hasFiles(request: HttpRequest): boolean {
+  for (const key in request.files) {
+    if (Object.hasOwn(request.files, key)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** What a call left in its context for its answer (`_answerRoute`). */

@@ -1525,6 +1525,23 @@ describe('what the server does to an answer', () => {
     testMatch.same(read.body, new Uint8Array([0, 255, 1]));
   });
 
+  test('[server-t584] an answer without compression is finished at once, not as a promise', () => {
+    const reply = { status: 200, headers: {}, body: { a: 1 } };
+    const request = {
+      method: 'GET',
+      path: '/small',
+      headers: {},
+    } as unknown as Parameters<typeof replyFinisher.finish>[1];
+    const finished = replyFinisher.finish(
+      reply,
+      request,
+      { isEtag: false, isServerTiming: true } as never,
+      2,
+    );
+    assert.ok(!(finished instanceof Promise));
+    assert.equal(finished.headers['Server-Timing'], 'app;dur=2.0');
+  });
+
   test('[server-t201] compression runs off the event loop', async () => {
     const body = { text: 'leyyo '.repeat(2_000_000) };
     const reply = { status: 200, headers: {}, body };
