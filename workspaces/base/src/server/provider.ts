@@ -410,6 +410,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   readonly canWriteTempFiles: boolean = true;
   private readonly _uploadTempDir: string | undefined;
+  /** The body limits of the routes whose uploads stay in memory (`bodyLimitsOf`). */
+  private readonly _bodyLimits = new WeakMap<HttpProviderRoute, BodyLimits>();
   /** What the server does to an answer after the handler: compression, ETag, Server-Timing. */
   readonly finishSettings: ReplyFinishSettings;
   /**
@@ -608,11 +610,16 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * gives them, several values of one header joined with `, `.
    */
   protected headersOf(headers: IncomingHttpHeaders): Record<string, string> {
-    return Object.fromEntries(
-      Object.entries(headers).flatMap(([name, value]) =>
-        value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
-      ),
-    );
+    // One loop, no arrays per header: it runs on every request (server-532).
+    const out: Record<string, string> = {};
+    for (const name in headers) {
+      const value = headers[name];
+      if (value === undefined || name === '__proto__') {
+        continue;
+      }
+      out[name] = typeof value === 'string' ? value : value.join(', ');
+    }
+    return out;
   }
 
   /**
@@ -622,6 +629,22 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   protected bodyLimitsOf(route?: HttpProviderRoute): BodyLimits {
     const storage = route?.uploadStorage ?? 'memory';
+    // The limits of a route whose uploads stay in memory never change: made once (server-532).
+    if (route !== undefined && storage === 'memory') {
+      let limits = this._bodyLimits.get(route);
+      if (limits === undefined) {
+        limits = this._bodyLimitsOf(route, storage);
+        this._bodyLimits.set(route, limits);
+      }
+      return limits;
+    }
+    return this._bodyLimitsOf(route, storage);
+  }
+
+  private _bodyLimitsOf(
+    route: HttpProviderRoute | undefined,
+    storage: UploadStorageMode,
+  ): BodyLimits {
     return {
       bodyLimitBytes: this.bodyLimitBytes,
       uploadLimitBytes:

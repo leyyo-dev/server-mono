@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.94 (2026-12-11)
+
+server: headersOf in one loop, the body limits of a route kept (server-532)
+
 ## 2.0.93 (2026-12-11)
 
 server: signed links on SQL and document stores, route-only middleware, bounds
