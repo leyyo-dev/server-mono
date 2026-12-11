@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.14 (2026-12-11)
+
+server-testing: the echo routes of the input suite take no input, so the pipeline's prototype-key check of core 2.0.209 never hides what a provider read
+
 ## 2.0.13 (2026-12-10)
 
 server: a file in memory keeps its chunks and moveTo writes them with writev (server-561)

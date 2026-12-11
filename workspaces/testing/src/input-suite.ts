@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Fqn, Input, Output, provider, type HandlerContext } from '@leyyo/core';
+import { Fqn, NoInput, Output, provider, type HandlerContext } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { Get, Post } from '@leyyo/common-http';
 import {
@@ -21,8 +21,8 @@ import type { SuiteSender } from './server-suite.ts';
  * `inputSuite((http) => FastifyProvider.create().http(http).attach())`.
  *
  * The answers are the own reading of `@leyyo/server` (`parseQuery`, `readBody`, `HttpRouter`):
- * every key is an own property, `__proto__` and `constructor` too (the input pipeline drops the
- * keys a type does not declare); JSON media types (`+json` too) are parsed, text and XML are text,
+ * every key is an own property, `__proto__` and `constructor` too (the echo routes take no input,
+ * so the input pipeline, which refuses a key that sets a prototype, never reads them); JSON media types (`+json` too) are parsed, text and XML are text,
  * anything else is bytes; paths are case-sensitive and a trailing `/` is ignored.
  */
 
@@ -81,21 +81,21 @@ function bodyOf(body: unknown): unknown {
 @Fqn('leyyo.server.testing.FuzzController')
 class FuzzController {
   @Get('/echo')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   read(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
   }
 
   @Post('/echo')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   write(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
   }
 
   @Get('/items/:itemId')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   item(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
@@ -107,14 +107,14 @@ class FuzzController {
 @Fqn('leyyo.server.testing.LegacyFuzzController')
 class LegacyFuzzController {
   @Get('/items/:itemId')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   item(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
   }
 
   @Get('/items/all')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   all(_input: unknown, ctx: HandlerContext): Seen {
     return seenOf(ctx.find(HTTP_REQUEST));
