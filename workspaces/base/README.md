@@ -204,23 +204,35 @@ developer error (`leyyo.http.event-stream-not-iterable`) (server-t93, server-t20
 `dispatch` cannot send an answer in parts: they read the stream to its end and send it as one
 text (an NDJSON failure answers its error instead).
 
-Bodies are read within `bodyLimitBytes`: JSON, and url-encoded forms like a query (a repeated
+Bodies are read within `bodyLimitBytes` (1 MiB by default): JSON, and url-encoded forms like a query (a repeated
 field is a list); multipart forms within `uploadLimitBytes` (files and fields together; the fields
 together within `bodyLimitBytes`, at most 1000 parts and 100 files: `MULTIPART_PARTS_LIMIT`,
 `MULTIPART_FILES_LIMIT`, `TooManyFilesError` past the files), and nothing more is kept once a
 limit is passed (413). The rest of a refused body (too large or malformed) is read and dropped before the
 answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
 socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
-instead of the 413 or 400. Past that much the read stops and the answer carries
-`Connection: close`, so the connection is closed once the 413 or 400 is sent: a client cannot keep
-the server reading, nor wait on an open socket nobody reads. Function platforms get the body whole
-and are not concerned.
+instead of the 413 or 400. Past that much the answer goes at once and the rest is still read and
+dropped as it comes for at most `BODY_LINGER_MS` (5 seconds), a lingering close: a client that
+finishes writing reads the 413 or 400 on a connection it may use again, and a client that keeps
+writing past it has its socket destroyed, so it cannot keep the server reading. Closing at once
+would reach a client still writing as a reset before it read the answer (nvl-t805). Function
+platforms get the body whole and are not concerned.
 A chunk of a resumable upload (tus, `application/offset+octet-stream`) whose body is cut, because
 the client went or the server cut a stalled request, reaches its route with the bytes that arrived
 before the cut, as tus servers keep them: the route stores them and the client resumes after them
 (server-t553, server-t554); any other cut body fails as before. A route without an `@Upload` field reads a multipart form within `bodyLimitBytes`
 only, so no large form is buffered before its checks run; a route a package adds
 (`httpServer.addRoute`) takes uploads unless it says `acceptsUploads: false`.
+
+The input of a route is the body's object as it came when all its fields come from the body (or
+all from the query): it is not copied, so a body of many keys is listed once, by the input
+pipeline, which refuses an object past `INPUT_MAX_KEYS` (1000) at `$` with a 422 before any field
+runs. A route that also takes fields from the path, the query or a header copies the object
+without them, and not at all when it has more keys than `INPUT_MAX_KEYS` without them: it is
+refused at `$` all the same (common-1727, server-tNEW1, server-tNEW2). The default body limit
+stays 1 MiB: a file sent as the body (`application/octet-stream`, a tus chunk) is read within the
+same limit, so 100 KB as in Express would refuse ordinary uploads; a service of small inputs
+lowers `bodyLimitBytes` itself.
 
 The form reader knows the upload fields of the route while it reads (server-490):
 
@@ -449,7 +461,8 @@ the socket; the client connects again with `Last-Event-ID`. A reader that keeps 
 event in order (server-t569); the warning of a push reader that read nothing says how many bytes
 were queued (server-t574). The warning of a stalled event stream names its source
 (`eventSource`, `pull` or `push`) and, where the server cannot see what waits, a hint: a pull
-stream whose handler keeps events of its own (a shared ticker) belongs in `source: 'push'`, and a
+stream whose handler keeps events of its own (a shared ticker) belongs in `source: 'push'` (said
+once per process, since a generator that keeps nothing stalls the same way), and a
 push stream with `eventStreamMaxQueuedBytes` 0 holds its events in the handler without a bound
 until the stall cut (server-t576). A push source that a slow but reading client takes more than the limit
 behind is cut too; such a feed belongs in a pull source or NDJSON.
@@ -537,6 +550,10 @@ async export(input: ExportIdDto, ctx: HandlerContext): Promise<AsyncIterable<Uin
   read the chunks to the end, within `requestTimeoutMs`, and send one body, so a download there is
   bounded by the platform's answer size (6 MB on AWS Lambda, 32 MiB on Cloud Run functions) and
   held in memory; serve large files from a listening server or with a signed link to the storage.
+
+`@Download`, `@Redirect` and `@Signed` belong to their routes: they carry the core's
+`ROUTE_ONLY_TAG`, so `pipeline.use` refuses them at startup (`leyyo.core.middleware.route-only`,
+common-1752).
 
 `@Redirect(...)` sends the call elsewhere after the handler: the status and `Location`, never a
 body (a page of `@Render` is not rendered either) (server-t211, server-t286). The address is fixed or made from the result;
@@ -951,12 +968,15 @@ Every route is reported on the hub as a call endpoint (leyyo/common-mono `docs/h
 The server measures every route itself, whatever stands in front of it: `http_server_requests_total{method, route, status}` and `http_server_request_duration_seconds{method, route}`, `route` being the template; a request no route took (404, 405) is counted with `route=""` (a label Prometheus leaves out) and an unknown method as `_OTHER`, so a flood of made-up paths adds no series. `httpServerMetrics` creates them through `metricFactory` of `@leyyo/core`, which `@leyyo/app-infra` plugs its Prometheus registry into when the application imports it; without it nothing is measured (tests read them from the recorder of `testTool.infra()`). `SERVER_SHOULD_LOG_ACCESS=true` (the older key `HTTP_SHOULD_LOG_ACCESS` is still read when the new one is not set) writes one `info` line of `leyyo.http.Access` per request (method, route, path without the query, status, duration, client address, correlation id; no route for a request no route took); it is off by default, as an Ingress or a gateway in front often writes one already.
 
 The context fields another service propagates in the W3C `baggage` header (`propagate: true`) are
-read only from trusted callers. The transport's own setting wins: an internal service behind the
-gateway, whose callers are other services, turns it on with `.http({ isBaggageTrusted: true })`
-or `SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins over the key). Without one,
-`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (`http` among its kinds; none by default), so
-a client outside cannot set them unless the service says so. The trace context (`traceparent`) is
-read either way, so traces still link.
+read only from a service: a call whose token `@Authenticate` (or `ReadCaller` on a public route)
+verifies as a machine token, the one `@RequireM2m` of `@leyyo/security` accepts. Until then the
+server holds the header; a user's token or none leaves it out, whatever the network, so an outside
+caller that reaches an inner service can set nothing (common-1777). Trusting the network is a
+setting of its own, for a mesh that admits only services: `.http({ isBaggageTrusted: true })` or
+`SERVER_IS_BAGGAGE_TRUSTED=true` (the setup wins over the key) takes the baggage of every caller,
+token or not; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (`http` among its
+kinds; none by default). The trace context (`traceparent`) is read either way, so traces still
+link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
 `SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`), and the maintenance switch has `MaintenanceConfig`
@@ -1008,7 +1028,7 @@ signedRoutes.url('velo.notification.NewsletterController.unsubscribe', { ... });
 Links made for one use (an e-mail confirmation, a password reset, a magic link) work once:
 
 ```ts
-signedLinks.use(sqlSignedLinkStore('main')); // @leyyo/server-link-sql, at setup
+SignedLinkSql.create().configure({ sql: 'main' }).attach(); // @leyyo/server-link-sql, at setup
 
 @Get('/confirm')
 @Signed({ once: true })
@@ -1027,16 +1047,25 @@ signedRoutes.url([AccountController, 'confirm'], { email }, { once: true, ttlMs:
   link followed again is refused with `UrlSignatureUsedError` (403, like an expired link: a 410
   would be cached) (server-t353, server-t355). `@Signed({ once: true })` takes no other signed link; a link made for one use
   is marked on a plain `@Signed()` route too.
-- The store is the application's database: `sqlSignedLinkStore` of `@leyyo/server-link-sql` (a
-  table `signed_link_uses`) or `documentSignedLinkStore` of `@leyyo/server-link-document`, never a
-  cache, as a lost mark would open a used link again. It opens on the first use (its schema made
-  where `schemaSteps.isOnStart` says so; the step `signed-link` of `leyyo run core.schema`
-  otherwise), and the marks of ended links are pruned at most once an hour (server-t469). `memorySignedLinkStore()`
-  of `@leyyo/server/testing` is for tests; `signedLinkStoreSuite` of `@leyyo/server-testing`
-  checks a store.
-- A route of `@Signed({ once: true })` while no store is attached is closed at the start with the
-  developer warning `leyyo.server.route.signed.storeless` (it answers 500), never run open; a second
-  store is the developer error `leyyo.http.signed-link.store-set` (server-t358, server-t359).
+- The store is the application's database, attached by name (`docs/stores.md` of
+  leyyo/common-mono): `SignedLinkSql.create(name).configure({ sql }).attach()` of
+  `@leyyo/server-link-sql` (a table `signed_link_uses`) or
+  `SignedLinkDocument.create(name).configure({ document }).attach()` of
+  `@leyyo/server-link-document`, never a cache, as a lost mark would open a used link again; both
+  call `signedLinks.attach(name, store)`, where a store of your own goes too. Links run on `main`
+  (`signedLinks.get(name?)`, `signedLinks.find(name?)`). It opens on the first use (its schema
+  made where `schemaSteps.isOnStart` says so; the step `signed-link` of `leyyo run core.schema`
+  otherwise), and the marks of ended links are pruned at most once an hour (server-t469).
+  `signedLinkStoreSuite` of `@leyyo/server-testing` checks a store.
+- `signedLinks.attachMemory(name?, { memory: { reason } }?)` keeps the marks in the process. A
+  route of `@Signed({ once: true })` while no `main` is attached gets one at the start: in
+  `development` and `test` with the developer warning `leyyo.http.signed.link.memory`; elsewhere
+  the route is closed (it answers 500) with the developer warning
+  `leyyo.server.route.signed.memory` (`leyyo.http.signed-link.memory-refused`), never run
+  open, unless a reason is given: `memory: { reason }` or `SERVER_SIGNED_LINK_MEMORY_REASON`
+  (server-t358, server-t577). A taken name is `leyyo.http.signed-link.name-taken`, a name that
+  is not kebab-case `leyyo.http.signed-link.invalid-name`, another name never attached
+  `leyyo.http.signed-link.unknown` (server-t359).
 
 A function platform that runs an older Node.js than Leyyo's 24 is warned of at its first call
 (`leyyo.server.platform.node`, `nodeRuntime`), with the platform, its version and what it offers

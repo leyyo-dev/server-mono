@@ -1,14 +1,13 @@
 import { container, DeveloperError, Token } from '@leyyo/core';
-import {
-  DocumentBase,
-  DocumentExistsError,
-  DocumentMissingError,
-  documents,
-  type DocumentCollection,
-} from '@leyyo/document';
+import type * as LeyyoDocument from '@leyyo/document';
 import type { SignedLinkStore } from '@leyyo/server';
 
-/** Options of `documentSignedLinkStore`. */
+/** `@leyyo/document`, loaded when the store first runs; importing the setup never loads it. */
+type DocumentModule = typeof LeyyoDocument;
+type DocumentBase = LeyyoDocument.DocumentBase;
+type DocumentCollection = LeyyoDocument.DocumentCollection;
+
+/** Options of the document store of signed links (`SignedLinkDocument.configure`). */
 export interface DocumentSignedLinkStoreOptions {
   /** The collection of the marks; `signed_link_uses` by default. */
   readonly collection?: string;
@@ -23,9 +22,6 @@ export interface DocumentSignedLinkStoreOptions {
 /** A document store, given by its name in `documents`, a DI token or the object (`prv.6.3`). */
 export type DocumentRef = string | Token<DocumentBase> | DocumentBase;
 
-/** Whether the value is a document store. */
-const isDocumentStore = (value: unknown): value is DocumentBase => value instanceof DocumentBase;
-
 /**
  * The marks of the links made for one use on a store of `@leyyo/document` (MongoDB, Couchbase,
  * DynamoDB, Firestore, Cosmos DB): a document per used link, keyed by its id, with `expiresAt` in
@@ -37,6 +33,7 @@ class DocumentSignedLinkStore implements SignedLinkStore {
   private readonly _shouldCreate: boolean;
   private _store: DocumentBase | undefined;
   private _collection: DocumentCollection | undefined;
+  private _module: Promise<DocumentModule> | undefined;
 
   constructor(ref: DocumentRef, options: DocumentSignedLinkStoreOptions) {
     this._ref = ref;
@@ -53,18 +50,20 @@ class DocumentSignedLinkStore implements SignedLinkStore {
    * @throws {DeveloperError} `leyyo.http.signed-link.document.not-found`, `.wrong-kind`.
    */
   async open(): Promise<void> {
-    this._connect();
+    await this._connect();
     if (this._shouldCreate) {
       await this.applySchema();
     }
   }
 
   async use(id: string, expiresAt: Date): Promise<boolean> {
+    const collection = await this._connect();
+    const m = await this._load();
     try {
-      await this._connect().insert(id, { expiresAt: expiresAt.getTime() });
+      await collection.insert(id, { expiresAt: expiresAt.getTime() });
       return true;
     } catch (e) {
-      if (e instanceof DocumentExistsError) {
+      if (e instanceof m.DocumentExistsError) {
         return false;
       }
       throw e;
@@ -72,7 +71,8 @@ class DocumentSignedLinkStore implements SignedLinkStore {
   }
 
   async prune(before: Date): Promise<number> {
-    const collection = this._connect();
+    const collection = await this._connect();
+    const m = await this._load();
     const ended = await collection.find({
       where: [{ path: 'expiresAt', op: 'lt', values: [before.getTime()] }],
       select: ['expiresAt'],
@@ -84,7 +84,7 @@ class DocumentSignedLinkStore implements SignedLinkStore {
         await collection.remove(found.key);
         removed++;
       } catch (e) {
-        if (!(e instanceof DocumentMissingError)) {
+        if (!(e instanceof m.DocumentMissingError)) {
           throw e;
         }
       }
@@ -98,7 +98,7 @@ class DocumentSignedLinkStore implements SignedLinkStore {
   }
 
   async applySchema(): Promise<void> {
-    const collection = this._connect();
+    const collection = await this._connect();
     await collection.ensureCollection();
     await collection.ensureIndex({
       name: `ix_${this._collectionName}_expires`,
@@ -106,20 +106,26 @@ class DocumentSignedLinkStore implements SignedLinkStore {
     });
   }
 
+  /** The module of `@leyyo/document`, loaded once. */
+  private _load(): Promise<DocumentModule> {
+    this._module ??= import('@leyyo/document');
+    return this._module;
+  }
+
   /** The collection of the marks, resolved once. */
-  private _connect(): DocumentCollection {
+  private async _connect(): Promise<DocumentCollection> {
     if (this._collection === undefined) {
-      this._store = this._resolve();
+      this._store = this._resolve(await this._load());
       this._collection = this._store.collection(this._collectionName);
     }
     return this._collection;
   }
 
   /** The store of the reference (`prv.6.3`). */
-  private _resolve(): DocumentBase {
+  private _resolve(m: DocumentModule): DocumentBase {
     const ref = this._ref;
     if (typeof ref === 'string') {
-      const found = documents.find(ref);
+      const found = m.documents.find(ref);
       if (found === undefined) {
         throw new DeveloperError(
           'leyyo.http.signed-link.document.not-found',
@@ -134,24 +140,25 @@ class DocumentSignedLinkStore implements SignedLinkStore {
       return found;
     }
     const value: unknown = ref instanceof Token ? container.get(ref) : ref;
-    if (!isDocumentStore(value)) {
+    if (!(value instanceof m.DocumentBase)) {
       throw new DeveloperError(
         'leyyo.http.signed-link.document.wrong-kind',
         'The store takes a document store',
         {
           given: typeof value,
-          hint: 'documentSignedLinkStore takes a store of @leyyo/document: its name in documents, its token or the object.',
-          fix: "documentSignedLinkStore('main'), or the store .attach() returned.",
+          hint: 'SignedLinkDocument takes a store of @leyyo/document: its name in documents, its token or the object.',
+          fix: "SignedLinkDocument.create().configure({ document: 'main' }).attach(), or the store .attach() returned as document.",
         },
       );
     }
-    return value;
+    // `instanceof` on the module's class reads its type arguments as `any`.
+    return value as DocumentBase;
   }
 }
 
 /**
- * The store of signed links on a document store, given by name, token or object (`prv.6.3`):
- * `signedLinks.use(documentSignedLinkStore('main'))`.
+ * The store of signed links on a document store, given by name, token or object (`prv.6.3`);
+ * `SignedLinkDocument.attach()` makes it, tests call it directly.
  */
 export function documentSignedLinkStore(
   ref: DocumentRef,

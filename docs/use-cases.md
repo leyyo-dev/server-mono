@@ -472,12 +472,13 @@ outside could set them too: a tenant, a role, a flag.
 **In NestJS.** The OpenTelemetry SDK reads `baggage` from every request; trusting it is the
 team's decision, usually not taken.
 
-**What Leyyo offers.** Propagated context fields are read only when the server trusts its callers.
-The transport's own setting wins (`.http({ isBaggageTrusted: true })` or
-`SERVER_IS_BAGGAGE_TRUSTED=true`, for an internal service behind the gateway); without one
-`PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default, `http` among them trusts
-every inbound transport whose calls run as `http`). `traceparent` is read either way, so traces
-link.
+**What Leyyo offers.** Propagated context fields are read only from a service: a call with a
+machine token (the one `@RequireM2m` accepts) once `@Authenticate` verified it; a user's token or
+none is outside, whatever the network (common-1777). Trusting the network is an explicit setting
+of its own (`.http({ isBaggageTrusted: true })` or `SERVER_IS_BAGGAGE_TRUSTED=true`, for a mesh
+that admits only services); without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides
+(none by default, `http` among them trusts every inbound transport whose calls run as `http`).
+`traceparent` is read either way, so traces link.
 
 **What it brings.**
 

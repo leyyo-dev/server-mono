@@ -277,11 +277,13 @@ export interface HttpServerOptions {
   /** `Server-Timing: app;dur=...` with the time the server spent on the call. Off by default. */
   readonly serverTiming?: boolean;
   /**
-   * Whether the context fields of an incoming W3C `baggage` header are taken into the call
-   * (`propagation.fromInbound`); else `SERVER_IS_BAGGAGE_TRUSTED`. The transport's own setting
-   * wins; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), so
-   * a client outside cannot set them. Turn it on for an internal service whose callers are other
-   * services (behind the gateway). The trace context (`traceparent`) is read either way.
+   * Whether the server trusts its network: the context fields of the incoming W3C `baggage`
+   * header of every caller are taken into the call, token or not (`propagation.fromInbound`);
+   * else `SERVER_IS_BAGGAGE_TRUSTED`; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core`
+   * decides (none by default). Untrusted, a call's baggage is taken only when its token is a
+   * machine token (`@RequireM2m` of `@leyyo/security`); a user's token or none is outside. Turn
+   * it on only where every caller that can reach the server is a service (a mesh that admits only
+   * them). The trace context (`traceparent`) is read either way.
    */
   readonly isBaggageTrusted?: boolean;
   /**
@@ -515,9 +517,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
-   * Whether the server takes the context fields of an incoming `baggage` header: the setup's
+   * Whether the server trusts its network, so it takes the `baggage` of every caller: the setup's
    * `isBaggageTrusted`, else `SERVER_IS_BAGGAGE_TRUSTED`, else `undefined`, which leaves it to
-   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` (`propagation.isTrusted`).
+   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` (`propagation.isTrusted`). A machine token is
+   * trusted either way (`propagation.trustCaller`).
    */
   get isBaggageTrusted(): boolean | undefined {
     return (

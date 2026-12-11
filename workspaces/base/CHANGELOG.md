@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.93 (2026-12-11)
+
+server: signed links on SQL and document stores, route-only middleware, bounds
+
 ## 2.0.92 (2026-12-11)
 
 server: the stall warning of an event stream names its source and a hint

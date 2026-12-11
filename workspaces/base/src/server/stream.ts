@@ -64,6 +64,9 @@ export interface HttpReplyStream {
   readonly runInCall?: (work: () => void) => void;
 }
 
+/** Whether the hint of a stalled pull stream was logged in this process. */
+const pullHint = { isShown: false };
+
 /**
  * The source of an event stream and a hint in the warning of its stall (vs-nestjs, 2026-12-11):
  * what waits inside the handler is not counted by the server, so the line says where to look.
@@ -76,6 +79,12 @@ function stallHintOf(
     return {};
   }
   if (stream.isPush !== true) {
+    // Once per process: every stalled pull stream would repeat it, also a generator that keeps
+    // nothing, and the server cannot tell them apart (vs-nestjs, nvl-t941).
+    if (pullHint.isShown) {
+      return { eventSource: 'pull' };
+    }
+    pullHint.isShown = true;
     return {
       eventSource: 'pull',
       hint: 'A pull stream holds its producer while the client reads nothing; a handler that keeps events of its own meanwhile (a shared ticker, a subscription) grows unseen here: declare it @EventStream({ source: "push" }) so eventStreamMaxQueuedBytes bounds it.',

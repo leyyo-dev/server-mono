@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import type { DeveloperError } from '@leyyo/core';
+import { config, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { documents, type DocumentBase } from '@leyyo/document';
 import { DocumentCouchbase } from '@leyyo/document-couchbase';
@@ -10,7 +10,9 @@ import { DocumentFirestore } from '@leyyo/document-firestore';
 import { DocumentMongodb } from '@leyyo/document-mongodb';
 import { DocumentMemory } from '@leyyo/document/testing';
 import { signedLinkStoreSuite } from '@leyyo/server-testing';
-import { documentSignedLinkStore } from '@leyyo/server-link-document';
+import { signedLinks } from '@leyyo/server';
+import { SignedLinkDocument } from '@leyyo/server-link-document';
+import { documentSignedLinkStore } from '../src/document-signed-link-store.ts';
 
 let count = 0;
 const memory = async (name?: string): Promise<DocumentMemory> => {
@@ -64,6 +66,35 @@ describe('memory', () => {
       documentSignedLinkStore({} as DocumentBase).open(),
     )) as DeveloperError;
     assert.equal(wrong.code, 'leyyo.http.signed-link.document.wrong-kind');
+  });
+
+  test('[server-t579] SignedLinkDocument attaches the store to signedLinks once, and only after configure', async () => {
+    signedLinks.$testReset();
+    // The setup reads the schema config at attach; outside a lifecycle the test loads it.
+    if (!config.isLoaded) {
+      config.load({ sources: [testTool.source({})] });
+    }
+    const codeOf = (run: () => unknown): string | undefined =>
+      (testTool.errorOf(run) as DeveloperError | undefined)?.code;
+    assert.equal(
+      codeOf(() => SignedLinkDocument.create().attach()),
+      'leyyo.http.signed-link.document.not-configured',
+    );
+    const setup = SignedLinkDocument.create().configure({ document: 'accounts' });
+    assert.equal(
+      codeOf(() => setup.configure({ document: 'accounts' })),
+      'leyyo.http.signed-link.document.configured',
+    );
+    const store = setup.attach();
+    assert.equal(signedLinks.get(), store);
+    assert.equal(
+      codeOf(() => SignedLinkDocument.create().configure({ document: 'accounts' }).attach()),
+      'leyyo.http.signed-link.name-taken',
+    );
+    await memory('accounts');
+    assert.equal(await signedLinks.consume('a', new Date(Date.now() + 60_000)), true);
+    assert.equal(await signedLinks.consume('a', new Date(Date.now() + 60_000)), false);
+    signedLinks.$testReset();
   });
 });
 

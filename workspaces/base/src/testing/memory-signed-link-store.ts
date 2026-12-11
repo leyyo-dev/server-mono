@@ -1,6 +1,6 @@
 import type { SignedLinkStore } from '../server/signed-links.ts';
 
-/** The marks of one process, in memory: for tests and examples, never for an application. */
+/** The marks of one process, in memory: what `signedLinks.attachMemory()` attaches. */
 class MemorySignedLinkStoreImpl implements SignedLinkStore {
   readonly name = 'memory';
   private readonly _marks = new Map<string, number>();
@@ -30,8 +30,9 @@ class MemorySignedLinkStoreImpl implements SignedLinkStore {
 }
 
 /**
- * A new store of signed links in memory, for tests and examples: its marks live in the process,
- * so a restart or a second pod would take a used link again.
+ * A new store of signed links in memory, for the shared suite: its marks live in the process, so a
+ * restart or a second pod would take a used link again. Applications use
+ * `signedLinks.attachMemory()`.
  */
 export function memorySignedLinkStore(): SignedLinkStore {
   return new MemorySignedLinkStoreImpl();

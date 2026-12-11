@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.17 (2026-12-11)
+
+server: signed links on SQL and document stores, route-only middleware, bounds
+
 ## 0.1.16 (2026-12-07)
 
 Close the listener when a later start step fails; bound close while a listen is pending

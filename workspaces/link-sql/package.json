@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-sql",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "The marks of signed links made for one use on a SQL connection of @leyyo/sql (the table signed_link_uses), for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -57,23 +57,23 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/server": "^2.0.66",
-    "@leyyo/sql": "^2.0.21"
+    "@leyyo/sql": "^2.0.41"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/newsql-cockroachdb": "^2.0.8",
     "@leyyo/newsql-spanner": "^2.0.15",
     "@leyyo/newsql-tidb": "^2.0.9",
     "@leyyo/newsql-yugabytedb": "^2.0.8",
     "@leyyo/server": "*",
     "@leyyo/server-testing": "*",
-    "@leyyo/sql": "^2.0.21",
+    "@leyyo/sql": "^2.0.41",
     "@leyyo/sql-mssql": "^2.0.13",
     "@leyyo/sql-mysql": "^2.0.13",
     "@leyyo/sql-oracle": "^2.0.13",
-    "@leyyo/sql-postgres": "^2.0.13",
+    "@leyyo/sql-postgres": "^2.0.33",
     "@leyyo/sql-sqlite": "^2.0.13"
   }
 }

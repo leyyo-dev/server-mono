@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { finished } from 'node:stream/promises';
 import { Readable, Writable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,6 +68,7 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
+  BODY_LINGER_MS,
   BodyTooLargeError,
   bufferReply,
   byteStream,
@@ -989,7 +991,7 @@ class CallController {
 
 /** A propagated field, as a service declares one. */
 const callTenant = defineAslRules<{ tenantId: string }>('test.server.Tenant', {
-  tenantId: { type: 'leyyo.core.PlainText', propagate: true },
+  tenantId: { type: 'leyyo.core.PlainText', propagate: true, maxLength: 64 },
 });
 
 describe('call fields', () => {
@@ -2393,27 +2395,40 @@ describe('multipart limits', () => {
     );
   });
 
-  test('[server-t575] a form cut past the drain limit closes the connection with its answer; one read to its end keeps it', async () => {
-    async function* endless(): AsyncIterable<Uint8Array> {
-      yield Buffer.from(HEAD);
-      for (;;) {
-        await Promise.resolve();
-        yield Buffer.alloc(64 * 1024, 'x');
-      }
+  test('[server-t575] a body past the drain limit is answered at once and its rest dropped as it comes; the request ends on its connection', async () => {
+    /** A request of `head` and 12 MiB more, far past the drain limit, that ends. */
+    function request(head: string): Readable {
+      return Readable.from(
+        (function* () {
+          yield Buffer.from(head);
+          for (let i = 0; i < 192; i++) {
+            yield Buffer.alloc(64 * 1024, 'x');
+          }
+        })(),
+      );
     }
+    const form = request(HEAD);
     const cut = await testTool.rejectionOf(
-      readBody(endless(), MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+      readBody(form, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
     );
     assert.ok(cut instanceof UploadTooLargeError);
-    assert.equal(errorReply(cut).headers['Connection'], 'close');
-    const drained = await testTool.rejectionOf(
-      readBody(Readable.from([Buffer.from(HEAD), Buffer.alloc(8 * 1024, 'x')]), MULTIPART, {
-        bodyLimitBytes: 200,
-        uploadLimitBytes: 4096,
-      }),
+    // No close: a close while the client writes reaches it as a reset before the answer.
+    assert.equal(errorReply(cut).headers['Connection'], undefined);
+    // Read to its end, never cut: `finished` rejects on a close before the end.
+    await finished(form);
+    assert.equal(form.readableEnded, true);
+    const json = request('{"a":"');
+    const tooLarge = await testTool.rejectionOf(
+      readBody(
+        json,
+        { 'content-type': 'application/json' },
+        { bodyLimitBytes: 200, uploadLimitBytes: 4096 },
+      ),
     );
-    assert.ok(drained instanceof UploadTooLargeError);
-    assert.equal(errorReply(drained).headers['Connection'], undefined);
+    assert.ok(tooLarge instanceof BodyTooLargeError);
+    await finished(json);
+    assert.equal(json.readableEnded, true);
+    assert.equal(BODY_LINGER_MS, 5_000);
   });
 
   test('[server-t222] a source that fails mid-upload (a client gone) rejects the read', async () => {
@@ -3226,9 +3241,17 @@ describe('the write stall limit of streams', () => {
       return lines.find((l) => l.message === 'a stream was stopped, its client read nothing')
         ?.fields;
     }
-    const pull = await warningOf(false, 0);
-    assert.equal(pull?.['eventSource'], 'pull');
-    assert.match(String(pull['hint']), /source: "push"/);
+    // The pull hint is logged once per process; an earlier test may have taken it.
+    const pulls = [await warningOf(false, 0), await warningOf(false, 0)];
+    testMatch.same(
+      pulls.map((w) => w?.['eventSource']),
+      ['pull', 'pull'],
+    );
+    assert.equal(pulls[1]?.['hint'], undefined);
+    const hint = pulls[0]?.['hint'];
+    if (hint !== undefined) {
+      assert.match(hint as string, /source: "push"/);
+    }
     const unbounded = await warningOf(true, 0);
     assert.equal(unbounded?.['eventSource'], 'push');
     assert.match(String(unbounded['hint']), /SERVER_EVENT_STREAM_MAX_QUEUED_BYTES/);

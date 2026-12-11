@@ -16,7 +16,6 @@ import {
 import { testTool } from '@leyyo/core/testing';
 import { Get, Path, Query } from '@leyyo/common-http';
 import { dataProtection, keyRing } from '@leyyo/protect';
-import { MemoryKeyStore } from '@leyyo/protect/testing';
 import { veloPeople } from '@leyyo/test-velo';
 import {
   Controller,
@@ -87,7 +86,8 @@ class AccountController {
 
 /** A memory server with the newsletter routes under `notification-api`, the key ring loaded. */
 async function ready(): Promise<MemoryHttpProvider> {
-  dataProtection.configure({ store: new MemoryKeyStore() });
+  // The keys that sign the links stay in memory in every environment of these tests.
+  dataProtection.attachMemory('main', { memory: { reason: 'the keys of a test' } });
   await keyRing.refresh();
   return memoryServer([NewsletterController, AccountController], 'notification-api');
 }
@@ -290,7 +290,7 @@ describe('links made for one use', () => {
     );
 
   test('[server-t355] a link made for one use works once; again it is refused with UrlSignatureUsedError', async () => {
-    signedLinks.use(memorySignedLinkStore());
+    signedLinks.attachMemory();
     const memory = await ready();
     confirmed = 0;
     const link = confirmLink();
@@ -306,7 +306,7 @@ describe('links made for one use', () => {
   });
 
   test('[server-t356] a route for one use takes no other signed link; a changed once is a wrong signature', async () => {
-    signedLinks.use(memorySignedLinkStore());
+    signedLinks.attachMemory();
     const memory = await ready();
     const plain = signedRoutes.url([AccountController, 'confirm'], { email: EMAIL });
     assert.equal((await follow(memory, plain)).status, 403);
@@ -321,7 +321,7 @@ describe('links made for one use', () => {
   });
 
   test('[server-t357] a link made for one use is marked on a plain signed route too', async () => {
-    signedLinks.use(memorySignedLinkStore());
+    signedLinks.attachMemory();
     const memory = await ready();
     const link = signedRoutes.url(
       [NewsletterController, 'unsubscribe'],
@@ -332,22 +332,44 @@ describe('links made for one use', () => {
     assert.equal((await follow(memory, link)).status, 403);
   });
 
-  test('[server-t358] a route for one use without a store is closed with a developer warning', async () => {
+  test('[server-t358] a route for one use without a store runs on a memory store made for it in test, with a developer warning', async () => {
     const warned = vi.spyOn(developerWarnings, 'warn');
     onTestFinished(() => {
       warned.mockRestore();
     });
     const memory = await ready();
-    assert.ok(warned.mock.calls.some((c) => c[0] === 'leyyo.server.route.signed.storeless'));
+    assert.ok(warned.mock.calls.some((c) => c[0] === 'leyyo.http.signed.link.memory'));
+    assert.equal(signedLinks.get().name, 'memory');
+    confirmed = 0;
+    const link = confirmLink();
+    assert.equal((await follow(memory, link)).status, 200);
+    assert.equal((await follow(memory, link)).status, 403);
+    assert.equal(confirmed, 1);
+  });
+
+  test('[server-t577] outside development and test a memory store needs a reason: without one the route for one use is closed', async () => {
+    vi.stubEnv('DEPLOY_ENV', 'production');
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+      vi.unstubAllEnvs();
+    });
+    const memory = await ready();
+    assert.ok(warned.mock.calls.some((c) => c[0] === 'leyyo.server.route.signed.memory'));
+    assert.equal(signedLinks.find(), undefined, 'a refused main is not kept');
     confirmed = 0;
     assert.equal((await follow(memory, confirmLink())).status, 500);
     assert.equal(confirmed, 0);
+    assert.equal(signedLinks.refusalOfMain()?.code, 'leyyo.http.signed-link.memory-refused');
+    signedLinks.attachMemory('main', { memory: { reason: 'one pod, a demo' } });
+    assert.equal(signedLinks.refusalOfMain(), undefined);
+    assert.equal(await signedLinks.consume('a', new Date(START + 60_000)), true);
   });
 
   test('[server-t469] the marks of ended links are pruned on a use, at most once an hour', async () => {
     const store = memorySignedLinkStore();
     const prune = vi.spyOn(store, 'prune');
-    signedLinks.use(store);
+    signedLinks.attach('main', store);
     const end = new Date(START + 86_400_000);
     await signedLinks.consume('a', end);
     await signedLinks.consume('b', end);
@@ -360,8 +382,8 @@ describe('links made for one use', () => {
     assert.equal(prune.mock.calls[1]?.[0].getTime(), START + 3_600_000);
   });
 
-  test('[server-t359] a link for one use needs an end and a parameter cannot be named once; a second store is refused', async () => {
-    signedLinks.use(memorySignedLinkStore());
+  test('[server-t359] a link for one use needs an end and a parameter cannot be named once; a taken, an invalid or an unknown store name is refused', async () => {
+    signedLinks.attachMemory();
     await ready();
     const codeOf = (run: () => unknown): string | undefined =>
       (testTool.errorOf(run) as DeveloperError | undefined)?.code;
@@ -376,10 +398,16 @@ describe('links made for one use', () => {
       'leyyo.http.signed-url.reserved-param',
     );
     assert.equal(
-      codeOf(() => {
-        signedLinks.use(memorySignedLinkStore());
-      }),
-      'leyyo.http.signed-link.store-set',
+      codeOf(() => signedLinks.attach('main', memorySignedLinkStore())),
+      'leyyo.http.signed-link.name-taken',
+    );
+    assert.equal(
+      codeOf(() => signedLinks.attach('Main', memorySignedLinkStore())),
+      'leyyo.http.signed-link.invalid-name',
+    );
+    assert.equal(
+      codeOf(() => signedLinks.get('audit')),
+      'leyyo.http.signed-link.unknown',
     );
   });
 });

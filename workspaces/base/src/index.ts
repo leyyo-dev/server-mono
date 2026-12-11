@@ -6,6 +6,7 @@ import './guard.ts';
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
   BODY_DRAIN_LIMIT_BYTES,
+  BODY_LINGER_MS,
   MULTIPART_FILES_LIMIT,
   MULTIPART_PARTS_LIMIT,
   MultipartForm,
@@ -155,7 +156,14 @@ export {
   type SignedUrlValue,
   type VerifiedLink,
 } from './server/signed-url.ts';
-export { signedLinks, type SignedLinks, type SignedLinkStore } from './server/signed-links.ts';
+export {
+  SIGNED_LINK_DEFAULT_NAME,
+  signedLinks,
+  type SignedLinkAttachOptions,
+  type SignedLinks,
+  type SignedLinkStore,
+} from './server/signed-links.ts';
+export { SignedLinkMemoryConfig } from './config/signed-link-memory.config.ts';
 export { SignedUrlConfig } from './config/signed-url.config.ts';
 export { UrlSignatureExpiredError } from './server/errors/url-signature-expired.error.ts';
 export { UrlSignatureInvalidError } from './server/errors/url-signature-invalid.error.ts';

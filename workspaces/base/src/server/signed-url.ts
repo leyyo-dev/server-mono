@@ -92,8 +92,10 @@ export interface VerifiedLink {
 export interface SignedOptions {
   /**
    * Takes only links made for one use (`once: true` of `signedRoutes.url`), and each once: a link
-   * followed again is refused with `UrlSignatureUsedError` (403). Needs a store of `signedLinks`;
-   * without one the route is closed at the start (`leyyo.server.route.signed.storeless`).
+   * followed again is refused with `UrlSignatureUsedError` (403). Uses the store `main` of
+   * `signedLinks`; without one a memory store is made (a developer warning in development and
+   * test), elsewhere the route is closed at the start without a reason
+   * (`leyyo.server.route.signed.memory`).
    */
   readonly once?: boolean;
 }
@@ -422,7 +424,7 @@ class SignedRoutesImpl implements SignedRoutes {
         {
           target,
           hint: 'A link is signed with a key of the ring of @leyyo/protect, so the keys rotate and can be revoked; without it nothing could be signed or checked.',
-          fix: "npm i @leyyo/protect\nimport { dataProtection } from '@leyyo/protect';\ndataProtection.configure({ store: new EntityKeyStore() }); // PROTECT_MASTER_KEYS in the secrets",
+          fix: "npm i @leyyo/protect @leyyo/protect-entity\nimport { ProtectEntity } from '@leyyo/protect-entity';\nProtectEntity.create().configure({ store: 'main' }).attach(); // PROTECT_MASTER_KEYS in the secrets",
         },
       );
     }
@@ -436,8 +438,10 @@ export const signedRoutes: SignedRoutes = new SignedRoutesImpl();
 const signedDef = defineCheck<SignedOptions | undefined>({
   fqn: 'leyyo.http.Signed',
   contexts: ['http'],
-  // The signature is the call's credential: a signed route needs no other security.
-  tags: ['security'],
+  // The signature is the call's credential: a signed route needs no other security. Only routes
+  // are signed, never the whole application (`ROUTE_ONLY_TAG` of @leyyo/core, written as its
+  // value, which an older core ignores; common-1752).
+  tags: ['security', 'route-only'],
   failure: UrlSignatureInvalidError,
   callback: async (ctx: HandlerContext, options: SignedOptions | undefined): Promise<boolean> => {
     const request = ctx.find(HTTP_REQUEST);

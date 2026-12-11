@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import type { DeveloperError } from '@leyyo/core';
+import { config, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { NewsqlCockroachdb } from '@leyyo/newsql-cockroachdb';
 import { NewsqlSpanner } from '@leyyo/newsql-spanner';
@@ -8,13 +8,15 @@ import { spanner } from '@leyyo/newsql-spanner/sdk';
 import { NewsqlTidb } from '@leyyo/newsql-tidb';
 import { NewsqlYugabytedb } from '@leyyo/newsql-yugabytedb';
 import { signedLinkStoreSuite } from '@leyyo/server-testing';
-import { sqlSignedLinkStore } from '@leyyo/server-link-sql';
+import { signedLinks } from '@leyyo/server';
+import { SignedLinkSql } from '@leyyo/server-link-sql';
 import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { SqlMssql } from '@leyyo/sql-mssql';
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
+import { sqlSignedLinkStore } from '../src/sql-signed-link-store.ts';
 
 afterEach(async () => {
   // The Spanner connection is the file's own (its block below closes it).
@@ -63,6 +65,37 @@ describe('the SQL store', () => {
       sqlSignedLinkStore({} as SqlBase).open(),
     )) as DeveloperError;
     assert.equal(wrong.code, 'leyyo.http.signed-link.sql.wrong-kind');
+  });
+
+  test('[server-t578] SignedLinkSql attaches the store to signedLinks once, and only after configure', async () => {
+    signedLinks.$testReset();
+    // The setup reads the schema config at attach; outside a lifecycle the test loads it.
+    if (!config.isLoaded) {
+      config.load({ sources: [testTool.source({})] });
+    }
+    const codeOf = (run: () => unknown): string | undefined =>
+      (testTool.errorOf(run) as DeveloperError | undefined)?.code;
+    assert.equal(
+      codeOf(() => SignedLinkSql.create().attach()),
+      'leyyo.http.signed-link.sql.not-configured',
+    );
+    const setup = SignedLinkSql.create().configure({ sql: 'links' });
+    assert.equal(
+      codeOf(() => setup.configure({ sql: 'links' })),
+      'leyyo.http.signed-link.sql.configured',
+    );
+    const store = setup.attach();
+    assert.equal(signedLinks.get(), store);
+    assert.equal(store.name, 'sql:links');
+    assert.equal(
+      codeOf(() => SignedLinkSql.create().configure({ sql: 'links' }).attach()),
+      'leyyo.http.signed-link.name-taken',
+    );
+    await sqlite('links');
+    await store.applySchema?.();
+    assert.equal(await signedLinks.consume('a', new Date(Date.now() + 60_000)), true);
+    assert.equal(await signedLinks.consume('a', new Date(Date.now() + 60_000)), false);
+    signedLinks.$testReset();
   });
 });
 

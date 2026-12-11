@@ -23,11 +23,14 @@ export const MAX_TIMER_MS = 2_147_483_647;
 })
 export class ServerConfig {
   /**
-   * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server takes the context fields of an incoming W3C
-   * `baggage` header (`propagation.fromInbound`). The transport's own setting wins; without one
-   * `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (none by default), so a client cannot
-   * set them unless the service says so. An internal service behind the gateway, whose callers
-   * are other services, turns it on. `.http({ isBaggageTrusted })` of the setup wins over it.
+   * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server trusts its network, so it takes the context
+   * fields of the incoming W3C `baggage` header of every caller, token or not
+   * (`propagation.fromInbound`). Without it a call's baggage is taken only when its token is a
+   * machine token (`@RequireM2m` of `@leyyo/security`, `propagation.trustCaller`); a user's
+   * token or none is outside, whatever the network. Unset, `PROPAGATION_TRUSTED_KINDS` of
+   * `@leyyo/core` decides (none by default). Turn it on only where every caller that can reach
+   * the server is a service (a mesh that admits only them). `.http({ isBaggageTrusted })` of the
+   * setup wins over it.
    */
   @Field('boolean | undefined')
   isBaggageTrusted: boolean | undefined;

@@ -133,6 +133,9 @@ interface RedirectEntry extends RedirectOptions {
 const redirectDef = defineInterceptor<RedirectEntry>({
   fqn: 'leyyo.http.Redirect',
   contexts: ['http'],
+  // A location belongs to its route: `pipeline.use` refuses it (`ROUTE_ONLY_TAG` of @leyyo/core,
+  // written as its value, which an older core ignores; common-1752).
+  tags: ['route-only'],
 });
 
 redirectDef.setCallback(async (ctx, options, call) => {

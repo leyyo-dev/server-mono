@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import type { Busboy, BusboyConfig } from 'busboy';
-import { BaseError, errorHeaders, logger } from '@leyyo/core';
+import { BaseError, logger } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
@@ -58,7 +58,11 @@ const bodyLog = logger.named('leyyo.http.RequestBody');
 
 const NO_BODY: ReadBody = { body: undefined, files: {} };
 
+/** The source as a stream: a Node request is used as it is, so a linger keeps its socket. */
 function streamOf(source: BodySource): Readable {
+  if (source instanceof Readable) {
+    return source;
+  }
   return source instanceof Uint8Array ? Readable.from([source]) : Readable.from(source);
 }
 
@@ -66,11 +70,35 @@ function streamOf(source: BodySource): Readable {
  * The most bytes of a refused body (past its limit, or malformed) that are read and dropped
  * before the answer, 8 MiB. A request whose body is not read to its end has its socket destroyed
  * by Node: a client still sending gets a reset (`ECONNRESET`, `EPIPE`) and never sees the 413 or
- * 400. Past this the read stops and the answer carries `Connection: close`, so the connection is
- * closed once it is sent (server-489): a client cannot keep the server reading, and one that keeps
- * writing is not left waiting on an open, unread socket.
+ * 400. Past this the answer goes at once, and the rest of the body is still read and dropped for
+ * `BODY_LINGER_MS` (a lingering close, server-489): a client that finishes writing gets the answer
+ * on a connection it may use again, and one that keeps writing past it has its socket destroyed.
  */
 export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * How long the rest of a body past `BODY_DRAIN_LIMIT_BYTES` is still read and dropped after the
+ * answer, 5 seconds; then the socket is destroyed. A close while the client still writes reaches
+ * it as a reset before it reads the answer (vs-nestjs, nvl-t805).
+ */
+export const BODY_LINGER_MS = 5_000;
+
+/**
+ * Reads and drops the rest of a request whose answer goes now, for at most `BODY_LINGER_MS`, then
+ * destroys it; a request that ends sooner keeps its connection.
+ */
+function linger(request: Readable): void {
+  const timer = setTimeout(() => {
+    request.destroy();
+  }, BODY_LINGER_MS);
+  (timer as { unref?: () => void }).unref?.();
+  const stop = (): void => {
+    clearTimeout(timer);
+  };
+  request.once('end', stop);
+  request.once('close', stop);
+  request.resume();
+}
 
 /**
  * The media type of a chunk of the tus protocol (`PATCH` of a resumable upload), whose bytes are
@@ -98,19 +126,25 @@ async function readBytes(
   const chunks: Uint8Array[] = [];
   let size = 0;
   let isOver = false;
+  let isCut = false;
+  // A Node request is read without destroying it when the loop is left: it lingers instead.
+  const isRequest = source instanceof Readable;
+  const chunksOf = isRequest ? source.iterator({ destroyOnReturn: false }) : source;
   try {
-    for await (const chunk of source) {
-      size += chunk.length;
+    for await (const chunk of chunksOf) {
+      size += (chunk as Uint8Array).length;
       if (isOver) {
-        // Leaving the loop destroys the request, and the client gets a reset instead of the 413.
+        // Past the drain limit: the answer goes now and the rest is dropped as it comes (a
+        // source of another kind is destroyed, its client is no socket).
         if (size > limitBytes + BODY_DRAIN_LIMIT_BYTES) {
+          isCut = true;
           break;
         }
       } else if (size > limitBytes) {
         isOver = true;
         chunks.length = 0;
       } else {
-        chunks.push(chunk);
+        chunks.push(chunk as Uint8Array);
       }
     }
   } catch (e) {
@@ -120,45 +154,45 @@ async function readBytes(
     // A chunk event carries whole bytes: what arrived before the cut is kept (server-t553).
     bodyLog.debug('a cut body kept the bytes that arrived', { keptBytes: size });
   }
+  if (isCut && isRequest) {
+    // After the loop: leaving it pauses the request again, which a resume inside would not undo.
+    linger(source);
+  }
   if (isOver) {
-    const error = new BodyTooLargeError({ limitBytes });
-    throw size > limitBytes + BODY_DRAIN_LIMIT_BYTES ? closing(error) : error;
+    throw new BodyTooLargeError({ limitBytes });
   }
   return Buffer.concat(chunks);
 }
 
-/** The error of a body whose rest was not read: its answer closes the connection (server-489). */
-function closing<E extends object>(error: E): E {
-  return errorHeaders.set(error, { Connection: 'close' });
-}
-
 /**
  * Reads the rest of a refused body and drops it, then calls `done`: at most
- * `BODY_DRAIN_LIMIT_BYTES`, past which the source is destroyed and `done` is called with `true`
- * (the rest of the body is left unread).
+ * `BODY_DRAIN_LIMIT_BYTES`, past which `done` is called at once and a Node request lingers
+ * (`linger`); a source of another kind is destroyed then.
  */
-function drain(input: Readable, done: (isCut: boolean) => void): void {
+function drain(input: Readable, isRequest: boolean, done: () => void): void {
   let isCalled = false;
   let drained = 0;
-  const finish = (isCut: boolean): void => {
+  const finish = (): void => {
     if (!isCalled) {
       isCalled = true;
-      done(isCut);
+      done();
     }
   };
-  input.on('data', (chunk: Uint8Array) => {
+  const onData = (chunk: Uint8Array): void => {
     drained += chunk.length;
     if (drained > BODY_DRAIN_LIMIT_BYTES) {
-      input.destroy();
-      finish(true);
+      input.off('data', onData);
+      if (isRequest) {
+        linger(input);
+      } else {
+        input.destroy();
+      }
+      finish();
     }
-  });
-  input.once('end', () => {
-    finish(false);
-  });
-  input.once('close', () => {
-    finish(false);
-  });
+  };
+  input.on('data', onData);
+  input.once('end', finish);
+  input.once('close', finish);
   input.resume();
 }
 
@@ -408,8 +442,8 @@ function readMultipart(
         reject(error);
         return;
       }
-      drain(input, (isCut) => {
-        reject(isCut ? closing(error) : error);
+      drain(input, source instanceof Readable, () => {
+        reject(error);
       });
     };
     const tooMany = (): void => {

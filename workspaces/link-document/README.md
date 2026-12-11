@@ -50,11 +50,17 @@ npm install @leyyo/server-link-document @leyyo/server @leyyo/document @leyyo/cor
 ```
 
 ```ts
-import { signedLinks } from '@leyyo/server';
-import { documentSignedLinkStore } from '@leyyo/server-link-document';
+import { SignedLinkDocument } from '@leyyo/server-link-document';
 
-signedLinks.use(documentSignedLinkStore('main')); // the store by its name, token or object
+SignedLinkDocument.create().configure({ document: 'main' }).attach(); // by name, token or object
 ```
+
+- `SignedLinkDocument.create(name = 'main')` starts the setup,
+  `configure({ document, collection, shouldCreateCollections })` names the document store (once: a
+  second call is `leyyo.http.signed-link.document.configured`), and `attach()` builds the store and
+  hands it to `signedLinks.attach(name, store)` of `@leyyo/server` (without `configure` it is
+  `leyyo.http.signed-link.document.not-configured`); links run on `main` (server-t579).
+  `@leyyo/document` is loaded when the store first runs, not when the setup is imported.
 
 - The collection `signed_link_uses` (`collection` to name another) holds a document per used link,
   keyed by its id, with `expiresAt` (the end of the link, epoch milliseconds) and the index

@@ -1,7 +1,4 @@
 import './guard.ts';
 
-export {
-  sqlSignedLinkStore,
-  type SqlRef,
-  type SqlSignedLinkStoreOptions,
-} from './sql-signed-link-store.ts';
+export { SignedLinkSql, type SignedLinkSqlOptions } from './signed-link-sql.ts';
+export type { SqlRef, SqlSignedLinkStoreOptions } from './sql-signed-link-store.ts';

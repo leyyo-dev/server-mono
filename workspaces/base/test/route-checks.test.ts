@@ -290,11 +290,12 @@ describe('routes that cannot work', () => {
       params: ['categoryId'],
       target: 'BrokenController.unread',
     });
-    // Written to .TODO.md (on a developer machine only), with the error the route answers.
+    // Written to .TODO.md (on a developer machine only), with the error the route answers; the
+    // warnings are written there too (common-1719), without a code.
     testMatch.same(
       written.mock.calls
         .map((c) => (c[0] as { code?: string }).code)
-        .filter((c) => c !== 'leyyo.http.unsecured-route'),
+        .filter((c) => c !== undefined && c !== 'leyyo.http.unsecured-route'),
       [
         'leyyo.http.unread-path-param',
         'leyyo.http.repeated-path-param',
@@ -304,7 +305,10 @@ describe('routes that cannot work', () => {
       ],
     );
     // One mistake, two keys: the error names its warning, the warning its error.
-    testMatch.like(written.mock.calls[0]?.[0], {
+    const firstError = written.mock.calls.find(
+      (c) => (c[0] as { code?: string }).code !== undefined,
+    );
+    testMatch.like(firstError?.[0], {
       params: { warning: 'leyyo.server.route.param.unread' },
     });
     testMatch.like(warned()[0]?.params, { error: 'leyyo.http.unread-path-param' });

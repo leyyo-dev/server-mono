@@ -47,6 +47,7 @@ import {
   timeLimits,
   type WarningTarget,
   config,
+  InputConfig,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
@@ -1296,7 +1297,9 @@ class HttpServerImpl implements HttpServer {
       const error = routeChecks.report(problem, target);
       closed ??= error;
     }
-    const linkProblem = routeChecks.signedLinkProblemOf(checked, plan, signedLinks.isConfigured);
+    const linkProblem = routeChecks.signedLinkProblemOf(checked, plan, () =>
+      signedLinks.refusalOfMain(),
+    );
     if (linkProblem !== undefined) {
       closed ??= routeChecks.report(linkProblem, target);
     }
@@ -1800,8 +1803,10 @@ class HttpServerImpl implements HttpServer {
       }
       correlation.toHeaders(correlationHeaders);
       // The caller's trace context, and the fields another service propagated (W3C baggage)
-      // only from a trusted caller: `isBaggageTrusted` of the server when set, else
-      // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core.
+      // only from a trusted network (`isBaggageTrusted` of the server when set, else
+      // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core); otherwise they are held until
+      // `@Authenticate` verifies a machine token (`propagation.trustCaller`), and dropped for a
+      // user's token or none.
       propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
       // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
       // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
@@ -2103,9 +2108,35 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
   const elsewhere = new Set(
     mounted.sources.filter((s) => s.source !== mounted.defaultSource).map((s) => s.field),
   );
-  const raw: Record<string, unknown> = Object.fromEntries(
-    Object.entries(isRecord(defaults) ? defaults : {}).filter(([key]) => !elsewhere.has(key)),
-  );
+  const own: Record<string, unknown> = isRecord(defaults) ? defaults : {};
+  // Every field from the default source: its object is the input as it is, never a copy, so a
+  // body of many keys is listed once, by the input pipeline, which refuses it at `$` past
+  // `INPUT_MAX_KEYS` (common-1727: a copy of 100,000 keys cost more than the refusal itself).
+  if (elsewhere.size === 0) {
+    if (isJson) {
+      jsonInput.mark(own, elsewhere);
+    }
+    markWrite(own, request);
+    return own;
+  }
+  const keys = Object.keys(own);
+  if (config.isLoaded && keys.length > config.get(InputConfig).maxKeys + elsewhere.size) {
+    // Even without the fields of the other sources it has more keys than an input may: the
+    // pipeline refuses it at `$` before it reads a field, so it is not copied (common-1727).
+    return own;
+  }
+  const raw: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (!elsewhere.has(key)) {
+      // An own property even for `__proto__`, as `Object.fromEntries` made it.
+      Object.defineProperty(raw, key, {
+        value: own[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
   for (const source of mounted.sources) {
     if (source.source === mounted.defaultSource) {
       continue;

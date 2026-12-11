@@ -20,6 +20,8 @@
   "leyyo.http.ServerConfig.shouldLogAccess#HTTP_SHOULD_LOG_ACCESS": "2.0.0",
   "leyyo.http.ServerConfig.streamWriteStallMs": "2.0.0",
   "leyyo.http.ServerConfig.uploadTempDir": "2.0.0",
+  "leyyo.http.SignedLinkMemoryConfig": "2.0.0",
+  "leyyo.http.SignedLinkMemoryConfig.reason": "2.0.0",
   "leyyo.http.SignedUrlConfig": "2.0.0",
   "leyyo.http.SignedUrlConfig.baseUrl": "2.0.0",
   "leyyo.http.StreamBufferTimeoutError": "2.0.0",

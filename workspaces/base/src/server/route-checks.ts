@@ -108,14 +108,16 @@ export interface RouteChecks {
    */
   conflictOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem;
   /**
-   * The problem of a route of `@Signed({ once: true })` while no store of signed links is attached
-   * (`hasStore`): it could not mark a link used, so it is closed rather than letting a link work
-   * twice; `undefined` otherwise.
+   * The problem of a route of `@Signed({ once: true })` whose store of signed links may not run:
+   * `refusalOf` (asked only for such a route) answers the refusal of a memory store outside
+   * development and test without a reason (`signedLinks.refusalOfMain`). It could not keep a mark
+   * across pods and restarts, so it is closed rather than letting a link work twice; `undefined`
+   * otherwise.
    */
   signedLinkProblemOf(
     checked: CheckedRoute,
     plan: Pick<HandlerPlan, 'middleware'>,
-    hasStore: boolean,
+    refusalOf: () => DeveloperError | undefined,
   ): RouteProblem | undefined;
   /**
    * Warns of a problem (`developerWarnings`, about `target` so `@Suppress` reaches it) and writes
@@ -286,26 +288,26 @@ class RouteChecksImpl implements RouteChecks {
   signedLinkProblemOf(
     checked: CheckedRoute,
     plan: Pick<HandlerPlan, 'middleware'>,
-    hasStore: boolean,
+    refusalOf: () => DeveloperError | undefined,
   ): RouteProblem | undefined {
     const isOnce = plan.middleware.some(
       (m) =>
         m.def.fqn === 'leyyo.http.Signed' &&
         (m.options as { once?: boolean } | undefined)?.once === true,
     );
-    if (!isOnce || hasStore) {
+    const refusal = isOnce ? refusalOf() : undefined;
+    if (refusal === undefined) {
       return undefined;
     }
     const shown = `${checked.route.method} ${checked.fullPath}`;
     return {
-      key: 'leyyo.server.route.signed.storeless',
-      code: 'leyyo.http.signed-link.no-store',
-      message: `${shown} of ${checked.where} takes links made for one use, but no store of signed links is attached`,
+      key: 'leyyo.server.route.signed.memory',
+      code: refusal.code,
+      message: `${shown} of ${checked.where} takes links made for one use, but its store of signed links may not keep them in memory here`,
       params: {
+        ...refusal.params,
         route: shown,
         target: checked.where,
-        hint: 'A link made for one use is marked used in a store before the handler runs; without a store it could be followed twice, so the route is closed.',
-        fix: "signedLinks.use(sqlSignedLinkStore('main')) of @leyyo/server-link-sql, or documentSignedLinkStore('main') of @leyyo/server-link-document, before the start.",
       },
     };
   }

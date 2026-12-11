@@ -1,9 +1,13 @@
 import { container, DeveloperError, Token } from '@leyyo/core';
-import { SqlBase, SqlDuplicateError, SqlQueryError, sqls } from '@leyyo/sql';
 import type { SignedLinkStore } from '@leyyo/server';
+import type * as LeyyoSql from '@leyyo/sql';
 import { DIALECTS, type LinkDialect } from './dialects.ts';
 
-/** Options of `sqlSignedLinkStore`. */
+/** The module of `@leyyo/sql`, loaded when the store first runs; importing the setup never does. */
+type SqlModule = typeof LeyyoSql;
+type SqlBase = LeyyoSql.SqlBase;
+
+/** Options of the SQL store of signed links (`SignedLinkSql.configure`). */
 export interface SqlSignedLinkStoreOptions {
   /**
    * Creates the table and its index whenever the store opens. Without it the schema step
@@ -16,9 +20,6 @@ export interface SqlSignedLinkStoreOptions {
 /** A SQL connection, given by its name in `sqls`, a DI token or the object itself (`prv.6.3`). */
 export type SqlRef = string | Token<SqlBase> | SqlBase;
 
-/** Whether the value is a SQL connection. */
-const isSql = (value: unknown): value is SqlBase => value instanceof SqlBase;
-
 /**
  * The marks of the links made for one use on a SQL connection of `@leyyo/sql` (PostgreSQL,
  * CockroachDB, YugabyteDB, SQLite, MySQL, TiDB, SQL Server, Oracle, Spanner): the table
@@ -30,6 +31,7 @@ class SqlSignedLinkStore implements SignedLinkStore {
   private readonly _shouldCreateTables: boolean;
   private _db: SqlBase | undefined;
   private _dialect: LinkDialect | undefined;
+  private _module: Promise<SqlModule> | undefined;
 
   constructor(ref: SqlRef, options: SqlSignedLinkStoreOptions) {
     this._ref = ref;
@@ -46,7 +48,7 @@ class SqlSignedLinkStore implements SignedLinkStore {
    * `.unsupported-database`, `.missing-table`.
    */
   async open(): Promise<void> {
-    const { db, d } = this._connect();
+    const { db, d, m } = await this._connect();
     if (this._shouldCreateTables) {
       for (const statement of d.ddl) {
         await db.execute(statement);
@@ -56,7 +58,7 @@ class SqlSignedLinkStore implements SignedLinkStore {
     try {
       await this._run('SELECT link_id, expires_at FROM signed_link_uses WHERE 1 = 0', []);
     } catch (e) {
-      if (!(e instanceof SqlQueryError)) {
+      if (!(e instanceof m.SqlQueryError)) {
         throw e;
       }
       const error = new DeveloperError(
@@ -65,7 +67,7 @@ class SqlSignedLinkStore implements SignedLinkStore {
         {
           database: db.name,
           hint: 'The store marks used links in signed_link_uses; it does not create it unless asked.',
-          fix: "Run the schema step signed-link (leyyo run core.schema), or let the store create it: sqlSignedLinkStore('main', { shouldCreateTables: true }).",
+          fix: "Run the schema step signed-link (leyyo run core.schema), or let the store create it: SignedLinkSql.create().configure({ sql: 'main', shouldCreateTables: true }).attach().",
         },
       );
       error.$causes.push(e);
@@ -74,12 +76,12 @@ class SqlSignedLinkStore implements SignedLinkStore {
   }
 
   async use(id: string, expiresAt: Date): Promise<boolean> {
-    const d = this._connect().d;
+    const { d, m } = await this._connect();
     try {
       const { affected } = await this._run(d.insert, [id, expiresAt.getTime()]);
       return !d.ignoresTaken || affected > 0;
     } catch (e) {
-      if (e instanceof SqlDuplicateError) {
+      if (e instanceof m.SqlDuplicateError) {
         return false;
       }
       throw e;
@@ -93,12 +95,12 @@ class SqlSignedLinkStore implements SignedLinkStore {
     return affected;
   }
 
-  planSchema(): Promise<readonly string[]> {
-    return Promise.resolve(this._connect().d.ddl);
+  async planSchema(): Promise<readonly string[]> {
+    return (await this._connect()).d.ddl;
   }
 
   async applySchema(): Promise<void> {
-    const { db, d } = this._connect();
+    const { db, d } = await this._connect();
     for (const statement of d.ddl) {
       await db.execute(statement);
     }
@@ -109,22 +111,29 @@ class SqlSignedLinkStore implements SignedLinkStore {
     sql: string,
     values: readonly unknown[],
   ): Promise<{ readonly affected: number }> {
-    const { db, d } = this._connect();
+    const { db, d } = await this._connect();
     const rendered = d.render(sql, values);
     const result = await db.execute(rendered.sql, rendered.params);
     return { affected: result.affected };
   }
 
   /**
-   * The connection of the reference and the dialect of its database, resolved once.
+   * The connection of the reference and the dialect of its database, resolved once, with the
+   * module of `@leyyo/sql` loaded on the first call.
    * @throws {DeveloperError} `leyyo.http.signed-link.sql.unsupported-database` and those of
    * `_resolve`.
    */
-  private _connect(): { readonly db: SqlBase; readonly d: LinkDialect } {
+  private async _connect(): Promise<{
+    readonly db: SqlBase;
+    readonly d: LinkDialect;
+    readonly m: SqlModule;
+  }> {
+    this._module ??= import('@leyyo/sql');
+    const m = await this._module;
     if (this._db !== undefined && this._dialect !== undefined) {
-      return { db: this._db, d: this._dialect };
+      return { db: this._db, d: this._dialect, m };
     }
-    const db = this._resolve();
+    const db = this._resolve(m);
     const dialect = DIALECTS[db.tech];
     if (dialect === undefined) {
       const supported = Object.keys(DIALECTS).join(', ');
@@ -141,14 +150,14 @@ class SqlSignedLinkStore implements SignedLinkStore {
     }
     this._db = db;
     this._dialect = dialect;
-    return { db, d: dialect };
+    return { db, d: dialect, m };
   }
 
   /** The connection of the reference (`prv.6.3`). */
-  private _resolve(): SqlBase {
+  private _resolve(m: SqlModule): SqlBase {
     const ref = this._ref;
     if (typeof ref === 'string') {
-      const found = sqls.find(ref);
+      const found = m.sqls.find(ref);
       if (found === undefined) {
         throw new DeveloperError(
           'leyyo.http.signed-link.sql.not-found',
@@ -163,24 +172,25 @@ class SqlSignedLinkStore implements SignedLinkStore {
       return found;
     }
     const value: unknown = ref instanceof Token ? container.get(ref) : ref;
-    if (!isSql(value)) {
+    if (!(value instanceof m.SqlBase)) {
       throw new DeveloperError(
         'leyyo.http.signed-link.sql.wrong-kind',
         'The store takes a SQL connection',
         {
           given: typeof value,
-          hint: 'sqlSignedLinkStore takes a connection of @leyyo/sql: its name in sqls, its token or the object.',
-          fix: "sqlSignedLinkStore('main'), or the connection .attach() returned.",
+          hint: 'SignedLinkSql takes a connection of @leyyo/sql: its name in sqls, its token or the object.',
+          fix: "SignedLinkSql.create().configure({ sql: 'main' }).attach(), or the connection .attach() returned as sql.",
         },
       );
     }
-    return value;
+    // `instanceof` on the module's class reads its type arguments as `any`.
+    return value as SqlBase;
   }
 }
 
 /**
- * The store of signed links on a SQL connection, given by name, token or object (`prv.6.3`):
- * `signedLinks.use(sqlSignedLinkStore('main'))`.
+ * The store of signed links on a SQL connection, given by name, token or object (`prv.6.3`);
+ * `SignedLinkSql.attach()` makes it, tests call it directly.
  */
 export function sqlSignedLinkStore(
   ref: SqlRef,
