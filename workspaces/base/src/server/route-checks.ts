@@ -130,7 +130,9 @@ export interface RouteChecks {
    * the error itself is made only for a route that is closed with it (`isClosing`), as making it
    * takes a stack: a warning per route of a large application cost a third of its start
    * (server-533), and `.TODO.md` had each mistake twice (common-1869). `isClosing` (default
-   * `true`) says whether the route is closed with the error.
+   * `true`) says whether the route is closed with the error. `place` is shared by the reports of
+   * one mount: the first warning finds its `where` in the stack and the others take it, so a mount
+   * reads one stack, not one per route (server-533).
    * @returns The developer error the route is closed with; `undefined` when the warning is
    * silenced (`@Suppress`, `WarningSettings`) and the route stays open, or without `isClosing`.
    */
@@ -138,6 +140,7 @@ export interface RouteChecks {
     problem: RouteProblem,
     target: WarningTarget | undefined,
     isClosing?: boolean,
+    place?: ReportPlace,
   ): DeveloperError | undefined;
   /**
    * Whether a route without security is closed: in production and staging
@@ -146,6 +149,11 @@ export interface RouteChecks {
    * environment and before the config is loaded, it is a warning only.
    */
   readonly shouldCloseUnsecured: boolean;
+}
+
+/** The `where` of the reports of one mount, found by the first of them. */
+export interface ReportPlace {
+  where?: string;
 }
 
 /** One side of two routes that no order resolves. */
@@ -358,16 +366,24 @@ class RouteChecksImpl implements RouteChecks {
     problem: RouteProblem,
     target: WarningTarget | undefined,
     isClosing = true,
+    place?: ReportPlace,
   ): DeveloperError | undefined {
     // Passed through: the literal keys are in the problem objects (see the interface).
     // One mistake, two keys (a warning's are dot case, an error's kebab case): each names the
     // other, so the log, the answer and .TODO.md lead to the same case.
-    developerWarnings.warn(
+    const warning = developerWarnings.warn(
       problem.key,
       problem.message,
-      { ...problem.params, error: problem.code },
+      {
+        ...problem.params,
+        error: problem.code,
+        ...(place?.where === undefined ? {} : { where: place.where }),
+      },
       target,
     );
+    if (place !== undefined && place.where === undefined && warning.where !== undefined) {
+      place.where = warning.where;
+    }
     if (!isClosing || this._isSuppressed(problem.key, target)) {
       return undefined;
     }

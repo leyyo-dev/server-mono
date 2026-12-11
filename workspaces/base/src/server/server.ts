@@ -99,7 +99,7 @@ import { replyFinisher } from './reply-finish.ts';
 import { reservedPath } from './reserved-path.ts';
 import { isolatedCaller, type RecordedSecurity } from './isolated-caller.ts';
 import { signedLinks } from './signed-links.ts';
-import { routeChecks, type ConflictingRoute } from './route-checks.ts';
+import { routeChecks, type ConflictingRoute, type ReportPlace } from './route-checks.ts';
 import { uploadContent } from './upload-content.ts';
 import { routeDeprecation } from './route-deprecation.ts';
 import { varyHeader } from './vary.ts';
@@ -515,6 +515,8 @@ class HttpServerImpl implements HttpServer {
   /** The loads of the lazy controllers mounted from their records, by FQN; see `loadLazy`. */
   private _lazyLoads = new Map<string, () => Promise<LoadedController>>();
   private _router = new HttpRouter();
+  /** The `where` shared by the route problems of the mount that runs; none outside a mount. */
+  private _reportPlace: ReportPlace | undefined;
   /** Routes added with `addRoute`, by their shape (`POST /orders-api/graphql`). */
   private _added = new Map<string, HttpProviderRoute>();
   /**
@@ -611,6 +613,8 @@ class HttpServerImpl implements HttpServer {
       }
       return undefined;
     }
+    // The route problems of this mount read one stack for their `where` (server-533).
+    this._reportPlace = {};
     // The versions of one method and path answer through one route of the provider.
     const groups = new Map<string, [RouteVersion, ...RouteVersion[]]>();
     // The records of the lazy controllers, by FQN; one whose class is among the controllers is
@@ -676,6 +680,8 @@ class HttpServerImpl implements HttpServer {
       preloadMultipart();
     }
     this._provider = server;
+    // A lazy controller loaded later finds its own `where`.
+    this._reportPlace = undefined;
     return server;
   }
 
@@ -1295,14 +1301,14 @@ class HttpServerImpl implements HttpServer {
     let closed: DeveloperError | undefined;
     for (const problem of routeChecks.problemsOf(checked)) {
       // Every problem is warned of; the first one not silenced closes the route.
-      const error = routeChecks.report(problem, target, closed === undefined);
+      const error = routeChecks.report(problem, target, closed === undefined, this._reportPlace);
       closed ??= error;
     }
     const linkProblem = routeChecks.signedLinkProblemOf(checked, plan, () =>
       signedLinks.refusalOfMain(),
     );
     if (linkProblem !== undefined) {
-      closed ??= routeChecks.report(linkProblem, target);
+      closed ??= routeChecks.report(linkProblem, target, true, this._reportPlace);
     }
     const unsecured = routeChecks.securityProblemOf(checked, cls, plan);
     if (unsecured !== undefined) {
@@ -1310,6 +1316,7 @@ class HttpServerImpl implements HttpServer {
         unsecured,
         target,
         closed === undefined && routeChecks.shouldCloseUnsecured,
+        this._reportPlace,
       );
       closed ??= error;
     }

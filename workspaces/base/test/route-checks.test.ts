@@ -1,6 +1,7 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
+  DeveloperWarning,
   ConflictError,
   config,
   defineCheck,
@@ -269,6 +270,27 @@ describe('routes that cannot work', () => {
       return input.category;
     }
   }
+
+  test('[server-t585] the warnings of one mount read one stack for their where', () => {
+    const warned = warnings();
+    const stacks = vi.spyOn(Error, 'captureStackTrace');
+    onTestFinished(() => {
+      stacks.mockRestore();
+    });
+    MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [BrokenController] });
+    const ofWarnings = stacks.mock.calls.filter((c) => c[1] === DeveloperWarning);
+    assert.ok(warned().length > 1);
+    assert.equal(ofWarnings.length, 1);
+    // The first found it in the stack; the others carry it.
+    const places = new Set(
+      warned()
+        .slice(1)
+        .map((w) => w.params['where']),
+    );
+    assert.equal(places.size, 1);
+    assert.match(String([...places][0]), /route-checks\.test\.ts:\d+$/);
+  });
 
   test('[server-t259] each problem is a warning; its route answers a developer error, the others run', async () => {
     const warned = warnings();
