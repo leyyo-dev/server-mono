@@ -589,9 +589,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     return { writeStallMs: eventMs, writeStallOption: 'eventStreamWriteStallMs' };
   }
 
-  /** The read-ahead limit of a stream: server-sent events only (server-566). */
-  private _queueOf(contentType: string): { readonly maxQueuedBytes?: number } {
-    return contentType.toLowerCase().startsWith('text/event-stream')
+  /**
+   * The read-ahead limit of a stream: server-sent events of a push source only (server-566,
+   * server-572); a pull source keeps its backpressure.
+   */
+  private _queueOf(stream: HttpReplyStream): { readonly maxQueuedBytes?: number } {
+    return stream.isPush === true &&
+      stream.contentType.toLowerCase().startsWith('text/event-stream')
       ? { maxQueuedBytes: this.eventStreamMaxQueuedBytes }
       : {};
   }
@@ -653,7 +657,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
             stream: {
               ...this._tracked(answer.stream),
               ...this._stallOf(answer.stream.contentType),
-              ...this._queueOf(answer.stream.contentType),
+              ...this._queueOf(answer.stream),
             },
           };
     if (this._cors === undefined && this._security === undefined) {

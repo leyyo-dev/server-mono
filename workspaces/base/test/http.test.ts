@@ -9,6 +9,7 @@ import { strict as assert } from 'node:assert';
 import {
   BaseError,
   asl,
+  logger,
   fieldGuard,
   callHandler,
   CALL_REQUEST,
@@ -1738,6 +1739,16 @@ class FeedController {
     return Promise.resolve(Object.assign(new PageDto(), { title: 'once' }));
   }
 
+  @Get('/ticker')
+  @EventStream({ source: 'push' })
+  @Output(PageDto)
+  async *ticker(): AsyncIterable<PageDto> {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      yield Object.assign(new PageDto(), { title: 'tick' });
+    }
+  }
+
   @Get('/endless')
   @EventStream()
   @Output(PageDto)
@@ -1840,7 +1851,7 @@ describe('event streams', () => {
     FakeFunctionProvider.create().attach();
     httpServer.mount({ controllers: [FeedController] });
     const keys = warned.mock.calls.map((c) => c[0]);
-    assert.equal(keys.filter((k) => k === 'leyyo.http.event.stream.buffered').length, 2);
+    assert.equal(keys.filter((k) => k === 'leyyo.http.event.stream.buffered').length, 3);
   });
 });
 
@@ -3016,14 +3027,16 @@ describe('the write stall limit of streams', () => {
     assert.equal(target.destroyed, false);
   });
 
-  test('[server-t570] the queued bytes are for event streams only: 1 MiB by default, the setup and SERVER_EVENT_STREAM_MAX_QUEUED_BYTES', () => {
+  test('[server-t570] the queued bytes are for event streams of a push source only: 1 MiB by default, the setup and SERVER_EVENT_STREAM_MAX_QUEUED_BYTES', () => {
     interface Queuer {
-      _queueOf(contentType: string): { maxQueuedBytes?: number };
+      _queueOf(stream: { contentType: string; isPush?: boolean }): { maxQueuedBytes?: number };
     }
-    const queueOf = (server: unknown, type: string): number | undefined =>
-      (server as Queuer)._queueOf(type).maxQueuedBytes;
+    const queueOf = (server: unknown, type: string, isPush = true): number | undefined =>
+      (server as Queuer)._queueOf({ contentType: type, isPush }).maxQueuedBytes;
     const plain = memoryServer([]);
     assert.equal(queueOf(plain, 'text/event-stream; charset=utf-8'), 1_048_576);
+    // A pull source keeps its backpressure (server-572).
+    assert.equal(queueOf(plain, 'text/event-stream; charset=utf-8', false), undefined);
     assert.equal(queueOf(plain, 'application/x-ndjson'), undefined);
     httpServer.$testReset();
     provider.$testClear('http-server');
@@ -3046,6 +3059,110 @@ describe('the write stall limit of streams', () => {
     httpServer.$testReset();
     provider.$testClear('http-server');
     assert.equal(queueOf(memoryServer([]), 'text/event-stream'), 4_096);
+  });
+
+  test('[server-t572] only a route of @EventStream({ source: push }) marks its stream to be read ahead', async () => {
+    memoryServer([FeedController], null);
+    // The route's own answer, before a function platform would buffer it (`dispatch`).
+    interface Routed {
+      _router: {
+        match(
+          method: string,
+          path: string,
+        ): { route: { handle(request: object): Promise<HttpReply> } } | undefined;
+      };
+    }
+    const replyOf = async (path: string): Promise<HttpReply> => {
+      const found = (httpServer as unknown as Routed)._router.match('GET', path);
+      assert.ok(found !== undefined);
+      return found.route.handle({
+        method: 'GET',
+        path,
+        params: {},
+        query: {},
+        headers: {},
+        body: undefined,
+        files: {},
+      });
+    };
+    const pull = await replyOf('/feeds/endless');
+    const push = await replyOf('/feeds/ticker');
+    try {
+      assert.equal(pull.stream?.format, 'sse');
+      assert.equal(pull.stream.isPush, undefined);
+      assert.equal(push.stream?.isPush, true);
+    } finally {
+      pull.stream?.stop?.();
+      push.stream?.stop?.();
+    }
+  });
+
+  test('[server-t573] a pull source is never read ahead: a reader that pauses gets every event, the source made only what was asked', async () => {
+    const target = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    });
+    let produced = 0;
+    async function* pull(): AsyncGenerator<string> {
+      for (;;) {
+        produced += 1;
+        yield `data: ${String(produced)}\n\n`;
+        await testTool.settle(0);
+      }
+    }
+    // What the provider gives a pull source: a stall limit, no queue.
+    const iterator = guardStall(
+      { format: 'sse', contentType: 'text/event-stream', chunks: pull(), writeStallMs: 60_000 },
+      target,
+    )[Symbol.asyncIterator]();
+    const seen: unknown[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      seen.push((await iterator.next()).value);
+    }
+    // The reader pauses; the source waits for it.
+    await testTool.settle(20);
+    assert.equal(produced, 3);
+    seen.push((await iterator.next()).value);
+    testMatch.same(seen, ['data: 1\n\n', 'data: 2\n\n', 'data: 3\n\n', 'data: 4\n\n']);
+    await iterator.return?.();
+  });
+
+  test('[server-t574] the warning of a push reader that read nothing says how many bytes were queued', async () => {
+    const lines = logger.$testCapture();
+    const stuck = new Writable({
+      highWaterMark: 16,
+      write() {
+        // Never done: the client reads nothing.
+      },
+    });
+    async function* ticker(): AsyncGenerator<string> {
+      for (;;) {
+        await testTool.settle(0);
+        yield 'data: x\n\n';
+      }
+    }
+    const iterator = guardStall(
+      {
+        format: 'sse',
+        contentType: 'text/event-stream',
+        chunks: ticker(),
+        writeStallMs: 30,
+        writeStallOption: 'eventStreamWriteStallMs',
+        maxQueuedBytes: 1_000_000,
+      },
+      stuck,
+    )[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    stuck.write(first.value);
+    await vi.waitFor(() => {
+      assert.equal(stuck.destroyed, true);
+    });
+    const warning = lines.find(
+      (l) => l.message === 'a stream was stopped, its client read nothing',
+    );
+    assert.equal(warning?.fields?.['eventStreamWriteStallMs'], 30);
+    assert.ok(Number(warning.fields['queuedBytes']) > 0);
   });
 
   test('[server-t235] a stop that throws at a stall is logged; the stream is cut all the same', async () => {

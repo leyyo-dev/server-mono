@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.90 (2026-12-11)
+
+base: only an @EventStream({ source: 'push' }) is read ahead; a pull source keeps its backpressure; the read-nothing warning names the queued bytes (server-572)
+
 ## 2.0.89 (2026-12-11)
 
 base: cap the connections of one address still sending headers (server-564)

@@ -1922,6 +1922,7 @@ class HttpServerImpl implements HttpServer {
       const stream = {
         ...encoded,
         contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
+        ...(eventStream?.source === 'push' ? { isPush: true as const } : {}),
         runInCall,
       };
       const streamHeaders =

@@ -433,17 +433,20 @@ waits 5 seconds for room in its socket (server-535, server-t548).
 The cut is by design: a reader that pauses longer than the limit, even on a small feed, is cut
 and reconnects (after `retry:` of `@EventStream`, sending back the `Last-Event-ID` the handler
 can go on from), where a server without the limit keeps writing into memory for it.
-An event stream is also read ahead while its client's socket is full: the events go into a queue
-of the server, counted in bytes, instead of waiting in the source's own queue where nobody sees
-them. A reader more than `eventStreamMaxQueuedBytes` behind (1 MiB by default,
-`SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `.http({ eventStreamMaxQueuedBytes })` wins) is cut the
-same way at once, without waiting for the stall limit; NestJS cuts a reader by the characters
-queued for it too (server-566, server-t568). A reader that keeps up gets every event in order
-(server-t569). `0` turns the queue off: the server pulls the next event only when the socket has
-room and backpressure holds the source, as for NDJSON; a source nobody can pause then queues in
-the handler for up to the stall limit (server-560). An event stream that a slow but reading
-client takes more than 1 MiB behind a fast source (a bulk feed rather than live events) is cut
-too; send such data as NDJSON, or raise the limit.
+By default an event stream is pulled: the server asks for the next event only when the socket has
+room, so backpressure holds the handler's iterable (an `async function*` that awaits its source)
+and a reader that pauses or reads slowly gets every event, as for NDJSON (server-572,
+server-t573). A source nobody can pause (a shared ticker, `events.on` of an emitter) says so with
+`@EventStream({ source: 'push' })`: its events are read ahead while the client's socket is full,
+into a queue of the server counted in bytes, instead of piling up unseen inside the iterable. A
+push reader more than `eventStreamMaxQueuedBytes` behind (1 MiB by default,
+`SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `.http({ eventStreamMaxQueuedBytes })` wins, `0` turns the
+queue off) is cut the same way at once, without waiting for the stall limit; NestJS cuts a reader
+by the characters queued for it too (server-566, server-t568). The queued events are dropped with
+the socket; the client connects again with `Last-Event-ID`. A reader that keeps up gets every
+event in order (server-t569); the warning of a push reader that read nothing says how many bytes
+were queued (server-t574). A push source that a slow but reading client takes more than the limit
+behind is cut too; such a feed belongs in a pull source or NDJSON.
 An open event stream costs about 37 KiB a reader at its peak (200 readers of 1 KiB events,
 heap and buffers): the chunks are written by a loop that waits for `'drain'`, without
 `Readable.from` and `pipeline`, and the call's context is taken once (`asl.capture`) for every

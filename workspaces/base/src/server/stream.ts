@@ -49,6 +49,11 @@ export interface HttpReplyStream {
    * nothing ahead: backpressure holds the producer. See `guardStall`.
    */
   readonly maxQueuedBytes?: number;
+  /**
+   * The events come whether they are asked for or not (`@EventStream({ source: 'push' })`): only
+   * then does the provider set `maxQueuedBytes` (server-572).
+   */
+  readonly isPush?: boolean;
   /** The option that set `writeStallMs`, named in the warning of a cut stream. */
   readonly writeStallOption?: 'streamWriteStallMs' | 'eventStreamWriteStallMs';
   /**
@@ -481,8 +486,9 @@ function guardChunks(
     void Promise.resolve(source.return?.()).catch(() => undefined);
     target.destroy();
   };
+  const queue = { bytes: 0 };
   if (maxQueuedBytes > 0) {
-    source = readAhead(source, maxQueuedBytes, (queuedBytes) => {
+    source = readAhead(source, maxQueuedBytes, queue, (queuedBytes) => {
       cut('a stream was stopped, its client fell behind', {
         eventStreamMaxQueuedBytes: maxQueuedBytes,
         queuedBytes,
@@ -497,6 +503,7 @@ function guardChunks(
     timer = undefined;
     cut('a stream was stopped, its client read nothing', {
       [stream.writeStallOption ?? 'streamWriteStallMs']: stallMs,
+      ...(maxQueuedBytes > 0 ? { queuedBytes: queue.bytes } : {}),
     });
   };
   const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
@@ -523,16 +530,23 @@ function guardChunks(
 /**
  * The chunks of `source`, read ahead into a queue while the writer waits for room in its socket,
  * so the items of a producer nobody can pause pile up where they are counted (server-566).
- * Past `maxBytes` queued, `onOverflow` is called once and nothing more is read; the writer gets
- * what was queued, then the end. An error of the source comes after the chunks before it.
+ * Past `maxBytes` queued, `onOverflow` is called once and nothing more is read; the caller cuts
+ * the reader there and the queued chunks are dropped with its socket (a reader that far behind
+ * connects again with `Last-Event-ID`). An error of the source comes after the chunks before it.
+ * `counter.bytes` holds the bytes queued, for the warning of a stalled reader.
  */
 function readAhead(
   source: AsyncIterator<string | Uint8Array>,
   maxBytes: number,
+  counter: { bytes: number },
   onOverflow: (queuedBytes: number) => void,
 ): AsyncIterator<string | Uint8Array> {
   const queue: (string | Uint8Array)[] = [];
   let queuedBytes = 0;
+  const count = (delta: number): void => {
+    queuedBytes += delta;
+    counter.bytes = queuedBytes;
+  };
   let end: { readonly error?: unknown; readonly isError: boolean } | undefined;
   let isClosed = false;
   let isStarted = false;
@@ -555,7 +569,7 @@ function readAhead(
         }
         const chunk = step.value;
         queue.push(chunk);
-        queuedBytes += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+        count(typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength);
         if (queuedBytes > maxBytes) {
           end = { isError: false };
           isClosed = true;
@@ -583,7 +597,7 @@ function readAhead(
       }
       const chunk = queue.shift();
       if (chunk !== undefined) {
-        queuedBytes -= typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+        count(-(typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength));
         return { done: false, value: chunk };
       }
       if (end?.isError === true) {
