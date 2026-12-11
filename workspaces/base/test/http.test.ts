@@ -68,6 +68,8 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
+  BODY_DRAIN_LIMIT_BYTES,
+  BODY_LINGER_BYTES,
   BODY_LINGER_MS,
   BodyTooLargeError,
   bufferReply,
@@ -2431,6 +2433,29 @@ describe('multipart limits', () => {
     assert.equal(BODY_LINGER_MS, 5_000);
   });
 
+  test('[server-t583] the rest of a refused body is dropped up to BODY_LINGER_BYTES, then the socket is destroyed', async () => {
+    let sent = 0;
+    // A fast client: 40 MiB past the limit, far more than the drain and the linger take.
+    const form = Readable.from(
+      (function* () {
+        yield Buffer.from(HEAD);
+        for (let i = 0; i < 640; i++) {
+          sent += 64 * 1024;
+          yield Buffer.alloc(64 * 1024, 'x');
+        }
+      })(),
+    );
+    const cut = await testTool.rejectionOf(
+      readBody(form, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
+    );
+    assert.ok(cut instanceof UploadTooLargeError);
+    await testTool.rejectionOf(finished(form));
+    assert.equal(form.destroyed, true);
+    assert.equal(form.readableEnded, false);
+    // At most the drain, the linger and one read-ahead of the stream more were read.
+    assert.ok(sent <= BODY_DRAIN_LIMIT_BYTES + BODY_LINGER_BYTES + 1024 * 1024, String(sent));
+  });
+
   test('[server-t222] a source that fails mid-upload (a client gone) rejects the read', async () => {
     async function* dropped(): AsyncIterable<Uint8Array> {
       yield Buffer.from(HEAD);
@@ -3233,6 +3258,7 @@ describe('the write stall limit of streams', () => {
     async function warningOf(
       isPush: boolean,
       maxQueuedBytes: number,
+      route = 'GET /ticks',
     ): Promise<Readonly<Record<string, unknown>> | undefined> {
       const lines = logger.$testCapture();
       const stuck = new Writable({
@@ -3256,6 +3282,7 @@ describe('the write stall limit of streams', () => {
           writeStallOption: 'eventStreamWriteStallMs',
           isPush,
           maxQueuedBytes,
+          route,
         },
         stuck,
       )[Symbol.asyncIterator]();
@@ -3267,17 +3294,20 @@ describe('the write stall limit of streams', () => {
       return lines.find((l) => l.message === 'a stream was stopped, its client read nothing')
         ?.fields;
     }
-    // The pull hint is logged once per process; an earlier test may have taken it.
-    const pulls = [await warningOf(false, 0), await warningOf(false, 0)];
+    // The pull hint is logged once per route: a second stall of a route has none, another route
+    // that forgot `source: 'push'` is told too.
+    const pulls = [
+      await warningOf(false, 0, 'GET /t576-a'),
+      await warningOf(false, 0, 'GET /t576-a'),
+      await warningOf(false, 0, 'GET /t576-b'),
+    ];
     testMatch.same(
       pulls.map((w) => w?.['eventSource']),
-      ['pull', 'pull'],
+      ['pull', 'pull', 'pull'],
     );
+    assert.match(String(pulls[0]?.['hint']), /source: "push"/);
     assert.equal(pulls[1]?.['hint'], undefined);
-    const hint = pulls[0]?.['hint'];
-    if (hint !== undefined) {
-      assert.match(hint as string, /source: "push"/);
-    }
+    assert.match(String(pulls[2]?.['hint']), /source: "push"/);
     const unbounded = await warningOf(true, 0);
     assert.equal(unbounded?.['eventSource'], 'push');
     assert.match(String(unbounded['hint']), /SERVER_EVENT_STREAM_MAX_QUEUED_BYTES/);

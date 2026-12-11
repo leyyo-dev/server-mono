@@ -54,6 +54,8 @@ export interface HttpReplyStream {
    * then does the provider set `maxQueuedBytes` (server-572).
    */
   readonly isPush?: boolean;
+  /** The route of the stream (`GET /ticks`): the hint of a stalled pull stream is given once per route. */
+  readonly route?: string;
   /** The option that set `writeStallMs`, named in the warning of a cut stream. */
   readonly writeStallOption?: 'streamWriteStallMs' | 'eventStreamWriteStallMs';
   /**
@@ -64,27 +66,33 @@ export interface HttpReplyStream {
   readonly runInCall?: (work: () => void) => void;
 }
 
-/** Whether the hint of a stalled pull stream was logged in this process. */
-const pullHint = { isShown: false };
+/** The routes whose stalled pull stream was hinted in this process (bounded by the routes). */
+const pullHinted = new Set<string>();
 
 /**
  * The source of an event stream and a hint in the warning of its stall (vs-nestjs, 2026-12-11):
  * what waits inside the handler is not counted by the server, so the line says where to look.
  */
 function stallHintOf(
-  stream: { readonly writeStallOption?: string; readonly isPush?: boolean },
+  stream: {
+    readonly writeStallOption?: string;
+    readonly isPush?: boolean;
+    readonly route?: string;
+  },
   maxQueuedBytes: number,
 ): Readonly<Record<string, string>> {
   if (stream.writeStallOption !== 'eventStreamWriteStallMs') {
     return {};
   }
   if (stream.isPush !== true) {
-    // Once per process: every stalled pull stream would repeat it, also a generator that keeps
-    // nothing, and the server cannot tell them apart (vs-nestjs, nvl-t941).
-    if (pullHint.isShown) {
+    // Once per route: every stalled stream of a route would repeat it, also a generator that
+    // keeps nothing, and the server cannot tell them apart (vs-nestjs, nvl-t941); another route
+    // that forgot `source: 'push'` is still told.
+    const route = stream.route ?? '';
+    if (pullHinted.has(route)) {
       return { eventSource: 'pull' };
     }
-    pullHint.isShown = true;
+    pullHinted.add(route);
     return {
       eventSource: 'pull',
       hint: 'A pull stream holds its producer while the client reads nothing; a handler that keeps events of its own meanwhile (a shared ticker, a subscription) grows unseen here: declare it @EventStream({ source: "push" }) so eventStreamMaxQueuedBytes bounds it.',

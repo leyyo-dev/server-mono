@@ -212,9 +212,10 @@ limit is passed (413). The rest of a refused body (too large or malformed) is re
 answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
 socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
 instead of the 413 or 400. Past that much the answer goes at once and the rest is still read and
-dropped as it comes for at most `BODY_LINGER_MS` (5 seconds), a lingering close: a client that
-finishes writing reads the 413 or 400 on a connection it may use again, and a client that keeps
-writing past it has its socket destroyed, so it cannot keep the server reading. Closing at once
+dropped as it comes for at most `BODY_LINGER_MS` (5 seconds) and `BODY_LINGER_BYTES` (8 MiB),
+whichever comes first, a lingering close: a client that finishes writing reads the 413 or 400 on
+a connection it may use again, and a client that keeps writing past either has its socket
+destroyed, so it cannot keep the server reading, slowly or fast (server-t583). Closing at once
 would reach a client still writing as a reset before it read the answer (nvl-t805). Function
 platforms get the body whole and are not concerned.
 A chunk of a resumable upload (tus, `application/offset+octet-stream`) whose body is cut, because
@@ -462,7 +463,7 @@ event in order (server-t569); the warning of a push reader that read nothing say
 were queued (server-t574). The warning of a stalled event stream names its source
 (`eventSource`, `pull` or `push`) and, where the server cannot see what waits, a hint: a pull
 stream whose handler keeps events of its own (a shared ticker) belongs in `source: 'push'` (said
-once per process, since a generator that keeps nothing stalls the same way), and a
+once per route, since a generator that keeps nothing stalls the same way), and a
 push stream with `eventStreamMaxQueuedBytes` 0 holds its events in the handler without a bound
 until the stall cut (server-t576). A push source that a slow but reading client takes more than the limit
 behind is cut too; such a feed belongs in a pull source or NDJSON.
