@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.92 (2026-12-11)
+
+server: the stall warning of an event stream names its source and a hint
+
 ## 2.0.91 (2026-12-11)
 
 server: a body cut past the drain limit answers Connection: close

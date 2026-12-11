@@ -447,7 +447,11 @@ queue off) is cut the same way at once, without waiting for the stall limit; Nes
 by the characters queued for it too (server-566, server-t568). The queued events are dropped with
 the socket; the client connects again with `Last-Event-ID`. A reader that keeps up gets every
 event in order (server-t569); the warning of a push reader that read nothing says how many bytes
-were queued (server-t574). A push source that a slow but reading client takes more than the limit
+were queued (server-t574). The warning of a stalled event stream names its source
+(`eventSource`, `pull` or `push`) and, where the server cannot see what waits, a hint: a pull
+stream whose handler keeps events of its own (a shared ticker) belongs in `source: 'push'`, and a
+push stream with `eventStreamMaxQueuedBytes` 0 holds its events in the handler without a bound
+until the stall cut (server-t576). A push source that a slow but reading client takes more than the limit
 behind is cut too; such a feed belongs in a pull source or NDJSON.
 An open event stream costs about 37 KiB a reader at its peak (200 readers of 1 KiB events,
 heap and buffers): the chunks are written by a loop that waits for `'drain'`, without

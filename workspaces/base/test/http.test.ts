@@ -3188,6 +3188,55 @@ describe('the write stall limit of streams', () => {
     assert.ok(Number(warning.fields['queuedBytes']) > 0);
   });
 
+  test('[server-t576] the stall warning of an event stream names its source and, without a bound, where the events wait', async () => {
+    async function warningOf(
+      isPush: boolean,
+      maxQueuedBytes: number,
+    ): Promise<Readonly<Record<string, unknown>> | undefined> {
+      const lines = logger.$testCapture();
+      const stuck = new Writable({
+        highWaterMark: 16,
+        write() {
+          // Never done: the client reads nothing.
+        },
+      });
+      async function* ticker(): AsyncGenerator<string> {
+        for (;;) {
+          await testTool.settle(0);
+          yield 'data: x\n\n';
+        }
+      }
+      const iterator = guardStall(
+        {
+          format: 'sse',
+          contentType: 'text/event-stream',
+          chunks: ticker(),
+          writeStallMs: 30,
+          writeStallOption: 'eventStreamWriteStallMs',
+          isPush,
+          maxQueuedBytes,
+        },
+        stuck,
+      )[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      stuck.write(first.value);
+      await vi.waitFor(() => {
+        assert.equal(stuck.destroyed, true);
+      });
+      return lines.find((l) => l.message === 'a stream was stopped, its client read nothing')
+        ?.fields;
+    }
+    const pull = await warningOf(false, 0);
+    assert.equal(pull?.['eventSource'], 'pull');
+    assert.match(String(pull['hint']), /source: "push"/);
+    const unbounded = await warningOf(true, 0);
+    assert.equal(unbounded?.['eventSource'], 'push');
+    assert.match(String(unbounded['hint']), /SERVER_EVENT_STREAM_MAX_QUEUED_BYTES/);
+    const bounded = await warningOf(true, 1_000_000);
+    assert.equal(bounded?.['eventSource'], 'push');
+    assert.equal(bounded['hint'], undefined);
+  });
+
   test('[server-t235] a stop that throws at a stall is logged; the stream is cut all the same', async () => {
     const stuck = new Writable({
       write() {

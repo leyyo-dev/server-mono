@@ -64,6 +64,31 @@ export interface HttpReplyStream {
   readonly runInCall?: (work: () => void) => void;
 }
 
+/**
+ * The source of an event stream and a hint in the warning of its stall (vs-nestjs, 2026-12-11):
+ * what waits inside the handler is not counted by the server, so the line says where to look.
+ */
+function stallHintOf(
+  stream: { readonly writeStallOption?: string; readonly isPush?: boolean },
+  maxQueuedBytes: number,
+): Readonly<Record<string, string>> {
+  if (stream.writeStallOption !== 'eventStreamWriteStallMs') {
+    return {};
+  }
+  if (stream.isPush !== true) {
+    return {
+      eventSource: 'pull',
+      hint: 'A pull stream holds its producer while the client reads nothing; a handler that keeps events of its own meanwhile (a shared ticker, a subscription) grows unseen here: declare it @EventStream({ source: "push" }) so eventStreamMaxQueuedBytes bounds it.',
+    };
+  }
+  return maxQueuedBytes > 0
+    ? { eventSource: 'push' }
+    : {
+        eventSource: 'push',
+        hint: 'eventStreamMaxQueuedBytes is 0: the events of this push stream wait in the handler without a bound until this cut; set SERVER_EVENT_STREAM_MAX_QUEUED_BYTES to cut a reader that falls behind sooner.',
+      };
+}
+
 const CONTENT_TYPES: Readonly<Record<'sse' | 'ndjson', string>> = {
   sse: 'text/event-stream; charset=utf-8',
   ndjson: 'application/x-ndjson; charset=utf-8',
@@ -504,6 +529,7 @@ function guardChunks(
     cut('a stream was stopped, its client read nothing', {
       [stream.writeStallOption ?? 'streamWriteStallMs']: stallMs,
       ...(maxQueuedBytes > 0 ? { queuedBytes: queue.bytes } : {}),
+      ...stallHintOf(stream, maxQueuedBytes),
     });
   };
   const done: IteratorReturnResult<undefined> = { done: true, value: undefined };
