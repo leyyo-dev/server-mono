@@ -6,7 +6,6 @@ import './guard.ts';
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {
   BODY_DRAIN_LIMIT_BYTES,
-  BODY_LINGER_BYTES,
   BODY_LINGER_MS,
   MULTIPART_FILES_LIMIT,
   MULTIPART_PARTS_LIMIT,

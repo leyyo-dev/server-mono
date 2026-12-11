@@ -71,9 +71,8 @@ function streamOf(source: BodySource): Readable {
  * before the answer, 8 MiB. A request whose body is not read to its end has its socket destroyed
  * by Node: a client still sending gets a reset (`ECONNRESET`, `EPIPE`) and never sees the 413 or
  * 400. Past this the answer goes at once, and the rest of the body is still read and dropped for
- * `BODY_LINGER_MS` and `BODY_LINGER_BYTES` (a lingering close, server-489): a client that finishes
- * writing gets the answer on a connection it may use again, and one that keeps writing past
- * either has its socket destroyed.
+ * `BODY_LINGER_MS` (a lingering close, server-489): a client that finishes writing gets the answer
+ * on a connection it may use again, and one that keeps writing past it has its socket destroyed.
  */
 export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
 
@@ -85,36 +84,23 @@ export const BODY_DRAIN_LIMIT_BYTES = 8 * 1024 * 1024;
 export const BODY_LINGER_MS = 5_000;
 
 /**
- * The most bytes of a refused body still read and dropped after the answer, 8 MiB; whichever of
- * this and `BODY_LINGER_MS` comes first destroys the socket. Without it a fast client had its
- * whole body read in the 5 s (48 MiB of a refused upload, vs-nestjs 2026-12-11).
- */
-export const BODY_LINGER_BYTES = 8 * 1024 * 1024;
-
-/**
- * Reads and drops the rest of a request whose answer goes now, for at most `BODY_LINGER_MS` and
- * `BODY_LINGER_BYTES`, then destroys it; a request that ends sooner keeps its connection.
+ * Reads and drops the rest of a request whose answer goes now, for at most `BODY_LINGER_MS`, then
+ * destroys it; a request that ends sooner keeps its connection. There is no byte bound: closing
+ * while the client still writes resets it before it reads the answer, so a client that writes fast
+ * would lose the 413 (vs-nestjs, 2026-12-11: 100 of 200 lost with an 8 MiB bound). The time bound
+ * is the price of an answer the client always reads.
  */
 function linger(request: Readable): void {
   const timer = setTimeout(() => {
     request.destroy();
   }, BODY_LINGER_MS);
   (timer as { unref?: () => void }).unref?.();
-  let dropped = 0;
-  const count = (chunk: Buffer | string): void => {
-    dropped += chunk.length;
-    if (dropped > BODY_LINGER_BYTES) {
-      request.destroy();
-    }
-  };
   const stop = (): void => {
     clearTimeout(timer);
-    request.off('data', count);
   };
   request.once('end', stop);
   request.once('close', stop);
-  // A `data` listener reads the stream as `resume` would, and counts what it drops.
-  request.on('data', count);
+  request.resume();
 }
 
 /**

@@ -68,8 +68,6 @@ import {
   type HttpFile,
 } from '@leyyo/common-http';
 import {
-  BODY_DRAIN_LIMIT_BYTES,
-  BODY_LINGER_BYTES,
   BODY_LINGER_MS,
   BodyTooLargeError,
   bufferReply,
@@ -2448,29 +2446,6 @@ describe('multipart limits', () => {
     await finished(json);
     assert.equal(json.readableEnded, true);
     assert.equal(BODY_LINGER_MS, 5_000);
-  });
-
-  test('[server-t583] the rest of a refused body is dropped up to BODY_LINGER_BYTES, then the socket is destroyed', async () => {
-    let sent = 0;
-    // A fast client: 40 MiB past the limit, far more than the drain and the linger take.
-    const form = Readable.from(
-      (function* () {
-        yield Buffer.from(HEAD);
-        for (let i = 0; i < 640; i++) {
-          sent += 64 * 1024;
-          yield Buffer.alloc(64 * 1024, 'x');
-        }
-      })(),
-    );
-    const cut = await testTool.rejectionOf(
-      readBody(form, MULTIPART, { bodyLimitBytes: 200, uploadLimitBytes: 4096 }),
-    );
-    assert.ok(cut instanceof UploadTooLargeError);
-    await testTool.rejectionOf(finished(form));
-    assert.equal(form.destroyed, true);
-    assert.equal(form.readableEnded, false);
-    // At most the drain, the linger and one read-ahead of the stream more were read.
-    assert.ok(sent <= BODY_DRAIN_LIMIT_BYTES + BODY_LINGER_BYTES + 1024 * 1024, String(sent));
   });
 
   test('[server-t222] a source that fails mid-upload (a client gone) rejects the read', async () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.101 (2026-12-11)
+
+server: no byte bound on the linger of a refused body again (BODY_LINGER_BYTES removed): a close mid-write lost the 413 of a fast client
+
 ## 2.0.100 (2026-12-11)
 
 server: three await layers less per request (mounted load, content look without files, finish without compression)

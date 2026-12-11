@@ -212,10 +212,11 @@ limit is passed (413). The rest of a refused body (too large or malformed) is re
 answer, at most `BODY_DRAIN_LIMIT_BYTES` (8 MiB) more: a request whose body is left unread has its
 socket destroyed by Node, and a client still sending would get a reset (`ECONNRESET`, `EPIPE`)
 instead of the 413 or 400. Past that much the answer goes at once and the rest is still read and
-dropped as it comes for at most `BODY_LINGER_MS` (5 seconds) and `BODY_LINGER_BYTES` (8 MiB),
-whichever comes first, a lingering close: a client that finishes writing reads the 413 or 400 on
-a connection it may use again, and a client that keeps writing past either has its socket
-destroyed, so it cannot keep the server reading, slowly or fast (server-t583). Closing at once
+dropped as it comes for at most `BODY_LINGER_MS` (5 seconds), a lingering close: a client that
+finishes writing reads the 413 or 400 on a connection it may use again, and a client that keeps
+writing past it has its socket destroyed, so it cannot keep the server reading. There is no byte
+bound: a close while the client still writes resets it before it reads the answer, so a bound in
+bytes would lose the 413 of a fast client; the 5 seconds are the price of an answer it always reads. Closing at once
 would reach a client still writing as a reset before it read the answer (nvl-t805). Function
 platforms get the body whole and are not concerned.
 A chunk of a resumable upload (tus, `application/offset+octet-stream`) whose body is cut, because
