@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.96 (2026-12-11)
+
+README promises name their tests (placeholder ids resolved)
+
 ## 2.0.95 (2026-12-11)
 
 server: a plain request target is split without new URL (requestTarget.split, server-532)
