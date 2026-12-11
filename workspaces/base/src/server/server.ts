@@ -1701,7 +1701,7 @@ class HttpServerImpl implements HttpServer {
     const headers: Record<string, string> = {};
     let status: number | undefined;
     let contentType: string | undefined;
-    const cookies = new Map<string, string>();
+    let cookies: Map<string, string> | undefined;
     const control: HttpResponseControl = {
       setStatus: (value) => {
         status = value;
@@ -1713,7 +1713,7 @@ class HttpServerImpl implements HttpServer {
         contentType = type;
       },
       setCookie: (name, value, options) => {
-        cookies.set(name, stringifySetCookie({ ...options, name, value }));
+        (cookies ??= new Map()).set(name, stringifySetCookie({ ...options, name, value }));
       },
     };
     const correlationHeaders: Record<string, string> = {};
@@ -1725,32 +1725,14 @@ class HttpServerImpl implements HttpServer {
     // reads the context runs through it. One capture instead of a `bind` per callback, about a
     // quarter of the memory and the time; before the call ran, the work runs as it is.
     let inScope: <R>(work: () => R) => R = (work) => work();
-    let isInCall = false;
+    // An object, not a `let`: the callback of `invoke` sets it, which narrowing does not see.
+    const call = { isIn: false };
     const inCall = (thrown: unknown): HttpReply => inScope(() => answerError(thrown));
     // The error event of an SSE stream, through the filters of the route, in the call's context.
     const streamError = (thrown: unknown): unknown =>
       inScope(
         () => errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
       );
-    // The locale a middleware set for the call (`callLanguage.set`), read once the call has run.
-    const localeOf = (): string | undefined =>
-      isInCall
-        ? inScope(() => (callLanguage.given === undefined ? undefined : callLanguage.locale))
-        : undefined;
-    // The preferences of `Prefer` the call applied (`httpPrefer.apply`), read once it has run.
-    const appliedOf = (): string | undefined =>
-      isInCall ? inScope(() => httpPrefer.applied) : undefined;
-    const isMinimalOf = (): boolean =>
-      isInCall && inScope(() => httpPrefer.valueOf('return') === 'minimal');
-    const isRepresentationOf = (): boolean =>
-      isInCall && inScope(() => httpPrefer.valueOf('return') === 'representation');
-    const applyPrefer = (name: string): void => {
-      if (isInCall) {
-        inScope(() => {
-          httpPrefer.apply(name);
-        });
-      }
-    };
     // Runs a piece of work of the answer's stream (its failure log) in the call's context.
     const runInCall = (work: () => void): void => {
       inScope(work);
@@ -1775,7 +1757,7 @@ class HttpServerImpl implements HttpServer {
       refused === undefined ? await uploadContent.refusalOf(mounted.sources, request) : undefined;
     const result = await mounted.plan.invoke(raw, (ctx) => {
       inScope = asl.capture();
-      isInCall = true;
+      call.isIn = true;
       // A malformed id is replaced, and said at debug by `correlation` itself (one line).
       const given = correlation.fromHeaders(request.headers);
       if (given !== undefined) {
@@ -1830,7 +1812,7 @@ class HttpServerImpl implements HttpServer {
     });
     Object.assign(headers, correlationHeaders);
     const replyHeaders: Record<string, string | readonly string[]> =
-      cookies.size === 0 ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
+      cookies === undefined ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
     if (!result.ok) {
       const reply = inCall(result.error);
       return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
@@ -1838,7 +1820,10 @@ class HttpServerImpl implements HttpServer {
     // A success answer says the locale of the call, unless the handler said another one; a cache
     // keeps an answer per language then (`Vary: Accept-Language`).
     const isLanguageSet = Object.keys(headers).some((n) => n.toLowerCase() === 'content-language');
-    const locale = isLanguageSet ? undefined : localeOf();
+    // What the call left in its context, read in one run once it has run (server-532): the
+    // locale a middleware set (`callLanguage.set`) and the `return` preference of `Prefer`.
+    const after = call.isIn ? inScope(callAfter) : NO_CALL_AFTER;
+    const locale = isLanguageSet ? undefined : after.locale;
     const answerHeaders =
       locale === undefined
         ? replyHeaders
@@ -1985,17 +1970,19 @@ class HttpServerImpl implements HttpServer {
     // `Prefer: return=minimal` drops the JSON body of a change (RFC 7240 4.2): 200 becomes 204,
     // a 201 keeps its Location.
     const isMinimal =
-      isMinimalOf() &&
+      after.returns === 'minimal' &&
       MINIMAL_METHODS.has(request.method) &&
       body !== undefined &&
       contentType === undefined &&
       (given === 200 || given === 201);
-    if (isMinimal || (isRepresentationOf() && body !== undefined)) {
-      applyPrefer('return');
-    }
+    const isApplied = isMinimal || (after.returns === 'representation' && body !== undefined);
+    // The preferences the call applied (`httpPrefer.apply`), with `return` when it was honored.
+    const applied =
+      !call.isIn || (!isApplied && !after.hasApplied)
+        ? undefined
+        : inScope(isApplied ? applyReturn : appliedPrefer);
     const success = isMinimal && given === 200 ? 204 : given;
     const answered = isMinimal ? undefined : body;
-    const applied = appliedOf();
     if (applied !== undefined) {
       finalHeaders = varyHeader.add(
         { ...finalHeaders, [httpPrefer.appliedHeader]: applied },
@@ -2010,6 +1997,38 @@ class HttpServerImpl implements HttpServer {
       ? { status: success, headers: finalHeaders, body: answered, version: mounted.route.version }
       : { status: success, headers: finalHeaders, body: answered, contentType };
   }
+}
+
+/** What a call left in its context for its answer (`_answerRoute`). */
+interface CallAfter {
+  /** The locale a middleware set (`callLanguage.set`); `undefined` when none did. */
+  readonly locale: string | undefined;
+  /** The `return` preference of `Prefer`. */
+  readonly returns: string | undefined;
+  /** Whether the call applied a preference itself. */
+  readonly hasApplied: boolean;
+}
+
+const NO_CALL_AFTER: CallAfter = { locale: undefined, returns: undefined, hasApplied: false };
+
+/** Reads `CallAfter` in the call's context; one function for every request, no closure. */
+function callAfter(): CallAfter {
+  return {
+    locale: callLanguage.given === undefined ? undefined : callLanguage.locale,
+    returns: httpPrefer.valueOf('return'),
+    hasApplied: httpPrefer.applied !== undefined,
+  };
+}
+
+/** Applies the `return` preference and gives the applied ones, in the call's context. */
+function applyReturn(): string | undefined {
+  httpPrefer.apply('return');
+  return httpPrefer.applied;
+}
+
+/** The preferences the call applied, in its context. */
+function appliedPrefer(): string | undefined {
+  return httpPrefer.applied;
 }
 
 /**

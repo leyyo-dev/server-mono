@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.99 (2026-12-11)
+
+server: the answer reads what the call left in one context run, no closures per request for it (server-532 cut 4)
+
 ## 2.0.98 (2026-12-11)
 
 server: the pull hint of a stalled stream once per route; a refused body lingers at most BODY_LINGER_BYTES (8 MiB) as well as BODY_LINGER_MS
