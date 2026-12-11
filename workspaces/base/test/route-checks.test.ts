@@ -290,27 +290,18 @@ describe('routes that cannot work', () => {
       params: ['categoryId'],
       target: 'BrokenController.unread',
     });
-    // Written to .TODO.md (on a developer machine only), with the error the route answers; the
-    // warnings are written there too (common-1719), without a code.
+    // Each mistake is one entry of .TODO.md (on a developer machine only): its warning, which
+    // names the error the route answers; the error itself is never written at start (common-1869).
+    const entries = written.mock.calls.map((c) => c[0] as { key?: string; code?: string });
     testMatch.same(
-      written.mock.calls
-        .map((c) => (c[0] as { code?: string }).code)
-        .filter((c) => c !== undefined && c !== 'leyyo.http.unsecured-route'),
-      [
-        'leyyo.http.unread-path-param',
-        'leyyo.http.repeated-path-param',
-        'leyyo.http.body-not-sent',
-        'leyyo.http.no-content-output',
-        'leyyo.http.unread-path-param',
-      ],
+      entries.filter((e) => e.code !== undefined && e.key === undefined),
+      [],
     );
-    // One mistake, two keys: the error names its warning, the warning its error.
-    const firstError = written.mock.calls.find(
-      (c) => (c[0] as { code?: string }).code !== undefined,
+    // A warning may be handed over twice (its line and its sink); the file keeps it once.
+    testMatch.same(
+      [...new Set(entries.map((e) => e.key))].filter((k) => k !== 'leyyo.server.route.unsecured'),
+      [...new Set(keysOf(warned()))],
     );
-    testMatch.like(firstError?.[0], {
-      params: { warning: 'leyyo.server.route.param.unread' },
-    });
     testMatch.like(warned()[0]?.params, { error: 'leyyo.http.unread-path-param' });
     for (const path of [
       '/velo/branches/1/bikes/2',
@@ -477,8 +468,8 @@ describe('routes without security', () => {
       config.load({ sources: [testTool.source(env)] });
       written.mockClear();
       assert.equal((await mount().inject({ method: 'GET', path: '/shop/open' })).status, 200);
-      // Written to .TODO.md (only on a developer machine, where the real write does it).
-      assert.equal(written.mock.calls.length, 1);
+      // An open route writes no error to .TODO.md: its warning is the entry (common-1869).
+      assert.ok(written.mock.calls.every((c) => (c[0] as { key?: string }).key !== undefined));
     }
   });
 

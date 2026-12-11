@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.102 (2026-12-11)
+
+server: a route problem makes its error only for a route it closes, and is one .TODO.md entry (its warning); 200 routes mount in 45 against 68 ms
+
 ## 2.0.101 (2026-12-11)
 
 server: no byte bound on the linger of a refused body again (BODY_LINGER_BYTES removed): a close mid-write lost the 413 of a fast client

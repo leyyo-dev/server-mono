@@ -572,6 +572,7 @@ class HttpServerImpl implements HttpServer {
           where: 'httpServer.addRoute',
         }),
         route.owner === undefined ? undefined : { cls: route.owner },
+        false,
       );
       return;
     }
@@ -739,7 +740,7 @@ class HttpServerImpl implements HttpServer {
     const self: ConflictingRoute = { method, path: fullPath, version, where };
     const other = this._takenOf(shape, version);
     if (other !== undefined) {
-      routeChecks.report(routeChecks.conflictOf(other, self), target);
+      routeChecks.report(routeChecks.conflictOf(other, self), target, false);
       return false;
     }
     this._taken.set(`${shape} v${String(version)}`, self);
@@ -1294,7 +1295,7 @@ class HttpServerImpl implements HttpServer {
     let closed: DeveloperError | undefined;
     for (const problem of routeChecks.problemsOf(checked)) {
       // Every problem is warned of; the first one not silenced closes the route.
-      const error = routeChecks.report(problem, target);
+      const error = routeChecks.report(problem, target, closed === undefined);
       closed ??= error;
     }
     const linkProblem = routeChecks.signedLinkProblemOf(checked, plan, () =>
@@ -1305,10 +1306,12 @@ class HttpServerImpl implements HttpServer {
     }
     const unsecured = routeChecks.securityProblemOf(checked, cls, plan);
     if (unsecured !== undefined) {
-      const error = routeChecks.report(unsecured, target);
-      if (routeChecks.shouldCloseUnsecured) {
-        closed ??= error;
-      }
+      const error = routeChecks.report(
+        unsecured,
+        target,
+        closed === undefined && routeChecks.shouldCloseUnsecured,
+      );
+      closed ??= error;
     }
     return closed;
   }

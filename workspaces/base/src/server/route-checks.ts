@@ -3,7 +3,6 @@ import {
   config,
   deployment,
   DeveloperError,
-  developerTodos,
   developerWarnings,
   type Environment,
   type ErrorParams,
@@ -127,10 +126,19 @@ export interface RouteChecks {
    * `conflictOf`, where leyyo/site's catalog of developer errors reads them (`key` as the warning,
    * `code` as the error of the same mistake). A new problem is written the same way, never with a
    * key built at run time.
+   * The warning is the one entry of `.TODO.md` for the mistake (it names the error in `error`);
+   * the error itself is made only for a route that is closed with it (`isClosing`), as making it
+   * takes a stack: a warning per route of a large application cost a third of its start
+   * (server-533), and `.TODO.md` had each mistake twice (common-1869). `isClosing` (default
+   * `true`) says whether the route is closed with the error.
    * @returns The developer error the route is closed with; `undefined` when the warning is
-   * silenced (`@Suppress`, `WarningSettings`) and the route stays open.
+   * silenced (`@Suppress`, `WarningSettings`) and the route stays open, or without `isClosing`.
    */
-  report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined;
+  report(
+    problem: RouteProblem,
+    target: WarningTarget | undefined,
+    isClosing?: boolean,
+  ): DeveloperError | undefined;
   /**
    * Whether a route without security is closed: in production and staging
    * (`deployment.environment` of leyyo/core, `production` until `DEPLOY_ENV` or `NODE_ENV` states
@@ -346,7 +354,11 @@ class RouteChecksImpl implements RouteChecks {
         };
   }
 
-  report(problem: RouteProblem, target: WarningTarget | undefined): DeveloperError | undefined {
+  report(
+    problem: RouteProblem,
+    target: WarningTarget | undefined,
+    isClosing = true,
+  ): DeveloperError | undefined {
     // Passed through: the literal keys are in the problem objects (see the interface).
     // One mistake, two keys (a warning's are dot case, an error's kebab case): each names the
     // other, so the log, the answer and .TODO.md lead to the same case.
@@ -356,15 +368,13 @@ class RouteChecksImpl implements RouteChecks {
       { ...problem.params, error: problem.code },
       target,
     );
-    if (this._isSuppressed(problem.key, target)) {
+    if (!isClosing || this._isSuppressed(problem.key, target)) {
       return undefined;
     }
-    const error = new DeveloperError(problem.code, problem.message, {
+    return new DeveloperError(problem.code, problem.message, {
       ...problem.params,
       warning: problem.key,
     });
-    developerTodos.write(error);
-    return error;
   }
 
   get shouldCloseUnsecured(): boolean {
