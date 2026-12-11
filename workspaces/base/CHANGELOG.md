@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.97 (2026-12-11)
+
+server: the malformed correlation id is said once, by core's correlation line
+
 ## 2.0.96 (2026-12-11)
 
 README promises name their tests (placeholder ids resolved)

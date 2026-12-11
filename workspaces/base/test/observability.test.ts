@@ -113,7 +113,7 @@ describe('access log', () => {
     assert.deepEqual(lines(out), []);
   });
 
-  test('[server-t488] a malformed correlation id is replaced and logged at debug, cut to 32 characters', async () => {
+  test('[server-t488] a malformed correlation id is replaced and logged at debug once, cut, with the new id', async () => {
     const out: string[] = [];
     ArrayWriterProvider.create(out).attach();
     config.load({
@@ -127,10 +127,18 @@ describe('access log', () => {
     });
     const given = reply.headers['Correlation-Id'];
     assert.notEqual(given, sent);
-    const line = out
-      .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
-      .find((l) => l.message === 'a malformed correlation id was replaced');
-    testMatch.like(line?.fields, { length: 2000, start: 'x'.repeat(32), correlationId: given });
+    const replaced = (): { message: string; fields: Record<string, unknown> }[] =>
+      out
+        .map((l) => JSON.parse(l) as { message: string; fields: Record<string, unknown> })
+        .filter((l) => l.message === 'a malformed correlation id was replaced');
+    // Said by `correlation` of @leyyo/core, once: the server writes no line of its own.
+    await testTool.until(() => replaced().length > 0);
+    assert.equal(replaced().length, 1);
+    testMatch.like(replaced()[0]?.fields, {
+      length: 2000,
+      start: `${'x'.repeat(64)}…`,
+      correlationId: given,
+    });
   });
 
   test('[server-t253] HTTP_SHOULD_LOG_ACCESS writes one line per request, without the query', async () => {
