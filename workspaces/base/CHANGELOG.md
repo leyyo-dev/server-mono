@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.104 (2026-12-11)
+
+server: the signed-link memory refusal leads with the one-line reason (common-1872)
+
 ## 2.0.103 (2026-12-11)
 
 server: the route warnings of one mount read one stack for their where (server-533; 200 routes mount in 31 ms)

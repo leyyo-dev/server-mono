@@ -280,7 +280,7 @@ class SignedLinksImpl implements SignedLinks {
           name,
           environment,
           hint: 'A link made for one use is marked used in a store before the handler runs; a memory store forgets the marks on a restart and keeps them for one pod, so it runs outside development and test only with a stated reason.',
-          fix: `Attach a store (SignedLinkSql.create('${name}').configure({ sql: 'main' }).attach()), or state why memory is fine: signedLinks.attachMemory('${name}', { memory: { reason: '...' } }) or SERVER_SIGNED_LINK_MEMORY_REASON.`,
+          fix: `For an application that runs one pod, state why memory is fine; one line is enough:\nSERVER_SIGNED_LINK_MEMORY_REASON='one pod'\n(or signedLinks.attachMemory('${name}', { memory: { reason: 'one pod' } })). With several pods, attach a shared store: SignedLinkSql.create('${name}').configure({ sql: 'main' }).attach().`,
         },
       );
     }
