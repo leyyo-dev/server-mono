@@ -517,7 +517,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     let path: string;
     try {
       requestTarget.check(request.url ?? '/');
-      path = new URL(request.url ?? '/', 'http://localhost').pathname;
+      path = requestTarget.split(request.url ?? '/').path;
     } catch {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;

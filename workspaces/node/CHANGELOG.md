@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-11)
+
+server: a plain request target is split without new URL (requestTarget.split, server-532)
+
 ## 2.0.26 (2026-12-11)
 
 base: cap the connections of one address still sending headers (server-564)

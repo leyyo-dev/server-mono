@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.95 (2026-12-11)
+
+server: a plain request target is split without new URL (requestTarget.split, server-532)
+
 ## 2.0.94 (2026-12-11)
 
 server: headersOf in one loop, the body limits of a route kept (server-532)

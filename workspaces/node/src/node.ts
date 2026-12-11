@@ -149,9 +149,10 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
   }
 
   private async _serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // Before `new URL`, which resolves `..` and backslashes and reads `//host` as a host.
+    // Before splitting it like `new URL`, which resolves `..` and backslashes and reads `//host`
+    // as a host.
     requestTarget.check(req.url ?? '/');
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const url = requestTarget.split(req.url ?? '/');
     const method = req.method ?? 'GET';
     const preflight = this.preflight(method, req.headers);
     if (preflight !== undefined) {
@@ -159,14 +160,14 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
       write(res, preflight);
       return;
     }
-    const found = this._router.match(method, url.pathname);
+    const found = this._router.match(method, url.path);
     if (found === undefined) {
       req.resume();
       write(
         res,
         await this.unmatchedReply(
           method,
-          url.pathname,
+          url.path,
           this.headersOf(req.headers),
           req.socket.remoteAddress,
         ),
@@ -179,7 +180,7 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
       const read = await readBody(req, headers, this.bodyLimitsOf(found.route));
       answer = await found.route.handle({
         method: found.route.method,
-        path: url.pathname,
+        path: url.path,
         params: found.params,
         query: parseQuery(url.search),
         headers,

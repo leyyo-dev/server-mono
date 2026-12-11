@@ -2620,6 +2620,32 @@ describe('request targets', () => {
     }
   });
 
+  test('[server-t582] split gives the path and the query new URL gives, without new URL for a plain target', () => {
+    for (const target of [
+      '/',
+      '/orders/7',
+      '/orders/7?',
+      '/orders/7?limit=10&offset=20',
+      '/a/b?x=1&x=2&y=%20z+w',
+      "/it's?name=o'neil",
+      '/sp ace?q=a b',
+      '/q"uote?<x>={y}',
+      '/frag#ment',
+      '/a?b#c',
+      '/%41%zz/caf%C3%A9?%41=1',
+      '/a:b@c;d=e,f!$&()*+~',
+      '/ü/ğ?ş=1',
+      '/a|b^c`d?e|f',
+    ]) {
+      const url = new URL(target, 'http://localhost');
+      testMatch.same(
+        requestTarget.split(target),
+        { path: url.pathname, search: url.search },
+        target,
+      );
+    }
+  });
+
   test('[server-t225] a function platform refuses such a path before its routes', async () => {
     const memory = server();
     const reply = await memory.inject({ method: 'GET', path: '/orders-api//orders/2' });

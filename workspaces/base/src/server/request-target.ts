@@ -7,6 +7,20 @@ const AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i;
 const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
 
 /**
+ * An origin-form target of characters that `new URL` keeps as they are (RFC 3986 `pchar` but `'`, `/` and
+ * `?`; no `#`, no space, quote or bracket it would percent-encode): split by hand.
+ */
+const PLAIN_TARGET = /^\/[A-Za-z0-9\-._~!$&()*+,;=:@%/?]*$/;
+
+/** The path and the query of a request target. */
+export interface TargetParts {
+  /** The path without the query, e.g. `/orders/7`. */
+  readonly path: string;
+  /** The query with its `?` (`?limit=10`), or `''` without one. */
+  readonly search: string;
+}
+
+/**
  * Checks the target of a request (`req.url`) the same way on every provider, before its route is
  * looked up. Frameworks read paths differently: `new URL` of `node:http` resolves `..`, `%2e%2e`
  * and `\` and reads `//host/x` as a host, Express and Fastify keep them. A path that one provider
@@ -23,6 +37,13 @@ export interface RequestTarget {
    * @throws {InvalidPathError} 400.
    */
   check(target: string): void;
+  /**
+   * The path and the query of a target, as `new URL(target, 'http://localhost')` gives them
+   * (`pathname`, `search`). A target of plain characters is split by hand, without `new URL`
+   * (about 1 µs a request, server-532); any other goes through `new URL`. Call it after `check`.
+   * @param target - The request target as it came (`req.url`).
+   */
+  split(target: string): TargetParts;
 }
 
 class RequestTargetImpl implements RequestTarget {
@@ -34,6 +55,22 @@ class RequestTargetImpl implements RequestTarget {
     if (path.includes('\\') || path.includes('//') || DOT_SEGMENT.test(path)) {
       throw new InvalidPathError();
     }
+  }
+
+  split(target: string): TargetParts {
+    if (PLAIN_TARGET.test(target)) {
+      const at = target.indexOf('?');
+      if (at < 0) {
+        return { path: target, search: '' };
+      }
+      // `new URL` gives no search for a bare `?`.
+      return {
+        path: target.slice(0, at),
+        search: at === target.length - 1 ? '' : target.slice(at),
+      };
+    }
+    const url = new URL(target, 'http://localhost');
+    return { path: url.pathname, search: url.search };
   }
 
   /** The path of a target without its query; `undefined` for `*` and what is not a URL. */
