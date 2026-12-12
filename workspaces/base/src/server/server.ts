@@ -407,6 +407,12 @@ function uploadFieldsOf(
  */
 export interface HttpServer {
   /**
+   * Whether no warm-up of `SERVER_SHOULD_WARM_UP` is running (server-537): `false` from `listen`
+   * until every route is warmed up, `true` otherwise, also with the option off. The startup probe
+   * of `@leyyo/app-infra` waits for it, so no request competes with the warm-up.
+   */
+  readonly isWarm: boolean;
+  /**
    * The routes mounted so far, with their full paths: the controllers' (one per version), then
    * the added ones.
    */
@@ -510,6 +516,8 @@ class HttpServerImpl implements HttpServer {
   /** The start of the provider, while it runs or once it listens; see `listen`. */
   private _listening: Promise<void> | undefined;
   private _closing = new WeakMap<HttpServerProvider, Promise<void>>();
+  /** The running warm-up (`_warmUp`), by identity: a new one replaces it; `undefined` when none runs. */
+  private _warming: object | undefined;
   /** The versions of the controllers' routes mounted so far, eager and lazy. */
   private _versions: RouteVersion[] = [];
   /** The loads of the lazy controllers mounted from their records, by FQN; see `loadLazy`. */
@@ -524,6 +532,10 @@ class HttpServerImpl implements HttpServer {
    * `GET /orders/: v2` for a controller's; for the warning of a second route of the same shape.
    */
   private _taken = new Map<string, ConflictingRoute & { readonly target?: WarningTarget }>();
+
+  get isWarm(): boolean {
+    return this._warming === undefined;
+  }
 
   get routes(): readonly { readonly method: HttpMethod; readonly path: string }[] {
     return [
@@ -1135,6 +1147,13 @@ class HttpServerImpl implements HttpServer {
    * same failure and answers it.
    */
   private _warmUp(server: HttpServerProvider): void {
+    const warming = {};
+    this._warming = warming;
+    const done = (): void => {
+      if (this._warming === warming) {
+        this._warming = undefined;
+      }
+    };
     const plans = [
       ...new Set(
         this._versions
@@ -1145,11 +1164,13 @@ class HttpServerImpl implements HttpServer {
     let index = 0;
     const next = (): void => {
       if (this._provider !== server || this._closing.has(server)) {
+        done();
         return;
       }
       const plan = plans[index];
       index++;
       if (plan === undefined) {
+        done();
         log.debug('routes warmed up', { routes: plans.length });
         return;
       }
@@ -1245,6 +1266,7 @@ class HttpServerImpl implements HttpServer {
     this._provider = undefined;
     this._listening = undefined;
     this._closing = new WeakMap();
+    this._warming = undefined;
     this._versions = [];
     this._lazyLoads = new Map();
     this._router = new HttpRouter();

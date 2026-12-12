@@ -3520,8 +3520,12 @@ describe('warming the routes up (server-537)', () => {
     config.load({ sources: [testTool.source({ SERVER_SHOULD_WARM_UP: 'true' }, 'env')] });
     const warm = warmController();
     const memory = memoryServer([warm.cls]);
+    assert.equal(httpServer.isWarm, true);
     await httpServer.listen();
+    // Warming from listen until every route is made: the startup probe of app-infra waits.
+    assert.equal(httpServer.isWarm, false);
     await testTool.settle(20);
+    assert.equal(httpServer.isWarm, true);
     assert.equal(warm.made(), 1);
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/warm' });
     assert.equal(reply.status, 200);
@@ -3532,6 +3536,7 @@ describe('warming the routes up (server-537)', () => {
     const warm = warmController();
     const memory = memoryServer([warm.cls]);
     await httpServer.listen();
+    assert.equal(httpServer.isWarm, true);
     await testTool.settle(20);
     assert.equal(warm.made(), 0);
     await memory.inject({ method: 'GET', path: '/orders-api/warm' });

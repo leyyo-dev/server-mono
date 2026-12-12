@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.109 (2026-12-12)
+
+server: httpServer.isWarm while SERVER_SHOULD_WARM_UP runs (server-537)
+
 ## 2.0.108 (2026-12-12)
 
 server: warm-up immediates not unref'd, so routes warm without waiting for a timer

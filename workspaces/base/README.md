@@ -998,7 +998,8 @@ the server listens, one route per turn of the event loop (`HandlerPlan.warm` of 
 the first calls find them made, as NestJS makes its providers at bootstrap (server-537). It is off
 by default: a function platform, whose first request is the one that wakes it, would wait for it.
 A route that fails to warm up is left for its first call; the routes of a `@Lazy()` controller not
-loaded yet are left alone.
+loaded yet are left alone. `httpServer.isWarm` is `false` while it runs; the startup probe of
+`@leyyo/app-infra` answers 503 until it is done, so on Kubernetes no request competes with it.
 
 Signed links to the application's own routes, like Laravel's `signedRoute` and
 `temporarySignedRoute` (an unsubscribe, an e-mail verification, a password reset link), work
