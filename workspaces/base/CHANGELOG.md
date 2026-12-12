@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.108 (2026-12-12)
+
+server: warm-up immediates not unref'd, so routes warm without waiting for a timer
+
 ## 2.0.107 (2026-12-12)
 
 server: SERVER_SHOULD_WARM_UP makes the controllers after listen (server-537)

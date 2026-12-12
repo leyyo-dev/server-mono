@@ -1158,9 +1158,11 @@ class HttpServerImpl implements HttpServer {
       } catch {
         // Left for the first call of the route: it fails there the same way, with its answer.
       }
-      setImmediate(next).unref();
+      // Not unref'd: an unref'd immediate lets the loop sleep in its poll phase until a timer
+      // fires, so each route would wait for one (the loop watch's 100 ms).
+      setImmediate(next);
     };
-    setImmediate(next).unref();
+    setImmediate(next);
   }
 
   dispatch(
