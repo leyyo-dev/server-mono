@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.106 (2026-12-12)
+
+server: the router splits each route path once (server-533)
+
 ## 2.0.105 (2026-12-11)
 
 server: the partial-param check reads route.partialParams of common-http 2.0.74 (common-1289)

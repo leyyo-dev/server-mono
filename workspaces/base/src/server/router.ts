@@ -10,6 +10,8 @@ export interface RouteMatch {
 interface CompiledRoute {
   readonly route: HttpProviderRoute;
   readonly pattern: RegExp;
+  /** Per part of the path, whether it is a `:param`, for the order of `compareRoutePaths`. */
+  readonly shape: readonly boolean[];
   readonly names: readonly string[];
 }
 
@@ -74,13 +76,22 @@ class RecentCache<V> {
  * @returns A negative number when `a` comes first, a positive one when `b` does, else 0.
  */
 export function compareRoutePaths(a: string, b: string): number {
-  const left = a.split('/').filter((part) => part !== '');
-  const right = b.split('/').filter((part) => part !== '');
+  return compareShapes(shapeOf(a), shapeOf(b));
+}
+
+/** Per part of a route path, whether it is a `:param`; empty parts (a trailing slash) are left out. */
+function shapeOf(path: string): boolean[] {
+  return path
+    .split('/')
+    .filter((part) => part !== '')
+    .map((part) => part.startsWith(':'));
+}
+
+/** `compareRoutePaths` on the shapes of two paths, so a router splits each path once. */
+function compareShapes(left: readonly boolean[], right: readonly boolean[]): number {
   const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index++) {
-    const order =
-      Number(left[index]?.startsWith(':') === true) -
-      Number(right[index]?.startsWith(':') === true);
+    const order = Number(left[index] === true) - Number(right[index] === true);
     if (order !== 0) {
       return order;
     }
@@ -126,18 +137,24 @@ export class HttpRouter {
     this._hasCaseInsensitive ||= flags !== '';
     // At its place by a binary search, after the routes it ties with: the order a stable sort
     // gave, without sorting every route again on each add (server-533: start grew per route).
+    const shape = shapeOf(route.path);
     let low = 0;
     let high = this._routes.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
       const at = this._routes[middle];
-      if (at !== undefined && compareRoutePaths(at.route.path, route.path) <= 0) {
+      if (at !== undefined && compareShapes(at.shape, shape) <= 0) {
         low = middle + 1;
       } else {
         high = middle;
       }
     }
-    this._routes.splice(low, 0, { route, pattern: new RegExp(`^${source}/?$`, flags), names });
+    this._routes.splice(low, 0, {
+      route,
+      pattern: new RegExp(`^${source}/?$`, flags),
+      names,
+      shape,
+    });
     this._matches.clear();
   }
 
