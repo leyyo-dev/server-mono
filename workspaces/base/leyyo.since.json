@@ -18,6 +18,7 @@
   "leyyo.http.ServerConfig.shouldCloseUnsecuredRoutes": "2.0.0",
   "leyyo.http.ServerConfig.shouldLogAccess": "2.0.0",
   "leyyo.http.ServerConfig.shouldLogAccess#HTTP_SHOULD_LOG_ACCESS": "2.0.0",
+  "leyyo.http.ServerConfig.shouldWarmUp": "2.0.0",
   "leyyo.http.ServerConfig.streamWriteStallMs": "2.0.0",
   "leyyo.http.ServerConfig.uploadTempDir": "2.0.0",
   "leyyo.http.SignedLinkMemoryConfig": "2.0.0",

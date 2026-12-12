@@ -1113,6 +1113,9 @@ class HttpServerImpl implements HttpServer {
           routes: this._versions.length,
         });
         loopWatch.start(config.isLoaded ? config.get(ServerConfig).loopHoldWarnMs : 1000);
+        if (config.isLoaded && config.get(ServerConfig).shouldWarmUp) {
+          this._warmUp(server);
+        }
       },
       (e: unknown) => {
         if (this._listening === listening) {
@@ -1123,6 +1126,41 @@ class HttpServerImpl implements HttpServer {
     );
     this._listening = listening;
     return listening;
+  }
+
+  /**
+   * Makes what the first call of each mounted route would make (`HandlerPlan.warm`), one route per
+   * turn of the event loop, after `listen` (`SERVER_SHOULD_WARM_UP`, server-537). Stops when the
+   * server closes or is replaced; a route that fails is left for its first call, which meets the
+   * same failure and answers it.
+   */
+  private _warmUp(server: HttpServerProvider): void {
+    const plans = [
+      ...new Set(
+        this._versions
+          .map((v) => v.mounted?.plan)
+          .filter((p): p is MountedRoute['plan'] => p !== undefined),
+      ),
+    ];
+    let index = 0;
+    const next = (): void => {
+      if (this._provider !== server || this._closing.has(server)) {
+        return;
+      }
+      const plan = plans[index];
+      index++;
+      if (plan === undefined) {
+        log.debug('routes warmed up', { routes: plans.length });
+        return;
+      }
+      try {
+        plan.warm();
+      } catch {
+        // Left for the first call of the route: it fails there the same way, with its answer.
+      }
+      setImmediate(next).unref();
+    };
+    setImmediate(next).unref();
   }
 
   dispatch(

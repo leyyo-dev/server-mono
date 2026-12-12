@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.107 (2026-12-12)
+
+server: SERVER_SHOULD_WARM_UP makes the controllers after listen (server-537)
+
 ## 2.0.106 (2026-12-12)
 
 server: the router splits each route path once (server-533)

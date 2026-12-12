@@ -3496,3 +3496,45 @@ describe('the write of an input', () => {
     testMatch.same(writes, ['RideDto create', 'RideDto change']);
   });
 });
+
+/** A controller that counts the instances made of it. */
+function warmController(): { cls: new () => object; made: () => number } {
+  let made = 0;
+  @Controller({ path: '/warm' })
+  class WarmController {
+    constructor() {
+      made++;
+    }
+    @Get()
+    @NoInput()
+    @Output('string')
+    read(): string {
+      return 'warm';
+    }
+  }
+  return { cls: WarmController, made: () => made };
+}
+
+describe('warming the routes up (server-537)', () => {
+  test('[server-t586] SERVER_SHOULD_WARM_UP makes the controllers after listen, before a call', async () => {
+    config.load({ sources: [testTool.source({ SERVER_SHOULD_WARM_UP: 'true' }, 'env')] });
+    const warm = warmController();
+    const memory = memoryServer([warm.cls]);
+    await httpServer.listen();
+    await testTool.settle(20);
+    assert.equal(warm.made(), 1);
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/warm' });
+    assert.equal(reply.status, 200);
+    assert.equal(warm.made(), 1);
+  });
+
+  test('[server-t587] without SERVER_SHOULD_WARM_UP the first call makes the controller', async () => {
+    const warm = warmController();
+    const memory = memoryServer([warm.cls]);
+    await httpServer.listen();
+    await testTool.settle(20);
+    assert.equal(warm.made(), 0);
+    await memory.inject({ method: 'GET', path: '/orders-api/warm' });
+    assert.equal(warm.made(), 1);
+  });
+});

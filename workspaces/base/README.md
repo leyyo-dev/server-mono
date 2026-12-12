@@ -981,7 +981,7 @@ kinds; none by default). The trace context (`traceparent`) is read either way, s
 link.
 
 The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
-`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`), and the maintenance switch has `MaintenanceConfig`
+`SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`, `SERVER_SHOULD_WARM_UP`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
@@ -991,6 +991,14 @@ process `SERVER_LOOP_HOLD_WARN_MS` (1 second by default; `0` turns the watch off
 warning `the event loop was held` is logged with `heldMs` and the routes that ran since the watch
 looked before (server-t529). Every other call, health probes too, waited that long; the routes
 point at the work to profile (`node --cpu-prof`) and move off the loop.
+
+A controller and what it injects are made at the first call of its route, and the types of a
+handler's record in `types.json` are read then too. `SERVER_SHOULD_WARM_UP=true` makes them once
+the server listens, one route per turn of the event loop (`HandlerPlan.warm` of `@leyyo/core`), so
+the first calls find them made, as NestJS makes its providers at bootstrap (server-537). It is off
+by default: a function platform, whose first request is the one that wakes it, would wait for it.
+A route that fails to warm up is left for its first call; the routes of a `@Lazy()` controller not
+loaded yet are left alone.
 
 Signed links to the application's own routes, like Laravel's `signedRoute` and
 `temporarySignedRoute` (an unsubscribe, an e-mail verification, a password reset link), work

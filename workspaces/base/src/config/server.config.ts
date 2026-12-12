@@ -85,6 +85,18 @@ export class ServerConfig {
   @Field('leyyo.core.Integer')
   loopHoldWarnMs = 1000;
   /**
+   * `SERVER_SHOULD_WARM_UP`: whether the server makes, once it listens, what the first call of
+   * each loaded route would make: the controller and what it injects (a singleton), and the types
+   * of its record in `types.json` (server-537). One route per turn of the event loop, so a request
+   * that comes meanwhile waits for one route at most; a failure is left for the first call. Off by
+   * default: the start stays as fast, and the first call of a route makes them. On, a service that
+   * serves long pays that work before its first calls, as NestJS makes its providers at bootstrap;
+   * a function platform, whose first request is the one that wakes it, is better off without it.
+   * The routes of a `@Lazy()` controller not loaded yet are left alone.
+   */
+  @Field('boolean')
+  shouldWarmUp = false;
+  /**
    * `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`: whether a route with neither security nor `@Public` is
    * closed in production and staging (`DEPLOY_ENV`, else `NODE_ENV`; it answers a developer error,
    * 500), on by default; `false` keeps it open there too, with the warning only
