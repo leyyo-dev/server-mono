@@ -1,3 +1,4 @@
+import { streamBodyReader } from './stream-body.ts';
 import {
   container as globalContainer,
   containerOf,
@@ -232,6 +233,8 @@ interface RouteVersion {
   readonly params: readonly string[];
   /** Where the files of its forms are kept, as the provider was told at start. */
   readonly uploadStorage: UploadStorageMode;
+  /** `@StreamBody` stands on it: its body comes as a stream (`HttpRequest.bodyStream`). */
+  readonly isBodyStreamed?: boolean;
   /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
   readonly observe: () => void;
   /** The FQN of its lazy controller; `undefined` for a controller loaded at start. */
@@ -665,6 +668,7 @@ class HttpServerImpl implements HttpServer {
             version: route.version,
             params: route.params,
             uploadStorage,
+            ...(streamBodyReader.isStreamed(cls, route.member) ? { isBodyStreamed: true } : {}),
             observe,
             fqn: undefined,
             mounted,
@@ -814,6 +818,10 @@ class HttpServerImpl implements HttpServer {
         return uploadFieldsOf(versions);
       },
       isEventStream: route.isEventStream,
+      // A body comes as a stream only when every version of the route takes it so (file-234).
+      get isBodyStreamed(): boolean {
+        return versions.every((v) => v.isBodyStreamed === true);
+      },
       ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
       ...(version.uploadStorage === 'memory' ? {} : { uploadStorage: version.uploadStorage }),
       handle: (request) => this._handle(versions, request),

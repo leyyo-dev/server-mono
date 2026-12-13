@@ -177,6 +177,12 @@ export interface HttpProviderRoute {
    */
   readonly isEventStream?: boolean;
   /**
+   * Whether the route takes a body that is no form, no JSON and no text as a stream
+   * (`@StreamBody`, `HttpRequest.bodyStream`): every version of the route asks for it. Unset:
+   * the body is read whole, as on a lazy controller not loaded yet.
+   */
+  readonly isBodyStreamed?: boolean;
+  /**
    * Whether the fixed parts of the path match in any case (`/Orders/All` finds `/orders/all`), to
    * imitate a legacy API (server-26); path parameters keep the case they came in. Unset: the
    * path matches case-sensitively, as on every provider.
@@ -654,6 +660,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       // Read only by a multipart form: the route works them out from its versions.
       get uploadFields(): ReadonlyMap<string, UploadField> | undefined {
         return route?.uploadFields;
+      },
+      // Read per request too: the versions of a route stream their body or not (file-234).
+      get isStreamed(): boolean {
+        return route?.isBodyStreamed === true;
       },
     };
   }

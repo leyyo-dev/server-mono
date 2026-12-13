@@ -236,6 +236,7 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       headers,
       body: read.body,
       ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+      ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
       files: read.files,
       signal: this.signalOf(res),
       ...(req.ip === undefined ? {} : { ip: req.ip }),

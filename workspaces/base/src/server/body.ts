@@ -20,6 +20,11 @@ export interface ReadBody {
    * covers (a webhook); `undefined` without a body and for a form.
    */
   readonly raw?: Uint8Array;
+  /**
+   * The body as it arrives, for a route that streams its body (`BodyLimits.isStreamed`): `body`
+   * and `raw` are then unset (`HttpRequest.bodyStream`).
+   */
+  readonly stream?: AsyncIterable<Uint8Array>;
 }
 
 /** A file field a route declares (`@Upload`), as the form reader checks it while it reads. */
@@ -49,6 +54,12 @@ export interface BodyLimits {
    * not loaded yet).
    */
   readonly uploadFields?: ReadonlyMap<string, UploadField> | undefined;
+  /**
+   * Whether the route takes a body that is no form, no JSON and no text as a stream
+   * (`@StreamBody`, file-234): it is handed on as it arrives, within `bodyLimitBytes`, never held
+   * whole. Unset: every body is read whole.
+   */
+  readonly isStreamed?: boolean;
 }
 
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
@@ -165,6 +176,47 @@ async function readBytes(
     throw new BodyTooLargeError({ limitBytes });
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * The bytes of a streamed body as they arrive (`BodyLimits.isStreamed`), within `limitBytes`:
+ * past it `BodyTooLargeError`, the rest drained as a refused body is. A Node request is read
+ * without destroying it when the reader stops early: `node:http` drops the rest after the answer.
+ * A client that goes or a request that is cut fails the stream where it stopped; the bytes before
+ * it were handed on.
+ * @throws {BodyTooLargeError} 413.
+ * @yields {Uint8Array} The pieces of the body, in order.
+ */
+async function* streamBytes(source: BodySource, limitBytes: number): AsyncGenerator<Uint8Array> {
+  if (source instanceof Uint8Array) {
+    if (source.length > limitBytes) {
+      throw new BodyTooLargeError({ limitBytes });
+    }
+    if (source.length > 0) {
+      yield source;
+    }
+    return;
+  }
+  const isRequest = source instanceof Readable;
+  const chunksOf = isRequest ? source.iterator({ destroyOnReturn: false }) : source;
+  let size = 0;
+  let isOver = false;
+  for await (const chunk of chunksOf) {
+    const bytes = chunk as Uint8Array;
+    size += bytes.length;
+    if (size > limitBytes) {
+      isOver = true;
+      break;
+    }
+    yield bytes;
+  }
+  if (isOver) {
+    if (isRequest) {
+      // After the loop: leaving it pauses the request, which a resume inside would not undo.
+      drain(source, true, () => undefined);
+    }
+    throw new BodyTooLargeError({ limitBytes });
+  }
 }
 
 /**
@@ -575,6 +627,9 @@ export async function readBody(
   }
   if (isWithoutBody(source, headers)) {
     return NO_BODY;
+  }
+  if (limits.isStreamed === true && !isTextType(type)) {
+    return { body: undefined, files: {}, stream: streamBytes(source, limits.bodyLimitBytes) };
   }
   // The bytes of a cut tus chunk are kept, as tus servers do: the client resumes after them.
   const bytes = await readBytes(

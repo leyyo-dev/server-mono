@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.110 (2026-12-13)
+
+Add @StreamBody: a raw body read as it arrives (HttpRequest.bodyStream)
+
 ## 2.0.109 (2026-12-12)
 
 server: httpServer.isWarm while SERVER_SHOULD_WARM_UP runs (server-537)

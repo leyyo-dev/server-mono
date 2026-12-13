@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-13)
+
+Add @StreamBody: a raw body read as it arrives (HttpRequest.bodyStream)
+
 ## 2.0.27 (2026-12-11)
 
 server: a plain request target is split without new URL (requestTarget.split, server-532)

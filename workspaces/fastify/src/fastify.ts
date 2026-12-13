@@ -232,6 +232,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
           headers,
           body: read.body,
           ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+          ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
           files: read.files,
           ip: req.ip,
           // The socket's, never `req.ip`: Fastify's `trustProxy` takes that from X-Forwarded-For.

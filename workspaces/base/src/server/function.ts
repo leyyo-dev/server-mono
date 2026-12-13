@@ -198,6 +198,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       ...rest,
       body: read.body,
       ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+      ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
       files: read.files,
     };
   }

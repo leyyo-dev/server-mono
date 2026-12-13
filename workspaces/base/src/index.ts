@@ -57,6 +57,7 @@ export {
   type UploadStorageMode,
 } from './server/upload-files.ts';
 export { uploadContent, type UploadContent } from './server/upload-content.ts';
+export { StreamBody } from './server/stream-body.ts';
 export {
   httpBodyWriters,
   type HttpBodyWriter,

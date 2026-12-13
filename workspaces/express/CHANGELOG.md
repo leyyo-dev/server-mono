@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-13)
+
+Add @StreamBody: a raw body read as it arrives (HttpRequest.bodyStream)
+
 ## 2.0.25 (2026-12-07)
 
 Close the listener when a later start step fails; bound close while a listen is pending

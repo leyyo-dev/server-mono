@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-13)
+
+Add @StreamBody: a raw body read as it arrives (HttpRequest.bodyStream)
+
 ## 2.0.27 (2026-12-10)
 
 server-fastify: peer @leyyo/server ^2.0.79 for logStreamFailure

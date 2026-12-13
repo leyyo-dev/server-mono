@@ -316,6 +316,16 @@ event, so its files are written to their storage when the call starts. A server 
 edge runtime, `canWriteTempFiles: false`) refuses temp storage at mount for every route that takes
 files (`leyyo.http.upload-storage-unsupported`). A route a package adds keeps its files in memory
 unless it sets `uploadStorage` on its route, and then removes them itself (`uploadFiles.release`).
+
+A large body that is no form, no JSON and no text (a file sent as the body, a tus chunk) can come to
+its route as a stream instead of whole: `@StreamBody()` on a controller or a route hands it on as
+`HttpRequest.bodyStream`, as it arrives, within `bodyLimitBytes` (past it `BodyTooLargeError`, 413),
+and leaves `body` and `rawBody` unset; a client that goes or a request that is cut fails the stream
+after the bytes that arrived (server-t588, server-t589). JSON, forms and text on the same route are
+read whole as anywhere. What the handler leaves unread is dropped after the answer. A route with
+several versions streams only when every version asks for it, and a lazy controller not loaded
+yet, the memory server and the function platforms' whole events hand the body whole (`body` as
+bytes); a handler reads `bodyStream` when it is there and `rawBody` otherwise.
 `@Cookie('SessionId')` reads a field
 from the `Cookie` header; a handler sets cookies with
 `ctx.find(HTTP_RESPONSE)?.setCookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 3600 })`,

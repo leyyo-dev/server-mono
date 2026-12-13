@@ -186,6 +186,7 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
         headers,
         body: read.body,
         ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+        ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
         files: read.files,
         signal: this.signalOf(res),
         ...(req.socket.remoteAddress === undefined
