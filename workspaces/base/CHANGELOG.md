@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.113 (2026-12-14)
+
+Cut per-call work of the server: version 1 without mediaVersion.pick, route label and deprecation kept at mount, stream closures only for streams
+
 ## 2.0.112 (2026-12-14)
 
 Read the server's port from SERVER_PORT or PORT (ServerConfig) when .http() gives none

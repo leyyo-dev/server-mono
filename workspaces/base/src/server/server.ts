@@ -172,6 +172,13 @@ export const Controller = controllerDef.factory((options?: ControllerOptions) =>
   controllerDef.decorate(options),
 );
 
+/** The headers of a route's deprecation, or `undefined` when there are none. */
+function deprecationOf(
+  headers: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> | undefined {
+  return Object.keys(headers).length === 0 ? undefined : headers;
+}
+
 /** The shape of a route, its path parameters unnamed: `GET /orders/:` for `/orders/:orderId`. */
 function shapeOf(method: HttpMethod, path: string): string {
   return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
@@ -213,9 +220,12 @@ interface MountedRoute {
   readonly uploadStorage: UploadStorageMode;
   /**
    * The headers of its deprecation, sent with every answer, errors included
-   * (`routeDeprecation.headersOf`); empty when it is not deprecated or has no days.
+   * (`routeDeprecation.headersOf`); `undefined` when it is not deprecated or has no days, so an
+   * answer asks no `Object.keys` (common-1892).
    */
-  readonly deprecation: Readonly<Record<string, string>>;
+  readonly deprecation: Readonly<Record<string, string>> | undefined;
+  /** `METHOD /full/path`, the name of the route in the watch of the event loop (`loopWatch`). */
+  readonly label: string;
 }
 
 /**
@@ -1339,7 +1349,8 @@ class HttpServerImpl implements HttpServer {
       owner: cls,
       observe,
       closed,
-      deprecation: routeDeprecation.headersOf(cls, route.member),
+      deprecation: deprecationOf(routeDeprecation.headersOf(cls, route.member)),
+      label: `${route.method} ${fullPath}`,
     };
   }
 
@@ -1448,17 +1459,27 @@ class HttpServerImpl implements HttpServer {
     const [first] = versions;
     let picked = first;
     let refused: BaseError | undefined;
-    try {
-      const version = mediaVersion.pick({
-        method: first.method,
-        path: first.fullPath,
-        versions: versions.map((v) => v.version),
-        accept: request.headers['accept'],
-        contentType: request.headers['content-type'],
-      });
-      picked = versions.find((v) => v.version === version) ?? first;
-    } catch (e) {
-      refused = BaseError.cast(e);
+    const accept = request.headers['accept'];
+    const contentType = request.headers['content-type'];
+    // Headers without parameters name no version: version 1 when the route has it, without the
+    // choice of `mediaVersion.pick` and its arrays (its own first check; common-1892).
+    if (
+      first.version !== 1 ||
+      accept?.includes(';') === true ||
+      contentType?.includes(';') === true
+    ) {
+      try {
+        const version = mediaVersion.pick({
+          method: first.method,
+          path: first.fullPath,
+          versions: versions.map((v) => v.version),
+          accept,
+          contentType,
+        });
+        picked = versions.find((v) => v.version === version) ?? first;
+      } catch (e) {
+        refused = BaseError.cast(e);
+      }
     }
     picked.observe();
     // A mounted route goes on at once: no `await` of a load that already happened (server-532).
@@ -1483,7 +1504,7 @@ class HttpServerImpl implements HttpServer {
       const answered = await this._answer(mounted, paramsFor(picked, first, request), refused);
       // A deprecated route says so in every answer, its errors too (RFC 9745, RFC 8594).
       reply =
-        Object.keys(mounted.deprecation).length === 0
+        mounted.deprecation === undefined
           ? answered
           : {
               ...answered,
@@ -1699,7 +1720,7 @@ class HttpServerImpl implements HttpServer {
         { request, filters: mounted.filters },
       );
     }
-    return Object.keys(mounted.deprecation).length === 0
+    return mounted.deprecation === undefined
       ? answered
       : { ...answered, headers: routeDeprecation.add(answered.headers, mounted.deprecation) };
   }
@@ -1746,15 +1767,17 @@ class HttpServerImpl implements HttpServer {
     }
   }
 
-  /** The answer of the route's call; `refused` fails it before the input is read (a version). */
-  /** Answers a call of a route, marked as running for the watch of the event loop (server-526). */
+  /**
+   * Answers a call of a route, marked as running for the watch of the event loop (server-526);
+   * `refused` fails it before the input is read (a version).
+   */
   private async _answer(
     mounted: MountedRoute,
     request: HttpRequest,
     refused?: BaseError,
     settings: AnswerSettings = this._settingsOf(),
   ): Promise<HttpReply> {
-    const done = loopWatch.enter(`${mounted.route.method} ${mounted.fullPath}`);
+    const done = loopWatch.enter(mounted.label);
     try {
       return await this._answerRoute(mounted, request, refused, settings);
     } finally {
@@ -1814,13 +1837,9 @@ class HttpServerImpl implements HttpServer {
     // An object, not a `let`: the callback of `invoke` sets it, which narrowing does not see.
     const call = { isIn: false };
     const inCall = (thrown: unknown): HttpReply => inScope(() => answerError(thrown));
-    // The error event of an SSE stream, through the filters of the route, in the call's context.
-    const streamError = (thrown: unknown): unknown =>
-      inScope(
-        () => errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
-      );
-    // Runs a piece of work of the answer's stream (its failure log) in the call's context.
-    const runInCall = (work: () => void): void => {
+    // Runs a piece of work of the answer's stream (its failure log) in the call's context; made
+    // only for a stream (common-1892).
+    const runInCall = (): ((work: () => void) => void) => (work) => {
       inScope(work);
     };
     // The writer runs in the call's context too: its helpers read the language and the fields.
@@ -1908,7 +1927,14 @@ class HttpServerImpl implements HttpServer {
     }
     // A success answer says the locale of the call, unless the handler said another one; a cache
     // keeps an answer per language then (`Vary: Accept-Language`).
-    const isLanguageSet = Object.keys(headers).some((n) => n.toLowerCase() === 'content-language');
+    let isLanguageSet = false;
+    // Without the array of `Object.keys` (common-1892).
+    for (const name in headers) {
+      if (name.length === 16 && name.toLowerCase() === 'content-language') {
+        isLanguageSet = true;
+        break;
+      }
+    }
     // What the call left in its context, read in one run once it has run (server-532): the
     // locale a middleware set (`callLanguage.set`) and the `return` preference of `Prefer`.
     const after = call.isIn ? inScope(callAfter) : NO_CALL_AFTER;
@@ -1964,7 +1990,10 @@ class HttpServerImpl implements HttpServer {
     ) {
       // A handler with its own media type (a file, a zip, an export) answers its chunks as they
       // come, with its status (200, 206) and headers (Content-Length, Content-Range, ETag).
-      const stream = { ...byteStream(result.stream, contentType, mounted.route.member), runInCall };
+      const stream = {
+        ...byteStream(result.stream, contentType, mounted.route.member),
+        runInCall: runInCall(),
+      };
       // A HEAD request (answered by this GET route) never reads the chunks: the provider stops
       // the stream and sends the head alone (`withoutStream`, `pipeStream`).
       const success = status ?? mounted.route.status ?? 200;
@@ -1976,14 +2005,19 @@ class HttpServerImpl implements HttpServer {
         // An @EventStream route always answers SSE, whatever the client accepts.
         eventStream === undefined ? streamFormatOf(request.headers['accept'], contentType) : 'sse',
         eventStream,
-        streamError,
+        // The error event of an SSE stream, through the filters of the route, in the call's context.
+        (thrown: unknown): unknown =>
+          inScope(
+            () =>
+              errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
+          ),
       );
       const stream = {
         ...encoded,
         contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
         ...(eventStream?.source === 'push' ? { isPush: true as const } : {}),
-        route: `${mounted.route.method} ${mounted.fullPath}`,
-        runInCall,
+        route: mounted.label,
+        runInCall: runInCall(),
       };
       const streamHeaders =
         stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...answerHeaders } : answerHeaders;
