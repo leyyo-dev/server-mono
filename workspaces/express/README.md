@@ -23,6 +23,7 @@
 🟩 express
 🟩 provider
 🟩 stable
+🟩 node-only
 
 🟦 typescript
 
@@ -30,6 +31,8 @@
 🟥 x-mr-child
 
 Stability: stable — follows semantic versioning from 1.0.
+
+Runtime: Node.js only (express).
 
 # @leyyo/server-express
 

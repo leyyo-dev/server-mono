@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-fastify",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "The Fastify server of the Leyyo platform: Fastify serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -8,6 +8,7 @@
     "fastify",
     "provider",
     "stable",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"

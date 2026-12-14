@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.15 (2026-12-14)
+
+Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)
+
 ## 2.0.14 (2026-12-11)
 
 server-testing: the echo routes of the input suite take no input, so the pipeline's prototype-key check of core 2.0.209 never hides what a provider read

@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/server-testing",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "description": "The shared tests of the server packages of the Leyyo platform, on Vitest (guardSuite, inputSuite, serverSuite, signedLinkStoreSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
     "server",
     "testing",
     "stable",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"
