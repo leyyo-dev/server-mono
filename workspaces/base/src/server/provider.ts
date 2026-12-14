@@ -227,7 +227,7 @@ export interface HttpAddress {
 
 /** Leyyo options of every HTTP server (`.http(...)`). */
 export interface HttpServerOptions {
-  /** 8040 by default; 0 picks a free port. */
+  /** `SERVER_PORT`, else `PORT` (`ServerConfig`), else 8040; 0 picks a free port. */
   readonly port?: number;
   /** `0.0.0.0` by default. */
   readonly host?: string;
@@ -389,7 +389,20 @@ const CONTEXT_PATH = /^[a-z0-9]+(-[a-z0-9]+)*$/;
  */
 export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly area = 'http-server';
-  readonly port: number;
+  /** The port of `.http({ port })`; unset, `SERVER_PORT` or `PORT` of `ServerConfig` is read. */
+  private readonly _port: number | undefined;
+
+  /**
+   * The port the server listens on: `.http({ port })`, else `SERVER_PORT` or `PORT`
+   * (`ServerConfig`), else 8040. Read when it starts, so a setup made before the config loads
+   * takes the config's port too.
+   */
+  get port(): number {
+    if (this._port !== undefined) {
+      return this._port;
+    }
+    return config.isLoaded ? config.get(ServerConfig).port : 8040;
+  }
   readonly host: string;
   /** `''` or `/name`. */
   readonly contextPath: string;
@@ -456,7 +469,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
         },
       );
     }
-    this.port = options.port ?? 8040;
+    this._port = options.port;
     this.host = options.host ?? '0.0.0.0';
     this.contextPath = contextPath === false ? '' : `/${contextPath}`;
     this.bodyLimitBytes = options.bodyLimitBytes ?? 1_048_576;

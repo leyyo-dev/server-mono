@@ -1,4 +1,4 @@
-import { Alias, Config, Field } from '@leyyo/core';
+import { Alias, Config, Field, Port } from '@leyyo/core';
 
 /** The longest timer Node.js runs as given (2^31 - 1 ms); a longer one fires after 1 ms. */
 export const MAX_TIMER_MS = 2_147_483_647;
@@ -22,6 +22,15 @@ export const MAX_TIMER_MS = 2_147_483_647;
   },
 })
 export class ServerConfig {
+  /**
+   * `SERVER_PORT`, else `PORT` (the key Kubernetes, Cloud Run and most platforms set): the port
+   * the server listens on, 1 to 65535; 8040 by default. `.http({ port })` of the setup wins over
+   * it (0 there picks a free port).
+   */
+  @Field('leyyo.core.Integer')
+  @Port()
+  @Alias('PORT')
+  port = 8040;
   /**
    * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server trusts its network, so it takes the context
    * fields of the incoming W3C `baggage` header of every caller, token or not

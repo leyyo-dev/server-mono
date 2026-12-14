@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.112 (2026-12-14)
+
+Read the server's port from SERVER_PORT or PORT (ServerConfig) when .http() gives none
+
 ## 2.0.111 (2026-12-14)
 
 Share the listeners of node:http answers; arm the stall timer only with bytes buffered (common-1892)

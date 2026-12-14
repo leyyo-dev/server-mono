@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-14)
+
+Read the server's port from SERVER_PORT or PORT (ServerConfig) when .http() gives none
+
 ## 2.0.31 (2026-12-10)
 
 server: slow-client limits (timeout check, leyyo 408, maxConnections, whole-answer stall, SSE stall), stream logs in the call's context, bytes answers, loop-hold watch, upload content check, cut tus chunks kept, router insert

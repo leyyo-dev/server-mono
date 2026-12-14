@@ -990,11 +990,15 @@ token or not; without one `PROPAGATION_TRUSTED_KINDS` of `@leyyo/core` decides (
 kinds; none by default). The trace context (`traceparent`) is read either way, so traces still
 link.
 
-The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_IS_BAGGAGE_TRUSTED`,
+The server's own keys share one section, `ServerConfig` (`SERVER_*`: `SERVER_PORT`, `SERVER_IS_BAGGAGE_TRUSTED`,
 `SERVER_SHOULD_LOG_ACCESS`, `SERVER_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_WRITE_STALL_MS`, `SERVER_EVENT_STREAM_MAX_QUEUED_BYTES`, `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES`, `SERVER_UPLOAD_TEMP_DIR`, `SERVER_LOOP_HOLD_WARN_MS`, `SERVER_SHOULD_WARM_UP`), and the maintenance switch has `MaintenanceConfig`
 (`SERVER_MAINTENANCE_*`). The older keys `HTTP_SHOULD_LOG_ACCESS` and
 `HTTP_MAINTENANCE_CAN_SWITCH_FROM_HUB` are still read when the new ones are not set, and the
 older names `BaggageConfig` and `AccessLogConfig` stand for `ServerConfig`.
+
+The port is `.http({ port })` of the setup, else `SERVER_PORT`, else `PORT` (the key Kubernetes,
+Cloud Run and most platforms set), else 8040; it is read when the server starts, so an
+application needs no config class of its own for it (server-t594, server-t595).
 
 While the server listens it watches the event loop: when one synchronous piece of work held the
 process `SERVER_LOOP_HOLD_WARN_MS` (1 second by default; `0` turns the watch off) or longer, a
