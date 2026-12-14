@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.114 (2026-12-14)
+
+Name the external standards the code follows with @see tags (common-155)
+
 ## 2.0.113 (2026-12-14)
 
 Cut per-call work of the server: version 1 without mediaVersion.pick, route label and deprecation kept at mount, stream closures only for streams

@@ -30,7 +30,10 @@ const DEFAULT_METHODS: readonly string[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELE
 const first = (value: string | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' ? value : value?.[0];
 
-/** Answers preflights and writes the CORS headers of answers, by the options of the server. */
+/**
+ * Answers preflights and writes the CORS headers of answers, by the options of the server.
+ * @see Fetch Standard (CORS)
+ */
 export class CorsPolicy {
   private readonly _options: CorsOptions;
 

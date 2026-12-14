@@ -254,6 +254,7 @@ function drain(input: Readable, isRequest: boolean, done: () => void): void {
 /**
  * Whether a media type is text: JSON, forms, XML, `text/*`, or none given. gRPC and gRPC-Web
  * (`application/grpc-web+json` too) are framed bytes, never text.
+ * @see gRPC-Web
  */
 function isTextType(type: string): boolean {
   if (type.startsWith('application/grpc')) {

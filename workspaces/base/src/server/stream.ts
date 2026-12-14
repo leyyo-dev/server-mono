@@ -229,6 +229,7 @@ async function* bytesOf(
  * The items of a handler's stream, encoded in a format, with its media type; an SSE stream with
  * the options of `@EventStream` (ids, the event name, `retry:`) and a keep-alive comment after
  * `keepAliveMs` without an event (15 seconds by default).
+ * @see HTML Living Standard (Server-Sent Events)
  */
 export function encodeStream(
   items: AsyncIterable<unknown>,
