@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.115 (2026-12-14)
+
+Prove end to end what only unit tests covered (common-1392)
+
 ## 2.0.114 (2026-12-14)
 
 Name the external standards the code follows with @see tags (common-155)
