@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",

@@ -71,6 +71,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _clientErrors = new WeakSet<Server>();
   /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
   private readonly _answers = new Set<ServerResponse>();
+  /** The stall timers of the answers whose bytes wait in their socket (`_armStall`). */
+  private readonly _stalls = new Map<ServerResponse, ReturnType<typeof setTimeout>>();
   /** Whether `drain` runs: an answer then closes its keep-alive connection. */
   private _isDraining = false;
 
@@ -437,21 +439,41 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       return;
     }
     this._answered.add(server);
+    // One set of listeners per server, shared by all of its answers: no closure and no `once`
+    // wrapper per answer (common-1892). An answer emits each of these events once.
+    const onFinish = (response: ServerResponse): void => {
+      this._disarmStall(response);
+      if (this._isDraining) {
+        server.closeIdleConnections();
+      }
+    };
+    const onClose = (response: ServerResponse): void => {
+      this._answers.delete(response);
+      this._disarmStall(response);
+    };
+    const onPrefinish = (response: ServerResponse): void => {
+      this._armStall(response);
+    };
+    function finished(this: ServerResponse): void {
+      onFinish(this);
+    }
+    function gone(this: ServerResponse): void {
+      onClose(this);
+    }
+    function ended(this: ServerResponse): void {
+      onPrefinish(this);
+    }
     // Before the framework's listener, so the header is set before any answer starts.
     server.prependListener('request', (_request: IncomingMessage, response: ServerResponse) => {
       if (this._isDraining) {
         response.setHeader('Connection', 'close');
       }
       this._answers.add(response);
-      response.once('finish', () => {
-        if (this._isDraining) {
-          server.closeIdleConnections();
-        }
-      });
-      response.once('close', () => {
-        this._answers.delete(response);
-      });
-      this._guardWholeStall(response);
+      response.on('finish', finished);
+      response.on('close', gone);
+      if (this.streamWriteStallMs > 0) {
+        response.on('prefinish', ended);
+      }
     });
   }
 
@@ -459,43 +481,43 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    * Bounds an answer that is written in full but not taken by its client (server-539): from the
    * moment the answer ended (`'prefinish'`) until its last byte left (`'finish'`), at most
    * `streamWriteStallMs`; past it the socket is destroyed and one warning is logged. A stream is
-   * bounded while it runs by `guardStall`; this covers what is left of it after its end too.
+   * bounded while it runs by `guardStall`; this covers what is left of it after its end too. An
+   * answer whose bytes all went to the socket at its end has nothing left to hold: no timer
+   * (common-1892; a timer per answer before).
    */
-  private _guardWholeStall(response: ServerResponse): void {
-    const stallMs = this.streamWriteStallMs;
-    if (stallMs <= 0) {
+  private _armStall(response: ServerResponse): void {
+    const socket = response.socket;
+    if (response.writableFinished || socket === null || socket.writableLength === 0) {
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const disarm = (): void => {
-      clearTimeout(timer);
-      timer = undefined;
-    };
-    response.once('prefinish', () => {
-      if (response.writableFinished) {
+    const stallMs = this.streamWriteStallMs;
+    const timer = setTimeout(() => {
+      this._stalls.delete(response);
+      if (response.writableFinished || response.socket === null || response.socket.destroyed) {
         return;
       }
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (response.writableFinished || response.socket === null || response.socket.destroyed) {
-          return;
-        }
-        const socket = response.socket;
-        this._inCallOf(response)(() => {
-          log.warn('an answer was cut, its client read nothing', {
-            provider: this.label,
-            streamWriteStallMs: stallMs,
-            status: response.statusCode,
-            bufferedBytes: socket.writableLength,
-          });
+      const held = response.socket;
+      this._inCallOf(response)(() => {
+        log.warn('an answer was cut, its client read nothing', {
+          provider: this.label,
+          streamWriteStallMs: stallMs,
+          status: response.statusCode,
+          bufferedBytes: held.writableLength,
         });
-        socket.destroy();
-      }, stallMs);
-      timer.unref();
-    });
-    // No `close` listener: a stream answer already has ten (the pipeline's and leyyo's), and an
-    // eleventh made Node warn on every reader; a timer of a closed answer finds the socket gone.
-    response.once('finish', disarm);
+      });
+      held.destroy();
+    }, stallMs);
+    timer.unref();
+    this._stalls.set(response, timer);
+  }
+
+  /** Stops the stall timer of an answer whose last byte left. */
+  private _disarmStall(response: ServerResponse): void {
+    const timer = this._stalls.get(response);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this._stalls.delete(response);
+    }
   }
 
   /**

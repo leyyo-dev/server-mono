@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-14)
+
+Share the listeners of node:http answers; arm the stall timer only with bytes buffered (common-1892)
+
 ## 2.0.28 (2026-12-13)
 
 Add @StreamBody: a raw body read as it arrives (HttpRequest.bodyStream)
