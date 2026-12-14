@@ -49,6 +49,7 @@ import {
   type WarningTarget,
   config,
   InputConfig,
+  appGraph,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
@@ -2379,6 +2380,32 @@ function checkUploads(sources: readonly FieldSource[], request: HttpRequest): vo
 const httpServerImpl = new HttpServerImpl();
 /** The HTTP side of the process. */
 export const httpServer: HttpServer = httpServerImpl;
+
+// The routes in the application's graph (common-151): each served by its controller's node, or by
+// the entry of a lazy controller not loaded yet; an added route stands alone.
+appGraph.contribute((builder) => {
+  const served = new Set<string>();
+  for (const route of httpServerImpl.controllerRoutes) {
+    const label = `${route.method} ${route.path}`;
+    served.add(label);
+    const from = builder.node('route', label);
+    const to =
+      route.owner !== undefined
+        ? builder.keyNode(route.owner)
+        : route.fqn === undefined
+          ? undefined
+          : builder.node('entry', route.fqn);
+    if (to !== undefined) {
+      builder.edge({ from, to, kind: 'serves', member: route.member });
+    }
+  }
+  for (const route of httpServerImpl.routes) {
+    const label = `${route.method} ${route.path}`;
+    if (!served.has(label)) {
+      builder.node('route', label);
+    }
+  }
+});
 
 // The worker of an isolated controller imports this package with the class (its `@Controller`),
 // so the invoker that answers its routes is there.

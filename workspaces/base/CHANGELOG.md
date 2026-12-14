@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.116 (2026-12-14)
+
+Add the mounted routes to the application graph (common-151)
+
 ## 2.0.115 (2026-12-14)
 
 Prove end to end what only unit tests covered (common-1392)

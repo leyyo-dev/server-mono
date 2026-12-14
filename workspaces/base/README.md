@@ -741,6 +741,10 @@ export class ReportController extends ReportApi {
   controller, and a signed link names such a route by its FQN
   (`signedRoutes.url('velo.orders.ReportController.monthly', ...)`); a value import of the class
   for `[ReportController, 'monthly']` would load its file at start.
+- **In the application graph** (`appGraph.of()` of `@leyyo/core`, common-151) every mounted
+  route is a `route` node (`GET /orders-api/orders/:orderId`) with a `serves` edge to its
+  controller and the method's name; the route of a lazy controller not loaded yet points to the
+  controller's `entry` by its FQN, and a route added with `addRoute` stands alone (server-t598).
 - **At the first call** of any of its routes the class is loaded through its unit, once: calls
   that come while it loads share that load, and the other routes of the class need none. It is
   logged at `info` (`lazy controller loaded`, with `routes` and `loadMs`). Then everything that
