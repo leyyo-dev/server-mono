@@ -839,15 +839,42 @@ before any other runtime.
 
 **server-u68**
 
-## Runtimes other than Node.js (decided: not supported, 2026-11-17)
+## Runtimes other than Node.js (supported since 2026-12-03)
 
 **Situation.** Developers ask for Bun, Deno, Cloudflare Workers, Fastly or Akamai.
 
-**Where Leyyo stands.** Leyyo runs on Node.js only. The core reads the packages' assets, texts and
-`types.json` from the file system, takes config from `process.env` and keeps the context of a call
-in `AsyncLocalStorage`; edge runtimes have no file system, and some have tight memory and time
-limits. A provider is not enough: assets embedded in the bundle (a step past leyyo/common-mono
-[64]) would come first. The platform catalog lists these runtimes with this reason.
+**In NestJS.** Nest runs on Node.js; on Bun it runs through Bun's Node.js compatibility, and an
+edge runtime is not a target.
+
+**What Leyyo offers.** The providers built on a standard `Request` serve the same controllers
+where a platform hands a `Request` to a function:
+
+| Package                    | Where                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `@leyyo/server-fetch`      | Bun (`Bun.serve`), Deno (`Deno.serve`), Cloudflare Workers, Vercel and Netlify functions         |
+| `@leyyo/server-hono`       | the same through a Hono application; on Node.js on a port of its own (`/node`)                   |
+| `@leyyo/server-elysia`     | Bun, through an Elysia application; on Node.js on a port of its own (`/node`)                    |
+| `@leyyo/server-cloudflare` | Cloudflare Workers: the peer from `CF-Connecting-IP`, `CF-Ray` as the invocation id, `waitUntil` |
+
+They are tested on Node.js through their handler, on a local workerd (Miniflare: server-t478,
+server-t612) and on Bun and Deno in Docker (`SERVER_FETCH_RUNTIMES=bun,deno npm test`); the
+Elysia handler on Bun 1.4 was checked by hand (2026-12-16).
+
+**What a runtime needs.** The core and the server keep the context of a call in
+`AsyncLocalStorage` and use `node:` modules (busboy for multipart, zlib, `node:crypto`), so the
+runtime has to offer them: Bun and Deno do, Workers with `nodejs_compat` (and
+`nodejs_compat_populate_process_env` for config from the Worker's variables). A runtime without
+them (Vercel's edge runtime) cannot run Leyyo, and Fastly and Akamai are not supported for this
+reason. Static files and the packages' assets read the file system, which Workers lack: serve
+static files from the platform. What is left for the edge (portable helpers in place of `node:`
+modules, cron hosts) is leyyo/common-mono `docs/edge.md` and its todo common-217, common-218. The
+details are in the READMEs of `@leyyo/server-fetch` and `@leyyo/server-cloudflare`.
+
+**What it brings.**
+
+- One set of controllers on a server, a function platform and the edge.
+- The platform's own facts (peer, invocation id, background work) without code in the
+  controllers.
 
 **server-u69**
 
