@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.123 (2026-12-16)
+
+Providers for Koa, Hono, Elysia and Cloudflare Workers; Hono and Elysia listen on Node.js too (server-1, server-2, server-3, server-7)
+
 ## 2.0.122 (2026-12-16)
 
 Precognition: a call that only checks its input, 204 or the validation errors (rule-8, server-t605)

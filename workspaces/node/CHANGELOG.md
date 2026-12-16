@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-16)
+
+Providers for Koa, Hono, Elysia and Cloudflare Workers; Hono and Elysia listen on Node.js too (server-1, server-2, server-3, server-7)
+
 ## 2.0.33 (2026-12-16)
 
 server-node, -express, -fastify take @leyyo/server ^2.0.119 (replyInCall)

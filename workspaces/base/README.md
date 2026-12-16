@@ -402,9 +402,12 @@ also as `%2e`) is answered with 400 (`leyyo.http.InvalidPathError`), protocol up
 Express and Fastify would not, so a rule of a gateway in front could be passed around.
 
 The Node.js parts of the server are named as such (`docs/edge.md` E7 and E8 of leyyo/common-mono),
-so a fetch runtime can later take the rest: the servers on `node:http` (node, express, fastify)
-extend `NodeHttpServerProvider` of `@leyyo/server/node`, which holds their timeouts (`timeouts`,
-`applyTimeouts`), `listenOn`, `serveGuarded`, the hand-over of upgrades and `drain`; that entry
+so a fetch runtime can later take the rest: the servers on `node:http` (node, express, fastify,
+koa) extend `NodeHttpServerProvider` of `@leyyo/server/node`, which holds their timeouts
+(`timeouts`, `applyTimeouts`), `listenOn`, `serveGuarded`, the hand-over of upgrades and `drain`,
+and for a provider that routes nothing itself (node, koa) `serveRouted(router, req, res)`, which
+checks the target, answers a preflight or an unmatched request, reads the body within the route's
+limits and writes the reply (`writeReply`); that entry
 also has `pipeStream` and `guardStall` (writing a stream into a Node.js `Writable`). An upgrade of
 `addUpgrade` is a `NodeHttpUpgrade` (`handle(request, socket, head)`); `HttpUpgrade` is the union
 a fetch variant joins later. Every server keeps `requestTimeoutMs`, with which the function

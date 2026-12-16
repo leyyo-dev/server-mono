@@ -85,6 +85,15 @@ const server = Bun.serve({ port: 7200, fetch: (request) => handler(request) });
   stream breaks the answer; an SSE stream ends with its `error` event. Other answers are whole.
 - A header of several values (`Set-Cookie`) goes once per value.
 
+## Building on it
+
+`FetchServerProvider` is the base of this provider and of those built on a standard `Request`:
+`@leyyo/server-hono`, `@leyyo/server-elysia` and `@leyyo/server-cloudflare`. A subclass gives its
+own `native`, setup and handler and calls `this.fetch(request, env, context)`; the options of
+`FetchOptions` (`peerOf`, `settleMs`) go to its constructor. A platform that names its invocations
+sets `invocationIdOf` (the call's `faasCall.invocationId`) and `correlatesInvocation` (that id is
+the correlation id of a request without one), as the Workers provider does with `CF-Ray`.
+
 ## Where it runs
 
 Tested on Node.js 24 (`serverSuite`), on workerd (the runtime of Cloudflare Workers, through

@@ -5,6 +5,7 @@ import '@leyyo/server';
 
 export {
   FetchProvider,
+  FetchServerProvider,
   FetchSetup,
   type FetchContext,
   type FetchHandler,

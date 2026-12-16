@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-16)
+
+Providers for Koa, Hono, Elysia and Cloudflare Workers; Hono and Elysia listen on Node.js too (server-1, server-2, server-3, server-7)
+
 ## 0.1.3 (2026-12-07)
 
 Close the listener when a later start step fails; bound close while a listen is pending

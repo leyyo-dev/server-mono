@@ -729,14 +729,30 @@ only a finished answer or a stream's `return()` ends the work.
 
 **server-u64**
 
-## More providers (planned, todo [1]-[14])
+## More providers (Koa, Hono, Elysia and Cloudflare Workers built 2026-12-16; the rest planned)
 
-**What Leyyo plans.** Koa, Hono and Elysia providers ([1]-[3], low), and providers for Yandex,
-Alibaba, OCI, Cloudflare Workers, Vercel, Netlify, Tencent, Huawei, DigitalOcean, Scaleway and IBM
-([4]-[14]); the cloud ones wait for an account to test on. None is built yet. Each will run the
-same `serverSuite`, so an application moves to it with one line.
+**Situation.** A team runs Koa middleware it does not want to rewrite, or deploys to Bun, Deno or
+Cloudflare Workers with Hono or Elysia.
 
-**server-u65**
+**What Leyyo offers.** `@leyyo/server-koa` (Koa's middleware first, Leyyo's router at its end,
+on `node:http` like Express and Fastify), `@leyyo/server-hono` and `@leyyo/server-elysia` (a Hono
+or Elysia application whose one route `*` hands the request to Leyyo's router, on
+`FetchServerProvider` of `@leyyo/server-fetch`) and `@leyyo/server-cloudflare` (Workers: the peer
+from `CF-Connecting-IP`, the ray id as the invocation and correlation id, deferred work to
+`ctx.waitUntil`, tested on workerd through Miniflare). Each runs the same `serverSuite`, so an
+application moves to it with one line.
+
+- Leyyo's own router matches the routes on Koa, Hono and Elysia, so matching is the same on every
+  provider without imitating it on another router (as Express needed).
+- On Node.js, Hono and Elysia listen on `node:http` themselves (`HonoNodeProvider`,
+  `ElysiaNodeProvider` of their `/node` entries): their middleware and hooks run first, Leyyo's
+  router answers after them with the timeouts and drain of every Node.js provider. Their own
+  Node.js servers (`@hono/node-server`, `@elysiajs/node`) are not used: they normalize the URL
+  before Leyyo sees it, write the answer themselves and cannot drain on close.
+- Planned: providers for Yandex, Alibaba, OCI, Vercel, Netlify, Tencent, Huawei, DigitalOcean,
+  Scaleway and IBM; they wait for an account to test on.
+
+**server-u65** server-t606, server-t607, server-t608, server-t609, server-t610, server-t611, server-t612, server-t613, server-t614, server-t615
 
 ## A controller that serves its whole contract, checked while it is typed
 

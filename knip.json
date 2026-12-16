@@ -3,6 +3,9 @@
   "workspaces": {
     "workspaces/fetch": {
       "entry": ["test/edge/worker.ts"]
+    },
+    "workspaces/cloudflare": {
+      "entry": ["test/worker/worker.ts"]
     }
   }
 }

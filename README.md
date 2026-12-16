@@ -36,10 +36,14 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 | node          | `workspaces/node`          | `@leyyo/server-node`          | the `node:http` server (`x-be-component`)                                             |
 | express       | `workspaces/express`       | `@leyyo/server-express`       | the Express server (`x-be-component`)                                                 |
 | fastify       | `workspaces/fastify`       | `@leyyo/server-fastify`       | the Fastify server (`x-be-component`)                                                 |
+| koa           | `workspaces/koa`           | `@leyyo/server-koa`           | the Koa server (`x-be-component`)                                                     |
 | aws           | `workspaces/aws`           | `@leyyo/server-aws`           | the AWS servers: Lambda (`x-be-component`)                                            |
 | azure         | `workspaces/azure`         | `@leyyo/server-azure`         | the Azure servers: Azure Functions (`x-be-component`)                                 |
 | gcp           | `workspaces/gcp`           | `@leyyo/server-gcp`           | the Google Cloud servers: Cloud Run functions (`x-be-component`)                      |
 | fetch         | `workspaces/fetch`         | `@leyyo/server-fetch`         | a standard `Request` to a `Response`: Bun, Deno, fetch platforms (`x-be-component`)   |
+| hono          | `workspaces/hono`          | `@leyyo/server-hono`          | a Hono application on Node.js and the fetch runtimes (`x-be-component`)               |
+| elysia        | `workspaces/elysia`        | `@leyyo/server-elysia`        | an Elysia application on Node.js, Bun and the fetch runtimes (`x-be-component`)       |
+| cloudflare    | `workspaces/cloudflare`    | `@leyyo/server-cloudflare`    | the Cloudflare servers: Workers (`x-be-component`)                                    |
 | render        | `workspaces/render`        | `@leyyo/server-render`        | `@Render`: a route answered as an HTML page of a template (`x-be-component`)          |
 | link-sql      | `workspaces/link-sql`      | `@leyyo/server-link-sql`      | the marks of signed links made for one use on a SQL connection (`x-be-component`)     |
 | link-document | `workspaces/link-document` | `@leyyo/server-link-document` | the marks of signed links made for one use on a document store (`x-be-component`)     |

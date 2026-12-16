@@ -1,4 +1,4 @@
-import { asl, BaseError, provider, type ProviderFactory } from '@leyyo/core';
+import { asl, BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   ClientGoneError,
   errorReply,
@@ -9,6 +9,7 @@ import {
   startFunction,
   type HttpReply,
   type HttpReplyStream,
+  type HttpServerOptions,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
 
@@ -68,49 +69,26 @@ interface StreamEnds {
 const NO_BODY = new Set([101, 103, 204, 205, 304]);
 
 /**
- * Serves the routes of `@leyyo/server` on any platform that hands a standard `Request` to a
- * function and takes a `Response` back (server-35): Bun (`Bun.serve`), Deno (`Deno.serve`),
- * Cloudflare Workers, Vercel and Netlify functions, and the `fetch` of frameworks built on it.
- * There is no port; the entry module attaches the provider and hands its handler to the platform:
- *
- * ```ts
- * FetchProvider.create().http({ contextPath: 'orders-api' }).attach();
- * export default { fetch: FetchProvider.handler() };
- * ```
- *
- * The first call starts the application (`lifecycle.startOnce()`). A streamed answer
- * (`@EventStream`, a file) goes out as it comes, as the body stream of the `Response`; the other
- * answers are whole. A platform's `waitUntil` keeps the work a call deferred going after the
- * answer.
+ * Base of the providers that answer a standard `Request` with a `Response` (server-35): the
+ * fetch server itself, and the frameworks and platforms built on it (Hono, Elysia, Cloudflare
+ * Workers). It turns the request into a Leyyo call through the routes of `@leyyo/server` and the
+ * reply into a `Response`, streaming what streams; a subclass gives its own `native`, its setup
+ * and its platform's entry.
  */
-export class FetchProvider extends HttpFunctionProvider {
-  readonly native = undefined;
+export abstract class FetchServerProvider<N = undefined> extends HttpFunctionProvider<N> {
   protected override readonly shouldBufferStreams = false;
   private readonly _peerOf: FetchOptions['peerOf'];
   private readonly _settleMs: number;
 
-  /** The setup of a fetch server: `.fetch(...)`, `.http(...)`, `.attach()`. */
-  static create(name?: string): FetchSetup {
-    const factory: ProviderFactory<FetchProvider, FetchSetupOptions> = (o, n) =>
-      new FetchProvider(n, o);
-    return new FetchSetup(name, factory);
-  }
-
-  /**
-   * The platform's handler: starts the application on the first call, then answers every request
-   * with the attached `FetchProvider`.
-   */
-  static handler(): FetchHandler {
-    return async (request, env, context) => {
-      await startFunction();
-      return provider.get(FetchProvider).fetch(request, env, context);
-    };
-  }
-
-  protected constructor(name: string | undefined, options: Readonly<FetchSetupOptions>) {
-    super('fetch', name, options.http);
-    this._peerOf = options.fetch?.peerOf;
-    this._settleMs = options.fetch?.settleMs ?? 0;
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    http: HttpServerOptions | undefined,
+    options: FetchOptions = {},
+  ) {
+    super(tech, name, http);
+    this._peerOf = options.peerOf;
+    this._settleMs = options.settleMs ?? 0;
   }
 
   /**
@@ -142,12 +120,32 @@ export class FetchProvider extends HttpFunctionProvider {
     return this._response(reply, { onGone: onAbort, onDone });
   }
 
+  /**
+   * The platform's id of the invocation (Cloudflare's `CF-Ray`), when a subclass knows it: the
+   * call's `faasCall.invocationId`, and its correlation id when the request has none and
+   * `correlatesInvocation` is set.
+   */
+  protected readonly invocationIdOf?: (request: Request, env: unknown) => string | undefined;
+
+  /** Whether the invocation id is the correlation id of a request without one. */
+  protected readonly correlatesInvocation: boolean = false;
+
   /** The reply of a request, an error included. */
   private async _answer(request: Request, env: unknown, signal: AbortSignal): Promise<HttpReply> {
     const headers = Object.fromEntries(request.headers);
     try {
       const url = new URL(request.url);
       const peer = this._peerOf?.(request, env);
+      const invocationId = this.invocationIdOf?.(request, env);
+      const header = correlation.header;
+      if (
+        invocationId !== undefined &&
+        this.correlatesInvocation &&
+        header !== undefined &&
+        correlation.fromHeaders(headers) === undefined
+      ) {
+        headers[header.toLowerCase()] = invocationId;
+      }
       return await this.dispatch({
         method: request.method.toUpperCase(),
         path: url.pathname,
@@ -157,6 +155,7 @@ export class FetchProvider extends HttpFunctionProvider {
         // it comes, never after it was read (server-490).
         bodySource: request.body ?? new Uint8Array(),
         ...(peer === undefined ? {} : { peer, ip: peer }),
+        ...(invocationId === undefined ? {} : { faas: { invocationId } }),
         signal,
       });
     } catch (e) {
@@ -220,5 +219,47 @@ export class FetchProvider extends HttpFunctionProvider {
         await Promise.resolve(iterator.return?.()).catch(() => undefined);
       },
     });
+  }
+}
+
+/**
+ * Serves the routes of `@leyyo/server` on any platform that hands a standard `Request` to a
+ * function and takes a `Response` back (server-35): Bun (`Bun.serve`), Deno (`Deno.serve`),
+ * Cloudflare Workers, Vercel and Netlify functions, and the `fetch` of frameworks built on it.
+ * There is no port; the entry module attaches the provider and hands its handler to the platform:
+ *
+ * ```ts
+ * FetchProvider.create().http({ contextPath: 'orders-api' }).attach();
+ * export default { fetch: FetchProvider.handler() };
+ * ```
+ *
+ * The first call starts the application (`lifecycle.startOnce()`). A streamed answer
+ * (`@EventStream`, a file) goes out as it comes, as the body stream of the `Response`; the other
+ * answers are whole. A platform's `waitUntil` keeps the work a call deferred going after the
+ * answer.
+ */
+export class FetchProvider extends FetchServerProvider {
+  readonly native = undefined;
+
+  /** The setup of a fetch server: `.fetch(...)`, `.http(...)`, `.attach()`. */
+  static create(name?: string): FetchSetup {
+    const factory: ProviderFactory<FetchProvider, FetchSetupOptions> = (o, n) =>
+      new FetchProvider(n, o);
+    return new FetchSetup(name, factory);
+  }
+
+  /**
+   * The platform's handler: starts the application on the first call, then answers every request
+   * with the attached `FetchProvider`.
+   */
+  static handler(): FetchHandler {
+    return async (request, env, context) => {
+      await startFunction();
+      return provider.get(FetchProvider).fetch(request, env, context);
+    };
+  }
+
+  protected constructor(name: string | undefined, options: Readonly<FetchSetupOptions>) {
+    super('fetch', name, options.http, options.fetch);
   }
 }

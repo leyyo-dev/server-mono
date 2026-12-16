@@ -1,7 +1,9 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { Duplex } from 'node:stream';
+import { Readable, type Duplex } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { STATUS_CODES } from 'node:http';
-import { asl, correlation, DeveloperError, logger } from '@leyyo/core';
+import { asl, BaseError, correlation, DeveloperError, logger } from '@leyyo/core';
+import { readBody, type ReadBody } from './body.ts';
 import { errorReply } from './errors.ts';
 import { RequestTooSlowError } from './errors/request-too-slow.error.ts';
 import { httpCall } from './http-call.ctx.ts';
@@ -11,8 +13,11 @@ import {
   type HttpReply,
   HttpServerProvider,
   type HttpServerOptions,
+  replyHeaders,
   replyPayload,
 } from './provider.ts';
+import { parseQuery, type HttpRouter } from './router.ts';
+import { pipeStream } from './stream.ts';
 
 /** How often a warning of connections past `maxConnections` comes at most. */
 const DROP_WARN_EVERY_MS = 60_000;
@@ -581,6 +586,188 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     } catch (e) {
       this.answerFailure(request, response, e);
     }
+  }
+
+  /**
+   * Serves one request of `node:http` through Leyyo's own router (server-1): the providers that
+   * route nothing themselves (`node:http`, Koa) answer with it. The target is checked
+   * (`requestTarget`), a preflight and a request no route takes are answered without reading the
+   * body, the body is read within the route's limits, and the reply is written to `response`
+   * (`writeReply`). Run it inside `serveGuarded`, which answers what it throws.
+   */
+  protected async serveRouted(
+    router: HttpRouter,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    // Before splitting it like `new URL`, which resolves `..` and backslashes and reads `//host`
+    // as a host.
+    requestTarget.check(request.url ?? '/');
+    const url = requestTarget.split(request.url ?? '/');
+    const method = request.method ?? 'GET';
+    const ip = request.socket.remoteAddress;
+    // Answers outside a route, each in a call context of its own (server-410).
+    const outside = {
+      method,
+      path: url.path,
+      headers: request.headers,
+      ...(ip === undefined ? {} : { ip }),
+    };
+    const preflight = this.preflight(method, request.headers);
+    if (preflight !== undefined) {
+      request.resume();
+      this.writeReply(
+        response,
+        this.replyInCall(outside, () => preflight),
+      );
+      return;
+    }
+    const found = router.match(method, url.path);
+    if (found === undefined) {
+      request.resume();
+      this.writeReply(
+        response,
+        await this.unmatchedReply(method, url.path, this.headersOf(request.headers), ip),
+      );
+      return;
+    }
+    const headers = this.headersOf(request.headers);
+    let read: ReadBody;
+    try {
+      read = await readBody(request, headers, this.bodyLimitsOf(found.route));
+    } catch (e) {
+      this.writeReply(
+        response,
+        this.replyInCall(outside, () =>
+          this.finish(errorReply(BaseError.cast(e)), request.headers.origin),
+        ),
+      );
+      return;
+    }
+    let answer: HttpReply;
+    try {
+      answer = await found.route.handle({
+        method: found.route.method,
+        path: url.path,
+        params: found.params,
+        query: parseQuery(url.search),
+        headers,
+        body: read.body,
+        ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+        ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
+        files: read.files,
+        signal: this.signalOf(response),
+        ...(ip === undefined ? {} : { ip, peer: ip }),
+      });
+    } catch (e) {
+      answer = errorReply(BaseError.cast(e));
+    }
+    this.writeReply(response, this.finish(answer, request.headers.origin));
+  }
+
+  /** The `node:http` request and response of a `Request` that `serveFetch` made. */
+  private readonly _nodeCalls = new WeakMap<
+    Request,
+    { readonly request: IncomingMessage; readonly response: ServerResponse }
+  >();
+
+  /**
+   * Serves one request of `node:http` through a framework that takes a standard `Request` (Hono,
+   * Elysia) (server-2, server-3): the target is checked first, as it came (`requestTarget`), then
+   * `handle` gets a `Request` of the same method, path and headers, without the body, which stays
+   * on the Node.js request for Leyyo to read within its route's limits. The framework's route that
+   * hands the call to Leyyo finds the Node.js request and response by it (`nodeCallOf`) and serves
+   * it with `serveRouted`; an answer of the framework itself (its own route or middleware) is
+   * written when Leyyo wrote none. Run it inside `serveGuarded`.
+   */
+  protected async serveFetch(
+    request: IncomingMessage,
+    response: ServerResponse,
+    handle: (fetchRequest: Request) => Promise<Response>,
+  ): Promise<void> {
+    requestTarget.check(request.url ?? '/');
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value === undefined || name.startsWith(':')) {
+        continue;
+      }
+      for (const one of typeof value === 'string' ? [value] : value) {
+        headers.append(name, one);
+      }
+    }
+    // The path as it came: `requestTarget` refused what `new URL` would resolve.
+    const fetchRequest = new Request(`http://localhost${request.url ?? '/'}`, {
+      method: request.method ?? 'GET',
+      headers,
+    });
+    this._nodeCalls.set(fetchRequest, { request, response });
+    const answer = await handle(fetchRequest);
+    if (response.headersSent || response.writableEnded) {
+      await answer.body?.cancel();
+      return;
+    }
+    request.resume();
+    const written: Record<string, string | string[]> = {};
+    answer.headers.forEach((value, name) => {
+      if (name !== 'set-cookie') {
+        written[name] = value;
+      }
+    });
+    const cookies = answer.headers.getSetCookie();
+    if (cookies.length > 0) {
+      written['set-cookie'] = cookies;
+    }
+    response.writeHead(answer.status, written);
+    if (answer.body === null) {
+      response.end();
+      return;
+    }
+    Readable.fromWeb(answer.body as NodeReadableStream<Uint8Array>).pipe(response);
+  }
+
+  /**
+   * The `node:http` request and response of a `Request` that `serveFetch` handed to the
+   * framework; `undefined` for any other `Request`.
+   */
+  protected nodeCallOf(
+    fetchRequest: Request,
+  ): { readonly request: IncomingMessage; readonly response: ServerResponse } | undefined {
+    return this._nodeCalls.get(fetchRequest);
+  }
+
+  /**
+   * Writes a reply to a `node:http` response: a stream as it comes (`pipeStream`), else the whole
+   * body with its length.
+   */
+  protected writeReply(response: ServerResponse, reply: HttpReply): void {
+    if (reply.stream !== undefined) {
+      response.writeHead(reply.status, {
+        ...replyHeaders(reply),
+        'Content-Type': reply.stream.contentType,
+      });
+      pipeStream(reply.stream, response);
+      return;
+    }
+    if (reply.statusText !== undefined) {
+      response.statusMessage = reply.statusText;
+    }
+    const payload = replyPayload(reply);
+    if (payload === undefined) {
+      response.writeHead(reply.status, replyHeaders(reply)).end();
+      return;
+    }
+    // Bytes, never text: Node keeps a text answer that the client does not read three times (the
+    // text, the text joined to the head, its bytes in the socket), bytes once (slow-client
+    // finding of 2026-12-10, server-t530).
+    const content =
+      typeof payload.content === 'string' ? Buffer.from(payload.content, 'utf8') : payload.content;
+    response
+      .writeHead(reply.status, {
+        ...replyHeaders(reply),
+        'Content-Type': payload.contentType,
+        'Content-Length': String(content.byteLength),
+      })
+      .end(content);
   }
 
   /**
