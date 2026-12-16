@@ -28,6 +28,8 @@ export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonl
 export type UnreadFunctionRequest = Omit<FunctionRequest, 'body' | 'rawBody' | 'files'> & {
   /** The body as the platform gave it: whole, or as a stream. */
   readonly bodySource: BodySource;
+  /** Whether the platform already decompressed the body (`BodyLimits.isDecoded`). */
+  readonly isBodyDecoded?: boolean;
 };
 
 /**
@@ -208,8 +210,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     if (!('bodySource' in request)) {
       return request;
     }
-    const { bodySource, ...rest } = request;
-    const read = await readBody(bodySource, rest.headers, this.bodyLimitsOf(route));
+    const { bodySource, isBodyDecoded, ...rest } = request;
+    const read = await readBody(bodySource, rest.headers, {
+      ...this.bodyLimitsOf(route),
+      ...(isBodyDecoded === true ? { isDecoded: true } : {}),
+    });
     return {
       ...rest,
       body: read.body,

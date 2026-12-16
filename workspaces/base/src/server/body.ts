@@ -1,4 +1,5 @@
-import { Readable } from 'node:stream';
+import { Readable, type Transform } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import type { Busboy, BusboyConfig } from 'busboy';
 import { BaseError, logger } from '@leyyo/core';
 import type { HttpFile } from '@leyyo/common-http';
@@ -63,6 +64,12 @@ export interface BodyLimits {
    * whole. Unset: every body is read whole.
    */
   readonly isStreamed?: boolean;
+  /**
+   * Whether the platform already decompressed the body (the Functions Framework of GCP does, and
+   * leaves `Content-Encoding` on the request): it is then read as it is. Unset: a `gzip`,
+   * `deflate` or `br` body is decompressed here.
+   */
+  readonly isDecoded?: boolean;
 }
 
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
@@ -115,6 +122,68 @@ function linger(request: Readable): void {
   request.once('end', stop);
   request.once('close', stop);
   request.resume();
+}
+
+/** The decompressors of the content encodings a body may come in, as `body-parser` takes them. */
+const DECODERS: Readonly<Record<string, () => Transform>> = {
+  gzip: createGunzip,
+  'x-gzip': createGunzip,
+  deflate: createInflate,
+  br: createBrotliDecompress,
+};
+
+/**
+ * The decompressor of a body's `Content-Encoding` (`gzip`, `deflate`, `br`); `undefined` for a
+ * body that is not compressed, that the platform decompressed already, or whose encoding is
+ * another one (several in a row too): that body is read as its bytes are.
+ * @see RFC 9110 8.4
+ */
+function decoderOf(
+  headers: Readonly<Record<string, string>>,
+  limits: BodyLimits,
+): Transform | undefined {
+  if (limits.isDecoded === true) {
+    return undefined;
+  }
+  const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
+  return Object.hasOwn(DECODERS, encoding) ? DECODERS[encoding]?.() : undefined;
+}
+
+/**
+ * The bytes of a compressed body, decompressed as they are read (server-338): the limits of the
+ * reader count these bytes, so a small body that unpacks into a large one is cut at the limit and
+ * never held. Bytes that are not what the encoding says (broken or cut short) are the client's
+ * mistake. When the reader stops early, the rest of a Node request is dropped as a refused body
+ * is (`linger`), so the client reads the answer.
+ * @throws {InvalidBodyError} 400.
+ * @yields {Uint8Array} The pieces of the decompressed body, in order.
+ */
+async function* decodedBytes(source: BodySource, decoder: Transform): AsyncGenerator<Uint8Array> {
+  const input = streamOf(source);
+  let failure: unknown;
+  const onError = (e: unknown): void => {
+    failure = e;
+    decoder.destroy(BaseError.cast(e));
+  };
+  input.once('error', onError);
+  input.pipe(decoder);
+  try {
+    for await (const chunk of decoder) {
+      yield chunk as Uint8Array;
+    }
+  } catch (e) {
+    // The source's own failure (the client went) stays what it is.
+    throw failure === undefined ? InvalidBodyError.from(e) : e;
+  } finally {
+    input.off('error', onError);
+    input.unpipe(decoder);
+    decoder.destroy();
+    if (input !== source) {
+      input.destroy();
+    } else if (!input.readableEnded && !input.destroyed) {
+      linger(input);
+    }
+  }
 }
 
 /**
@@ -625,7 +694,10 @@ function readMultipart(
  * is cut (the client went, a stalled request was cut) is read as the bytes that arrived before the
  * cut, so its route keeps them and the client resumes after them (server-t553, server-t554); any
  * other cut body fails. A route that takes no files passes `bodyLimitBytes` as `uploadLimitBytes`
- * (`HttpServerProvider.bodyLimitsOf`).
+ * (`HttpServerProvider.bodyLimitsOf`). A body that is no form and comes compressed
+ * (`Content-Encoding: gzip`, `deflate` or `br`) is decompressed first, within the same limits,
+ * which count the decompressed bytes; `raw` is then the decompressed body. Another encoding is
+ * read as its bytes are (server-338).
  * Header names are lower case.
  * @throws {BodyTooLargeError} 413, {InvalidBodyError} 400, {UploadTooLargeError} 413,
  * {TooManyPartsError} 413, {TooManyFilesError} 413, {UnexpectedUploadError} 400.
@@ -643,14 +715,16 @@ export async function readBody(
   if (isWithoutBody(source, headers)) {
     return NO_BODY;
   }
+  const decoder = decoderOf(headers, limits);
+  const input = decoder === undefined ? source : decodedBytes(source, decoder);
   if (limits.isStreamed === true && !isTextType(type)) {
-    return { body: undefined, files: {}, stream: streamBytes(source, limits.bodyLimitBytes) };
+    return { body: undefined, files: {}, stream: streamBytes(input, limits.bodyLimitBytes) };
   }
   // The bytes of a cut tus chunk are kept, as tus servers do: the client resumes after them.
   const bytes = await readBytes(
-    source,
+    input,
     limits.bodyLimitBytes,
-    type.startsWith(CUT_KEPT_MEDIA_TYPE),
+    decoder === undefined && type.startsWith(CUT_KEPT_MEDIA_TYPE),
   );
   if (bytes.length === 0) {
     return NO_BODY;

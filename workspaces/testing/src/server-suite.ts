@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
@@ -1148,6 +1149,46 @@ export function serverSuite(
       testMatch.like(await large.json(), {
         name: 'leyyo.http.BodyTooLargeError',
       });
+    });
+
+    test(`[server-t603] a gzip, deflate or br body is decompressed, within the body limit`, async () => {
+      const post = (body: Uint8Array, encoding: string) =>
+        call('/orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'content-encoding': encoding },
+          body: Buffer.from(body),
+        });
+      const json = JSON.stringify({ title: 'packed' });
+      for (const [encoding, pack] of [
+        ['gzip', gzipSync],
+        ['deflate', deflateSync],
+        ['br', brotliCompressSync],
+      ] as const) {
+        const created = await post(pack(json), encoding);
+        assert.equal(created.status, 201, encoding);
+        testMatch.like(await created.json(), { title: 'packed' });
+      }
+      // The limit counts the decompressed bytes: 60 bytes on the wire, 100 000 unpacked.
+      const bomb = gzipSync(JSON.stringify({ title: 'x'.repeat(100_000) }));
+      assert.ok(bomb.length < 200);
+      const large = await post(bomb, 'gzip');
+      assert.equal(large.status, 413);
+      testMatch.like(await large.json(), { name: 'leyyo.http.BodyTooLargeError' });
+    });
+
+    test(`[server-t604] a body that is not what its Content-Encoding says is 400`, async () => {
+      const post = (body: Uint8Array) =>
+        call('/orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+          body: Buffer.from(body),
+        });
+      const cut = gzipSync(JSON.stringify({ title: 'packed' })).subarray(0, 8);
+      for (const body of [Buffer.from('{"title":"plain"}'), cut]) {
+        const broken = await post(body);
+        assert.equal(broken.status, 400);
+        testMatch.like(await broken.json(), { name: 'leyyo.http.InvalidBodyError' });
+      }
     });
 
     test(`[server-t376] an error filter that changes the status changes the status of the body too`, async () => {

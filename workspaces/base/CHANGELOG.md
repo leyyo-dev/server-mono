@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.121 (2026-12-16)
+
+Compressed request bodies (gzip, deflate, br) are decompressed on every provider, within the body limit (server-338)
+
 ## 2.0.120 (2026-12-16)
 
 Server: advice on paths and plain lists, the route running as usual (server-24)

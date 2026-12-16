@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-16)
+
+Compressed request bodies (gzip, deflate, br) are decompressed on every provider, within the body limit (server-338)
+
 ## 2.0.33 (2026-12-16)
 
 Tests that ignore their input use @NoInput() (server-331)

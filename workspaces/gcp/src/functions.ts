@@ -165,6 +165,8 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         headers,
         // Read once the route is known, within its limits (server-490).
         bodySource,
+        // The framework's parser decompressed what it kept; the stream it left is as it came.
+        ...(req.rawBody === undefined ? {} : { isBodyDecoded: true }),
         ...(req.ip === undefined ? {} : { ip: req.ip }),
         ...this._peerOf(req, headers),
         faas: req.executionId === undefined ? {} : { invocationId: req.executionId },

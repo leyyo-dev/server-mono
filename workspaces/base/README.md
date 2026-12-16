@@ -213,6 +213,11 @@ developer error (`leyyo.http.event-stream-not-iterable`) (server-t93, server-t20
 `dispatch` cannot send an answer in parts: they read the stream to its end and send it as one
 text (an NDJSON failure answers its error instead).
 
+A body that is no form and comes compressed (`Content-Encoding: gzip`, `deflate` or `br`) is decompressed as it is
+read, on every provider (server-t603): `bodyLimitBytes` counts the decompressed bytes, so a small body that unpacks
+into a large one is cut at the limit (413), bytes that are not what the encoding says are 400, and `rawBody` is the
+decompressed body. Another encoding is read as its bytes are.
+
 Bodies are read within `bodyLimitBytes` (1 MiB by default): JSON, and url-encoded forms like a query (a repeated
 field is a list); multipart forms within `uploadLimitBytes` (files and fields together; the fields
 together within `bodyLimitBytes`, at most 1000 parts and 100 files: `MULTIPART_PARTS_LIMIT`,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.18 (2026-12-16)
+
+Compressed request bodies (gzip, deflate, br) are decompressed on every provider, within the body limit (server-338)
+
 ## 2.0.17 (2026-12-16)
 
 Answers outside a route in a call context: preflight, unreadable path and body (server-410)
