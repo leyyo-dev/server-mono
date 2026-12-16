@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.120 (2026-12-16)
+
+Server: advice on paths and plain lists, the route running as usual (server-24)
+
 ## 2.0.119 (2026-12-16)
 
 Answers outside a route in a call context: preflight, unreadable path and body (server-410)

@@ -554,6 +554,8 @@ class HttpServerImpl implements HttpServer {
    * `GET /orders/: v2` for a controller's; for the warning of a second route of the same shape.
    */
   private _taken = new Map<string, ConflictingRoute & { readonly target?: WarningTarget }>();
+  /** The mounted routes by method, path in lower case and version, for the case twins. */
+  private _lowered = new Map<string, ConflictingRoute>();
 
   get isWarm(): boolean {
     return this._warming === undefined;
@@ -785,6 +787,14 @@ class HttpServerImpl implements HttpServer {
       return false;
     }
     this._taken.set(`${shape} v${String(version)}`, self);
+    // A path that differs from a mounted one only in case: advice, both run (server-24).
+    const lowered = `${method} ${fullPath.toLowerCase()} v${String(version)}`;
+    const twin = this._lowered.get(lowered);
+    if (twin === undefined) {
+      this._lowered.set(lowered, self);
+    } else if (twin.path !== fullPath) {
+      routeChecks.report(routeChecks.caseTwinOf(twin, self), target, false);
+    }
     return true;
   }
 
@@ -1299,6 +1309,7 @@ class HttpServerImpl implements HttpServer {
     this._router = new HttpRouter();
     this._added = new Map();
     this._taken = new Map();
+    this._lowered = new Map();
   }
 
   /**
@@ -1388,6 +1399,10 @@ class HttpServerImpl implements HttpServer {
     const target: WarningTarget = { cls, member: route.member };
     // A route with `@Upload({ types })` and nothing to read the bytes of its files (server-t552).
     uploadContent.warnUnchecked(checked.sources, `${route.method} ${fullPath}`, target);
+    // Advice only: the route runs as usual (server-24).
+    for (const advice of routeChecks.adviceOf(checked)) {
+      routeChecks.report(advice, target, false, this._reportPlace);
+    }
     let closed: DeveloperError | undefined;
     for (const problem of routeChecks.problemsOf(checked)) {
       // Every problem is warned of; the first one not silenced closes the route.

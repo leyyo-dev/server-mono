@@ -363,6 +363,91 @@ describe('routes that cannot work', () => {
       { status: 200, body: 'gravel' },
     );
   });
+  test('[server-t601] advice on a path or a plain list is a warning and the route runs as usual', async () => {
+    const warned = warnings();
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'api' }).attach();
+    @Controller({ path: '/api' })
+    class AdviceController {
+      @Get('/getUsers/:userId/user_profile')
+      @Output('string')
+      camel(): string {
+        return 'camel';
+      }
+
+      @Get('/bikes')
+      @Output('string[]')
+      list(): string[] {
+        return ['a'];
+      }
+
+      @Post('/bikes')
+      @Output('string[]')
+      create(): string[] {
+        return ['a'];
+      }
+    }
+    httpServer.mount({ controllers: [AdviceController] });
+    const of = (key: string) => warned().filter((w) => w.key === key);
+    testMatch.like(of('leyyo.server.route.path.case'), [
+      { params: { parts: ['getUsers', 'user_profile'], target: 'AdviceController.camel' } },
+    ]);
+    assert.match(
+      String(of('leyyo.server.route.path.case')[0]?.params['fix']),
+      /get-users, user-profile/,
+    );
+    // The context path and the controller both say /api: every route of it.
+    assert.equal(of('leyyo.server.route.path.repeated').length, 3);
+    testMatch.like(of('leyyo.server.route.path.repeated')[0], { params: { parts: ['api'] } });
+    // Only the GET: a POST may answer what it made.
+    testMatch.like(of('leyyo.server.route.output.list'), [
+      { params: { route: 'GET /api/api/bikes', target: 'AdviceController.list' } },
+    ]);
+    testMatch.like(await memory.inject({ method: 'GET', path: '/api/api/bikes' }), {
+      status: 200,
+      body: ['a'],
+    });
+    testMatch.like(
+      await memory.inject({ method: 'GET', path: '/api/api/getUsers/7/user_profile' }),
+      { status: 200, body: 'camel' },
+    );
+  });
+
+  test('[server-t602] two paths that differ only in case are warned of once, and both run', async () => {
+    const warned = warnings();
+    const memory = MemoryHttpProvider.create().attach();
+    @Controller({ path: '/twins' })
+    class TwinController {
+      @Get('/reports')
+      @Output('string')
+      lower(): string {
+        return 'lower';
+      }
+
+      @Get('/Reports')
+      @Output('string')
+      upper(): string {
+        return 'upper';
+      }
+
+      @Post('/reports')
+      @Output('string')
+      other(): string {
+        return 'post';
+      }
+    }
+    httpServer.mount({ controllers: [TwinController] });
+    testMatch.like(
+      warned().filter((w) => w.key === 'leyyo.server.route.path.twin'),
+      [{ params: { route: 'GET /twins/Reports', other: 'GET /twins/reports' } }],
+    );
+    testMatch.like(await memory.inject({ method: 'GET', path: '/twins/reports' }), {
+      body: 'lower',
+    });
+    testMatch.like(await memory.inject({ method: 'GET', path: '/twins/Reports' }), {
+      body: 'upper',
+    });
+  });
+
   test('[server-t332] a 204 route with an input declares that it returns nothing and stays open', async () => {
     const warned = warnings();
     const memory = MemoryHttpProvider.create().attach();

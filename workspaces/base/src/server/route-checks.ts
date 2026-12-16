@@ -77,6 +77,18 @@ export interface RouteChecks {
    */
   problemsOf(checked: CheckedRoute): RouteProblem[];
   /**
+   * The advice of a route (server-24): warned of, the route running as usual. A part of the path
+   * with a capital letter or `_` (`nam.6`: lowercase kebab-case; `/getUsers`, `/user_profile`), a
+   * part written twice in a row (`/api/api/...`), and a `GET` that answers a plain array instead of
+   * `{ items, pagination }` (`pag.3.1`).
+   */
+  adviceOf(checked: CheckedRoute): RouteProblem[];
+  /**
+   * The advice of two routes whose paths differ only in the case of their letters
+   * (`/Users` and `/users`): a client or a proxy that lowers the case reaches the other.
+   */
+  caseTwinOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem;
+  /**
    * The problem of a route with neither security nor `@Public` (todo [23],
    * `leyyo.server.route.unsecured`): no middleware of its chain (the app's, the class's, the
    * method's) carries the `security` tag, and no decorator tagged `opens-security` (`@Public` of
@@ -260,6 +272,80 @@ class RouteChecksImpl implements RouteChecks {
       });
     }
     return problems;
+  }
+
+  adviceOf(checked: CheckedRoute): RouteProblem[] {
+    const { route, fullPath, where } = checked;
+    const shown = `${route.method} ${fullPath}`;
+    const parts = fullPath.split('/').filter((p) => p !== '' && !/^[:*{]/.test(p));
+    const advice: RouteProblem[] = [];
+    const cased = parts.filter((p) => /[A-Z_]/.test(p));
+    if (cased.length > 0) {
+      const kebab = cased.map((p) =>
+        p
+          .replace(/_/g, '-')
+          .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+          .toLowerCase(),
+      );
+      advice.push({
+        key: 'leyyo.server.route.path.case',
+        code: 'leyyo.http.path-case',
+        message: `${shown} of ${where} has parts that are not lowercase kebab-case: ${cased.join(', ')}`,
+        params: {
+          route: shown,
+          parts: cased,
+          target: where,
+          hint: 'Paths are lowercase kebab-case: a plural resource, then sub-resources or an action (/users/:userId/reset-password); a verb in camel case (/getUsers) repeats the method of HTTP, and most servers compare paths by case.',
+          fix: `Rename the parts: ${kebab.join(', ')}.`,
+        },
+      });
+    }
+    const twice = [...new Set(parts.filter((p, index) => index > 0 && parts[index - 1] === p))];
+    if (twice.length > 0) {
+      advice.push({
+        key: 'leyyo.server.route.path.repeated',
+        code: 'leyyo.http.path-repeated',
+        message: `${shown} of ${where} writes ${twice.join(', ')} twice in a row`,
+        params: {
+          route: shown,
+          parts: twice,
+          target: where,
+          hint: 'A part twice in a row (/api/api/orders) is mostly a prefix given twice: by the context path and the controller, or by the controller and the route.',
+          fix: 'Give the prefix once: in the context path of the server, the path of the controller or the route.',
+        },
+      });
+    }
+    if (route.method === 'GET' && route.output?.kind === 'array') {
+      advice.push({
+        key: 'leyyo.server.route.output.list',
+        code: 'leyyo.http.plain-list',
+        message: `${shown} of ${where} answers a plain array`,
+        params: {
+          route: shown,
+          target: where,
+          hint: 'A list answers { items, pagination } (HttpList of @leyyo/common-http), never a plain array: the client learns how the list was cut (limit, offset, total), and fields can be added later without breaking it.',
+          fix: `Answer HttpList.type(ItemDto) from ${where}, with limit and offset in the query.`,
+        },
+      });
+    }
+    return advice;
+  }
+
+  caseTwinOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem {
+    const shown = `${second.method} ${second.path}`;
+    return {
+      key: 'leyyo.server.route.path.twin',
+      code: 'leyyo.http.path-case-twin',
+      message: `${shown} of ${second.where} differs from ${first.method} ${first.path} of ${first.where} only in case`,
+      params: {
+        route: shown,
+        other: `${first.method} ${first.path}`,
+        target: second.where,
+        otherTarget: first.where,
+        hint: 'Two paths that differ only in the case of their letters reach each other on a server that compares paths without case, and through clients or proxies that lower it.',
+        fix: 'Give the two routes paths that differ in more than case, both lowercase kebab-case.',
+      },
+    };
   }
 
   securityProblemOf(
