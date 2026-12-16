@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-16)
+
+server-node, -express, -fastify take @leyyo/server ^2.0.119 (replyInCall)
+
 ## 2.0.30 (2026-12-16)
 
 Answers outside a route in a call context: preflight, unreadable path and body (server-410)
