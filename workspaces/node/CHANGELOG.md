@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-16)
+
+Answers outside a route in a call context: preflight, unreadable path and body (server-410)
+
 ## 2.0.31 (2026-12-16)
 
 Tests that ignore their input use @NoInput() (server-331)

@@ -1406,6 +1406,40 @@ export function serverSuite(
       assert.equal(refused.headers.get('correlation-id'), 'suite-405');
     });
 
+    test(`[server-t600] answers a preflight, an unreadable body and an unreadable path in a call of their own (server-410)`, async () => {
+      const preflight = await call('/orders/2', {
+        method: 'OPTIONS',
+        headers: {
+          origin: APP,
+          'access-control-request-method': 'DELETE',
+          'correlation-id': 'suite-preflight',
+        },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('correlation-id'), 'suite-preflight');
+      const broken = await call('/orders', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'correlation-id': 'suite-body' },
+        body: '{"title":',
+      });
+      assert.equal(broken.status, 400);
+      assert.equal(broken.headers.get('correlation-id'), 'suite-body');
+      testMatch.like(await broken.json(), {
+        name: 'leyyo.http.InvalidBodyError',
+        correlation: 'suite-body',
+      });
+      if (options.isPathRefusedByPlatform === true) {
+        return;
+      }
+      const path = await call('/orders/%E0%A4%A', { headers: { 'correlation-id': 'suite-path' } });
+      assert.equal(path.status, 400);
+      assert.equal(path.headers.get('correlation-id'), 'suite-path');
+      testMatch.like(await path.json(), {
+        name: 'leyyo.http.InvalidPathError',
+        correlation: 'suite-path',
+      });
+    });
+
     test(`[server-t407] replaces a malformed or too long correlation id on a 404, as on a route`, async () => {
       for (const given of ['bad id!', 'x'.repeat(129)]) {
         const missing = await call('/nothing', { headers: { 'correlation-id': given } });

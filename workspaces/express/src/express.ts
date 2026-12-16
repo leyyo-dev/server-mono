@@ -124,7 +124,11 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       if (preflight === undefined) {
         next();
       } else {
-        write(res, preflight);
+        // In a call context of its own, as every answer outside a route (server-410).
+        write(
+          res,
+          this.replyInCall(this._outsideOf(req), () => preflight),
+        );
       }
     });
   }
@@ -209,6 +213,22 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
     });
   }
 
+  /** The request as `replyInCall` reads it: the path as it came, without the query. */
+  private _outsideOf(req: Request): {
+    readonly method: string;
+    readonly path: string;
+    readonly headers: Request['headers'];
+    readonly ip?: string;
+  } {
+    const queryAt = req.originalUrl.indexOf('?');
+    return {
+      method: req.method,
+      path: queryAt < 0 ? req.originalUrl : req.originalUrl.slice(0, queryAt),
+      headers: req.headers,
+      ...(req.ip === undefined ? {} : { ip: req.ip }),
+    };
+  }
+
   /** A request no route takes: a static file, 405 or `OPTIONS` with `Allow`, else 404. */
   private async _notFound(req: Request, res: Response): Promise<void> {
     write(
@@ -223,7 +243,12 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
     try {
       read = await readBody(req, headers, this.bodyLimitsOf(route));
     } catch (e) {
-      write(res, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
+      write(
+        res,
+        this.replyInCall(this._outsideOf(req), () =>
+          this.finish(errorReply(BaseError.cast(e)), req.headers.origin),
+        ),
+      );
       return;
     }
     const queryAt = req.originalUrl.indexOf('?');

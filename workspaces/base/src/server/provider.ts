@@ -802,13 +802,29 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     thrown: unknown,
   ): void {
     const error = this._errorOf(thrown);
-    const reply = this.finish(errorReply(error), request.headers.origin);
-    if (reply.status >= 500) {
-      log.error('an http request failed', thrown, {
-        provider: this.label,
-        method: request.method,
-      });
-    }
+    // A target that is not a path is logged and counted as it came.
+    const url = request.url ?? '/';
+    const queryAt = url.indexOf('?');
+    const ip = request.socket.remoteAddress;
+    const reply = this.replyInCall(
+      {
+        method: request.method ?? 'GET',
+        path: queryAt < 0 ? url : url.slice(0, queryAt),
+        headers: request.headers,
+        ...(ip === undefined ? {} : { ip }),
+      },
+      () => {
+        const failed = this.finish(errorReply(error), request.headers.origin);
+        if (failed.status >= 500) {
+          // Logged in the context, with the correlation id of the answer.
+          log.error('an http request failed', thrown, {
+            provider: this.label,
+            method: request.method,
+          });
+        }
+        return failed;
+      },
+    );
     if (response.headersSent || response.writableEnded) {
       response.destroy();
       return;
@@ -884,22 +900,51 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     if (file !== undefined) {
       return file;
     }
-    const given = correlation.fromHeaders(headers);
-    const answer = () => this._unmatchedInCall(method, path, headers, ip, started);
-    return given === undefined
-      ? asl.run('http', answer)
-      : asl.run('http', answer, { correlationId: given });
+    return this.replyInCall(
+      ip === undefined ? { method, path, headers } : { method, path, headers, ip },
+      () => this._unmatchedAnswer(method, path, headers),
+      started,
+    );
   }
 
-  /** `unmatchedReply` without a static file, in the context of its call. */
-  private _unmatchedInCall(
-    method: string,
-    path: string,
-    headers: Readonly<Record<string, string>>,
-    ip: string | undefined,
+  /**
+   * Answers a request outside a route in a call context of its own, like a route's call (server-387,
+   * server-410): a 404 or 405, a CORS preflight, a refused request target, a body that could not
+   * be read before the route ran. The caller's correlation id when it is well-formed, else a new
+   * one, goes in the header and in the error body (`answer` runs in the context); the metrics
+   * count the answer without a route (`route=""`) and the access log writes it.
+   * @param request - The request.
+   * @param request.method - Its method.
+   * @param request.path - Its path as it came, without the query.
+   * @param request.headers - Its headers.
+   * @param request.ip - The client's address, for the access log.
+   * @param answer - Makes the answer, in the context.
+   * @param started - When the request came (`performance.now()`); now when left out.
+   */
+  protected replyInCall(
+    request: {
+      readonly method: string;
+      readonly path: string;
+      readonly headers: RequestHeaders;
+      readonly ip?: string;
+    },
+    answer: () => HttpReply,
+    started: number = performance.now(),
+  ): HttpReply {
+    const given = correlation.fromHeaders(request.headers);
+    const run = (): HttpReply => this._inCall(request, answer(), started);
+    return given === undefined
+      ? asl.run('http', run)
+      : asl.run('http', run, { correlationId: given });
+  }
+
+  /** The correlation header, the metrics and the access log of `replyInCall`, in its context. */
+  private _inCall(
+    request: { readonly method: string; readonly path: string; readonly ip?: string },
+    reply: HttpReply,
     started: number,
   ): HttpReply {
-    const reply = this._unmatchedAnswer(method, path, headers);
+    const { method, path, ip } = request;
     // The id of the call, as `correlation.toHeaders` writes it on a route's answer.
     const name = correlation.header;
     const id = asl.correlationId;

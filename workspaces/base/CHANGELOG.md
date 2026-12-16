@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.119 (2026-12-16)
+
+Answers outside a route in a call context: preflight, unreadable path and body (server-410)
+
 ## 2.0.118 (2026-12-16)
 
 @Upload({ maxCount }): UploadCountError (413) past a field's count (server-500)

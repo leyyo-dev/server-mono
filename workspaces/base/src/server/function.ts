@@ -124,16 +124,28 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    * route's limits; a body that cannot be read is answered with its error (413, 400).
    */
   async dispatch(request: FunctionRequest | UnreadFunctionRequest): Promise<HttpReply> {
+    const started = performance.now();
+    // Answers outside a route, each in a call context of its own (server-410).
+    const outside = {
+      method: request.method,
+      path: request.path,
+      headers: request.headers,
+      ...(request.ip === undefined ? {} : { ip: request.ip }),
+    };
     const preflight = this.preflight(request.method, request.headers);
     if (preflight !== undefined) {
-      return preflight;
+      return this.replyInCall(outside, () => preflight, started);
     }
     let found: RouteMatch | undefined;
     try {
       requestTarget.check(request.path);
       found = this._router.match(request.method, request.path);
     } catch (e) {
-      return this.finish(errorReply(e), request.headers['origin']);
+      return this.replyInCall(
+        outside,
+        () => this.finish(errorReply(e), request.headers['origin']),
+        started,
+      );
     }
     const faas =
       request.faas === undefined ? undefined : { ...request.faas, isColdStart: !this._isWarm };
@@ -163,7 +175,11 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     } catch (e) {
       return withoutBody(
         request.method,
-        this.finish(errorReply(BaseError.cast(e)), request.headers['origin']),
+        this.replyInCall(
+          outside,
+          () => this.finish(errorReply(BaseError.cast(e)), request.headers['origin']),
+          started,
+        ),
       );
     }
     const reply = await found.route

@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
+  type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
@@ -137,7 +138,12 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
           codeOf(error) === 'FST_ERR_BAD_URL'
             ? InvalidPathError.from(error)
             : BaseError.cast(error);
-        void write(reply, this.finish(errorReply(mapped), req.headers.origin));
+        void write(
+          reply,
+          this.replyInCall(this._outsideOf(req), () =>
+            this.finish(errorReply(mapped), req.headers.origin),
+          ),
+        );
       },
       ...options.fastify,
       // A case-insensitive route (server-26) is found by its own spelling: find-my-way has no
@@ -170,11 +176,20 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       try {
         requestTarget.check(req.raw.url ?? '/');
       } catch (e) {
-        return write(reply, this.finish(errorReply(e), req.headers.origin));
+        return write(
+          reply,
+          this.replyInCall(this._outsideOf(req), () =>
+            this.finish(errorReply(e), req.headers.origin),
+          ),
+        );
       }
       const preflight = this.preflight(req.method, req.headers);
       if (preflight !== undefined) {
-        return write(reply, preflight);
+        // In a call context of its own, as every answer outside a route (server-410).
+        return write(
+          reply,
+          this.replyInCall(this._outsideOf(req), () => preflight),
+        );
       }
       return undefined;
     });
@@ -201,8 +216,36 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       for (const name of reply.raw.getHeaderNames()) {
         reply.raw.removeHeader(name);
       }
-      return write(reply, this.finish(errorReply(mapped), req.headers.origin));
+      return write(
+        reply,
+        this.replyInCall(this._outsideOf(req), () =>
+          this.finish(errorReply(mapped), req.headers.origin),
+        ),
+      );
     });
+  }
+
+  /** The request as `replyInCall` reads it: the path as it came, without the query. */
+  private _outsideOf(req: {
+    readonly method: string;
+    readonly url: string;
+    readonly originalUrl?: string;
+    readonly headers: FastifyRequest['headers'];
+    readonly ip?: string;
+  }): {
+    readonly method: string;
+    readonly path: string;
+    readonly headers: FastifyRequest['headers'];
+    readonly ip?: string;
+  } {
+    const url = req.originalUrl ?? req.url;
+    const queryAt = url.indexOf('?');
+    return {
+      method: req.method,
+      path: queryAt < 0 ? url : url.slice(0, queryAt),
+      headers: req.headers,
+      ...(req.ip === undefined ? {} : { ip: req.ip }),
+    };
   }
 
   /** Registers a route with the framework, after `addRoute` checked it. */
@@ -219,7 +262,12 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
               ? await readBody(req.body.stream, headers, this.bodyLimitsOf(route))
               : { body: undefined, files: {} };
         } catch (e) {
-          return write(reply, this.finish(errorReply(BaseError.cast(e)), req.headers.origin));
+          return write(
+            reply,
+            this.replyInCall(this._outsideOf(req), () =>
+              this.finish(errorReply(BaseError.cast(e)), req.headers.origin),
+            ),
+          );
         }
         const queryAt = req.url.indexOf('?');
         const pathEnd = req.originalUrl.indexOf('?');

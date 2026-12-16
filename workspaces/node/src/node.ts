@@ -15,6 +15,7 @@ import {
   type HttpProviderRoute,
   type HttpReply,
   type HttpServerSetupOptions,
+  type ReadBody,
 } from '@leyyo/server';
 import { NodeHttpServerProvider, pipeStream } from '@leyyo/server/node';
 
@@ -154,10 +155,21 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
     requestTarget.check(req.url ?? '/');
     const url = requestTarget.split(req.url ?? '/');
     const method = req.method ?? 'GET';
+    const ip = req.socket.remoteAddress;
+    // Answers outside a route, each in a call context of its own (server-410).
+    const outside = {
+      method,
+      path: url.path,
+      headers: req.headers,
+      ...(ip === undefined ? {} : { ip }),
+    };
     const preflight = this.preflight(method, req.headers);
     if (preflight !== undefined) {
       req.resume();
-      write(res, preflight);
+      write(
+        res,
+        this.replyInCall(outside, () => preflight),
+      );
       return;
     }
     const found = this._router.match(method, url.path);
@@ -175,9 +187,20 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
       return;
     }
     const headers = this.headersOf(req.headers);
+    let read: ReadBody;
+    try {
+      read = await readBody(req, headers, this.bodyLimitsOf(found.route));
+    } catch (e) {
+      write(
+        res,
+        this.replyInCall(outside, () =>
+          this.finish(errorReply(BaseError.cast(e)), req.headers.origin),
+        ),
+      );
+      return;
+    }
     let answer: HttpReply;
     try {
-      const read = await readBody(req, headers, this.bodyLimitsOf(found.route));
       answer = await found.route.handle({
         method: found.route.method,
         path: url.path,
