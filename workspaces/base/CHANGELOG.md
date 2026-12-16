@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.118 (2026-12-16)
+
+@Upload({ maxCount }): UploadCountError (413) past a field's count (server-500)
+
 ## 2.0.117 (2026-12-16)
 
 Tests that ignore their input use @NoInput() (server-331)

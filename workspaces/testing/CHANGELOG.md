@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.16 (2026-12-16)
+
+@Upload({ maxCount }): UploadCountError (413) past a field's count (server-500)
+
 ## 2.0.15 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

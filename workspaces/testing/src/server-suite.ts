@@ -783,6 +783,13 @@ class LimitedFileDto {
   file!: HttpFile;
 }
 
+/** A form whose field takes at most two files. */
+class CountedFilesDto {
+  @Upload({ maxCount: 2 })
+  @Field('unknown')
+  files!: unknown;
+}
+
 /** What a file of an upload route looks like to its handler. */
 async function seenFile(file: UploadedFile): Promise<Record<string, unknown>> {
   let streamed = '';
@@ -832,6 +839,13 @@ class SuiteUploadController {
   @Output('unknown')
   limited(input: LimitedFileDto): Record<string, unknown> {
     return { size: input.file.size };
+  }
+
+  @Post('/counted')
+  @Input(CountedFilesDto)
+  @Output('unknown')
+  counted(input: CountedFilesDto): Record<string, unknown> {
+    return { count: Array.isArray(input.files) ? input.files.length : 1 };
   }
 
   @Post('/spill')
@@ -1296,6 +1310,28 @@ export function serverSuite(
       testMatch.like(await large.json(), {
         name: 'leyyo.http.UploadTooLargeError',
         params: { field: 'file', maxSizeBytes: 16 },
+      });
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+    });
+
+    test(`[server-t599] a field with more files than its maxCount is refused with 413 as the files come (server-500)`, async () => {
+      const fits = await postForm('/uploads/counted', [
+        ['files', 'one'],
+        ['files', 'two'],
+      ]);
+      assert.equal(fits.status, 201);
+      testMatch.same(await fits.json(), { count: 2 });
+      const many = await postForm('/uploads/counted', [
+        ['files', 'one'],
+        ['files', 'two'],
+        ['files', 'three'],
+      ]);
+      assert.equal(many.status, 413);
+      testMatch.like(await many.json(), {
+        name: 'leyyo.http.UploadCountError',
+        params: { field: 'files', maxCount: 2 },
       });
       await vi.waitFor(() => {
         testMatch.same(leftUploads(), []);

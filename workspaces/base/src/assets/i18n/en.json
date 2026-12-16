@@ -11,6 +11,7 @@
     "StreamBufferTimeoutError": "The stream did not end within {{timeoutMs}} ms",
     "StreamBufferTooLargeError": "The stream passed {{maxBytes}} bytes",
     "TooManyFilesError": "The form has more than {{limit}} files",
+    "UploadCountError": "The field {{field}} takes at most {{maxCount}} files",
     "TooManyPartsError": "The form has more than {{limit}} parts",
     "UnexpectedUploadError": "The route takes no file in {{field}}",
     "UploadTooLargeError": "The file of {{field}} is larger than {{maxSizeBytes}} bytes",

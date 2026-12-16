@@ -238,6 +238,9 @@ lowers `bodyLimitBytes` itself.
 
 The form reader knows the upload fields of the route while it reads (server-490):
 
+- **More files than a field takes** (`@Upload({ maxCount })`, as Multer's `maxCount`) stops the
+  read at the file past the count, with `UploadCountError` (413) naming the field and its count;
+  without it a field takes files up to the form's 100.
 - **A file past its field's limit** (`@Upload({ maxSizeBytes })`) stops the read as soon as it
   passes the limit, with `UploadTooLargeError` (413) naming the field and its limit; it is never
   received whole first, in memory or in a temp file (server-t492, server-t496). The media type

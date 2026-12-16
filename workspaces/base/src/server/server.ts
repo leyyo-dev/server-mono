@@ -79,6 +79,7 @@ import { httpErrorFilters, type HttpErrorFilter } from './error-filters.ts';
 import { errorReply } from './errors.ts';
 import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
+import { UploadCountError } from './errors/upload-count.error.ts';
 import { UploadTypeError } from './errors/upload-type.error.ts';
 import { faasCall } from './faas-call.ctx.ts';
 import { httpCall } from './http-call.ctx.ts';
@@ -369,7 +370,7 @@ function acceptsUploadsOf(version: RouteVersion): boolean {
 }
 /**
  * The file fields of a route's versions, by form field (server-490): a field several versions
- * take has the largest of their `maxSizeBytes`, none when one of them has none. `undefined` (any
+ * take has the largest of their `maxSizeBytes` and `maxCount`, none when one of them has none. `undefined` (any
  * field) while a lazy controller of a method with a body is not loaded, as its fields are not
  * known yet, and for an input that is not a type with fields (`@RawInput`, `unknown`), whose
  * handler reads the files of the request itself; the checks after the read (`checkUploads`) run
@@ -405,9 +406,16 @@ function uploadFieldsOf(
           : known.maxSizeBytes === undefined || source.maxSizeBytes === undefined
             ? undefined
             : Math.max(known.maxSizeBytes, source.maxSizeBytes);
+      const maxCount =
+        known === undefined
+          ? source.maxCount
+          : known.maxCount === undefined || source.maxCount === undefined
+            ? undefined
+            : Math.max(known.maxCount, source.maxCount);
       fields.set(source.key, {
         field: known?.field ?? source.field,
         ...(maxSizeBytes === undefined ? {} : { maxSizeBytes }),
+        ...(maxCount === undefined ? {} : { maxCount }),
       });
     }
   }
@@ -2360,13 +2368,17 @@ function checkMaintenance(mounted: MountedRoute, headers: Record<string, string>
   });
 }
 
-/** The size and media type limits of the upload fields. */
+/** The count, size and media type limits of the upload fields. */
 function checkUploads(sources: readonly FieldSource[], request: HttpRequest): void {
   for (const source of sources) {
     if (source.source !== 'upload') {
       continue;
     }
-    for (const file of request.files[source.key] ?? ([] as readonly HttpFile[])) {
+    const files = request.files[source.key] ?? ([] as readonly HttpFile[]);
+    if (source.maxCount !== undefined && files.length > source.maxCount) {
+      throw new UploadCountError({ field: source.field, maxCount: source.maxCount });
+    }
+    for (const file of files) {
       if (source.maxSizeBytes !== undefined && file.size > source.maxSizeBytes) {
         throw new UploadTooLargeError({ field: source.field, maxSizeBytes: source.maxSizeBytes });
       }

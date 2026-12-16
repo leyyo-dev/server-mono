@@ -5,6 +5,7 @@ import type { HttpFile } from '@leyyo/common-http';
 import { BodyTooLargeError } from './errors/body-too-large.error.ts';
 import { InvalidBodyError } from './errors/invalid-body.error.ts';
 import { TooManyFilesError } from './errors/too-many-files.error.ts';
+import { UploadCountError } from './errors/upload-count.error.ts';
 import { TooManyPartsError } from './errors/too-many-parts.error.ts';
 import { UnexpectedUploadError } from './errors/unexpected-upload.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
@@ -33,6 +34,8 @@ export interface UploadField {
   readonly field: string;
   /** The largest file the field takes; unset: any within `uploadLimitBytes`. */
   readonly maxSizeBytes?: number;
+  /** The most files the field takes; unset: any within `MULTIPART_FILES_LIMIT`. */
+  readonly maxCount?: number;
 }
 
 /** Limits of `readBody`. */
@@ -323,6 +326,8 @@ export class MultipartForm {
   private _fileBytes = 0;
   /** The declared field of the file being read; `undefined` without declared fields. */
   private _fileField: UploadField | undefined;
+  /** The files of each form field so far, for `UploadField.maxCount`. */
+  private readonly _fieldCounts = new Map<string, number>();
 
   /** A form read within `limits`. */
   constructor(limits: BodyLimits) {
@@ -363,6 +368,7 @@ export class MultipartForm {
    * @param field - The name of its form field.
    * @throws {TooManyFilesError} 413 past `MULTIPART_FILES_LIMIT` files.
    * @throws {UnexpectedUploadError} 400 for a field the route does not declare.
+   * @throws {UploadCountError} 413 past the field's `maxCount`.
    */
   startFile(field: string): void {
     this._fileCount += 1;
@@ -372,6 +378,14 @@ export class MultipartForm {
     const declared = this._limits.uploadFields;
     this._fileBytes = 0;
     this._fileField = declared === undefined ? undefined : this._declaredOf(declared, field);
+    const maxCount = this._fileField?.maxCount;
+    if (this._fileField !== undefined && maxCount !== undefined) {
+      const count = (this._fieldCounts.get(field) ?? 0) + 1;
+      this._fieldCounts.set(field, count);
+      if (count > maxCount) {
+        throw new UploadCountError({ field: this._fileField.field, maxCount });
+      }
+    }
   }
 
   /**

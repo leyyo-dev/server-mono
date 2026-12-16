@@ -76,6 +76,7 @@ export { InvalidBodyError } from './server/errors/invalid-body.error.ts';
 export { InvalidPathError } from './server/errors/invalid-path.error.ts';
 export { RouteNotFoundError } from './server/errors/route-not-found.error.ts';
 export { TooManyFilesError } from './server/errors/too-many-files.error.ts';
+export { UploadCountError } from './server/errors/upload-count.error.ts';
 export { TooManyPartsError } from './server/errors/too-many-parts.error.ts';
 export { UnexpectedUploadError } from './server/errors/unexpected-upload.error.ts';
 export { UploadTooLargeError } from './server/errors/upload-too-large.error.ts';
