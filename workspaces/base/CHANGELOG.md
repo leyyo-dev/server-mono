@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.117 (2026-12-16)
+
+Tests that ignore their input use @NoInput() (server-331)
+
 ## 2.0.116 (2026-12-14)
 
 Add the mounted routes to the application graph (common-151)

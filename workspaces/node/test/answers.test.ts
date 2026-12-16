@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
-import { Input, Logger, Output, provider } from '@leyyo/core';
+import { Logger, NoInput, Output, provider } from '@leyyo/core';
 import { EventStream, Get } from '@leyyo/common-http';
 import { Controller, httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
@@ -14,7 +14,7 @@ let enter: () => void = () => undefined;
 @Controller({ path: '/answers' })
 class AnswerController {
   @Get('/slow')
-  @Input('unknown')
+  @NoInput()
   @Output('leyyo.core.PlainText')
   async slow(): Promise<string> {
     enter();
@@ -36,14 +36,14 @@ class AnswerController {
   }
 
   @Get('/quick')
-  @Input('unknown')
+  @NoInput()
   @Output('leyyo.core.PlainText')
   quick(): string {
     return 'quick';
   }
 
   @Get('/large')
-  @Input('unknown')
+  @NoInput()
   @Output('leyyo.core.PlainText')
   large(): string {
     return 'x'.repeat(8 * 1024 * 1024);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-16)
+
+Tests that ignore their input use @NoInput() (server-331)
+
 ## 2.0.32 (2026-12-14)
 
 Read the server's port from SERVER_PORT or PORT (ServerConfig) when .http() gives none

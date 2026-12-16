@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { connect } from 'node:net';
 import { afterEach, describe, test, vi } from 'vitest';
-import { Input, Output, provider, type HandlerContext } from '@leyyo/core';
+import { NoInput, Output, provider, type HandlerContext } from '@leyyo/core';
 import { Patch } from '@leyyo/common-http';
 import { Controller, HTTP_REQUEST, httpServer, StreamBody } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
@@ -12,7 +12,7 @@ const received: number[][] = [];
 @Controller({ path: '/uploads' })
 class ChunkController {
   @Patch('/:id')
-  @Input('unknown')
+  @NoInput()
   @Output('undefined')
   chunk(_input: unknown, ctx?: HandlerContext): Promise<undefined> {
     received.push([...(ctx?.find(HTTP_REQUEST)?.rawBody ?? [])]);
@@ -27,7 +27,7 @@ const streamed: { pieces: number[][]; body: unknown; hasRaw: boolean; ended: str
 class StreamController {
   @Patch('/:id')
   @StreamBody()
-  @Input('unknown')
+  @NoInput()
   @Output('undefined')
   async chunk(_input: unknown, ctx?: HandlerContext): Promise<undefined> {
     const request = ctx?.find(HTTP_REQUEST);

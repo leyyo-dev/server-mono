@@ -2,7 +2,7 @@ import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Fqn, Input, Output, provider, type HandlerContext } from '@leyyo/core';
+import { Fqn, NoInput, Output, provider, type HandlerContext } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { Post } from '@leyyo/common-http';
 import { Controller, HTTP_REQUEST, httpServer, type HttpServerProvider } from '@leyyo/server';
@@ -14,7 +14,7 @@ import { send } from './send.ts';
 @Fqn('test.gcp.BodyController')
 class BodyController {
   @Post('/echo')
-  @Input('unknown')
+  @NoInput()
   @Output('unknown')
   echo(_input: unknown, ctx: HandlerContext): unknown {
     const body = ctx.find(HTTP_REQUEST)?.body;

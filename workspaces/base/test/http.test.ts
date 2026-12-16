@@ -963,7 +963,7 @@ describe('stereotypes', () => {
 class CallController {
   @Get('/:callId')
   @Output('unknown')
-  @Input('unknown')
+  @NoInput()
   read(_input: unknown, ctx: HandlerContext): Promise<Record<string, unknown>> {
     return Promise.resolve({
       method: httpCall.method,
@@ -983,7 +983,7 @@ class CallController {
 
   @Delete('/:callId')
   @Output('unknown')
-  @Input('unknown')
+  @NoInput()
   drop(): Promise<Record<string, unknown>> {
     return Promise.resolve({ source: callHandler.source ?? null });
   }
@@ -1342,7 +1342,7 @@ class FileController {
 
   @Get('/export')
   @Output('unknown')
-  @Input('unknown')
+  @NoInput()
   export(_input: unknown, ctx?: HandlerContext): Uint8Array {
     if (ctx !== undefined) {
       httpDownload.attach(ctx, { fileName: `export-${String(3)}.bin` });
@@ -1670,7 +1670,7 @@ class PageController {
 
   @Get('/typed')
   @Output('string')
-  @Input('unknown')
+  @NoInput()
   typed(_input: unknown, ctx?: HandlerContext): string {
     ctx?.find(HTTP_RESPONSE)?.setContentType('text/csv');
     return 'a';
@@ -2091,7 +2091,7 @@ class RedirectController {
 
   @Post('/inside')
   @Output('unknown')
-  @Input('unknown')
+  @NoInput()
   inside(_input: unknown, ctx?: HandlerContext): { ok: boolean } {
     if (ctx !== undefined) {
       httpRedirect.to(ctx, '/done', { status: 307 });
