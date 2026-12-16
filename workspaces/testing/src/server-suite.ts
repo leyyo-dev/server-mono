@@ -1017,6 +1017,7 @@ export function serverSuite(
       contextPath: 'suite',
       bodyLimitBytes: 200,
       uploadLimitBytes: 4096,
+      precognition: true,
       requestTimeoutMs: 120_000,
       cors: { origins: [APP], credentials: true, maxAgeSeconds: 600 },
       securityHeaders: true,
@@ -1189,6 +1190,37 @@ export function serverSuite(
         assert.equal(broken.status, 400);
         testMatch.like(await broken.json(), { name: 'leyyo.http.InvalidBodyError' });
       }
+    });
+
+    test(`[server-t605] Precognition: true only checks the input: 204 or the validation errors, never the handler`, async () => {
+      const check = (body: unknown, only?: string) =>
+        call('/orders', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            precognition: 'true',
+            ...(only === undefined ? {} : { 'precognition-validate-only': only }),
+          },
+          body: JSON.stringify(body),
+        });
+      const fine = await check({ title: 'new' });
+      assert.equal(fine.status, 204);
+      assert.equal(fine.headers.get('precognition'), 'true');
+      assert.equal(fine.headers.get('precognition-success'), 'true');
+      assert.ok((fine.headers.get('vary') ?? '').includes('Precognition'));
+      assert.equal(await fine.text(), '');
+      const invalid = await check({});
+      assert.equal(invalid.status, 422);
+      assert.equal(invalid.headers.get('precognition'), 'true');
+      assert.equal(invalid.headers.get('precognition-success'), null);
+      const errors = (await invalid.json()) as { items: { params: { path: string } }[] };
+      testMatch.same(
+        errors.items.map((i) => i.params.path),
+        ['$.title'],
+      );
+      // Only the fields asked about: the missing title is not this field's error.
+      assert.equal((await check({}, 'note')).status, 204);
+      assert.equal((await check({}, 'note, title')).status, 422);
     });
 
     test(`[server-t376] an error filter that changes the status changes the status of the body too`, async () => {

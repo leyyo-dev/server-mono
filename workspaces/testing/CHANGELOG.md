@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.19 (2026-12-16)
+
+Precognition: a call that only checks its input, 204 or the validation errors (rule-8, server-t605)
+
 ## 2.0.18 (2026-12-16)
 
 Compressed request bodies (gzip, deflate, br) are decompressed on every provider, within the body limit (server-338)

@@ -50,6 +50,7 @@ import {
   config,
   InputConfig,
   appGraph,
+  ValidationError,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
@@ -315,6 +316,7 @@ type LoadedController = ReadonlyMap<string, MountedRoute>;
 interface AnswerSettings {
   readonly queryMode: HttpQueryMode | undefined;
   readonly isBaggageTrusted: boolean | undefined;
+  readonly isPrecognitive: boolean | undefined;
 }
 
 /**
@@ -1566,6 +1568,7 @@ class HttpServerImpl implements HttpServer {
     return {
       queryMode: this._provider?.queryMode,
       isBaggageTrusted: this._provider?.isBaggageTrusted,
+      isPrecognitive: this._provider?.isPrecognitive,
     };
   }
 
@@ -1880,6 +1883,9 @@ class HttpServerImpl implements HttpServer {
           }
         : request;
     const raw = inputOf(mounted, read);
+    // A call that only checks its input (rule-8): the handler never runs.
+    const isPrecognition =
+      settings.isPrecognitive === true && request.headers['precognition'] === 'true';
     // The content of the files of `@Upload({ types })`, read before the call (`prepare` cannot
     // wait) and refused in it, after the declared values (server-t551).
     // A call without files has nothing to look at: no `await` for it (server-532).
@@ -1933,6 +1939,9 @@ class HttpServerImpl implements HttpServer {
       ctx.setLocal(HTTP_REQUEST, request);
       ctx.setLocal(CALL_REQUEST, request);
       ctx.setLocal(HTTP_RESPONSE, control);
+      if (isPrecognition) {
+        ctx.$leyyo.validateOnly();
+      }
       if (refused !== undefined) {
         throw refused;
       }
@@ -1945,6 +1954,22 @@ class HttpServerImpl implements HttpServer {
     Object.assign(headers, correlationHeaders);
     const replyHeaders: Record<string, string | readonly string[]> =
       cookies === undefined ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
+    if (isPrecognition) {
+      // A cache keeps the answer of a check apart from the answer of the call.
+      const checked = varyHeader.add({ ...replyHeaders, Precognition: 'true' }, 'Precognition');
+      const error = result.ok
+        ? undefined
+        : precognitionErrorOf(result.error, request.headers['precognition-validate-only']);
+      if (error === undefined) {
+        return {
+          status: 204,
+          headers: { ...checked, 'Precognition-Success': 'true' },
+          body: undefined,
+        };
+      }
+      const reply = inCall(error);
+      return { ...reply, headers: withHeaders(checked, reply.headers) };
+    }
     if (!result.ok) {
       const reply = inCall(result.error);
       return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
@@ -2226,6 +2251,31 @@ function paramsFor(picked: RouteVersion, first: RouteVersion, request: HttpReque
  * The raw input of the handler: the default source's object (the query or the JSON body, so
  * unknown fields reach `extra: 'reject'`), each field then taken from its own source.
  */
+/**
+ * The error of a call that only checked its input (`Precognition: true`), for the fields the
+ * client asks about (`Precognition-Validate-Only: title,address.city`): of a `ValidationError`
+ * only the items of those fields and of what is inside them stay, and none left means the fields
+ * are fine (`undefined`). Without the header, and for any other error, the error as it is.
+ */
+function precognitionErrorOf(error: unknown, only: string | undefined): unknown {
+  if (only === undefined || !(error instanceof ValidationError)) {
+    return error;
+  }
+  const paths = only
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '')
+    .map((name) => `$.${name}`);
+  const kept = error.leaves.filter((item) => {
+    const path = item.params['path'];
+    return (
+      typeof path === 'string' &&
+      paths.some((p) => path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`))
+    );
+  });
+  return kept.length === 0 ? undefined : ValidationError.of(kept);
+}
+
 function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
   if (mounted.inputKind === 'request') {
     return request;

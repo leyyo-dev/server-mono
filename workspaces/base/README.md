@@ -522,6 +522,14 @@ server it opens is closed too.
 
 Three options act on an answer after the handler (all off by default):
 
+- `precognition: true`: a client may ask a route to only check its input, as Laravel's Precognition
+  does (server-t605), so a form shows while it is filled the errors the real call would give. A
+  request with `Precognition: true` runs the request checks (authentication, authorization), the
+  input pipeline and the input checks, never the handler: the answer is 204 with
+  `Precognition-Success: true`, or the 422 of the real call. `Precognition-Validate-Only: title,
+address.city` keeps only the errors of those fields (and of what is inside them); none left is
+  a 204. Every such answer carries `Precognition: true` and `Vary: Precognition`. Middleware reads
+  `ctx.isValidateOnly`. Off by default: the header is ignored and the call is a real one.
 - `compression: true` (or `{ thresholdBytes, encodings }`): Brotli, zstd or gzip by
   `Accept-Encoding`, for text and JSON above 1 KB, with `Vary: Accept-Encoding`; it runs on the
   thread pool (the async zlib calls), never blocking the event loop (server-t201).

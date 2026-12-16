@@ -274,6 +274,14 @@ export interface HttpServerOptions {
    */
   readonly query?: HttpQueryMode;
   /**
+   * Lets a client ask a route to only check its input (`Precognition: true`, as Laravel's
+   * Precognition): the request checks (authentication, authorization), the input pipeline and the
+   * input checks run, the handler never does, and the answer is 204 or the validation errors;
+   * `Precognition-Validate-Only: title,address.city` keeps only the errors of those fields. Off by
+   * default: the header is then ignored and the call is a real one.
+   */
+  readonly precognition?: boolean;
+  /**
    * Compresses answers by `Accept-Encoding` (Brotli, zstd, gzip) above a size, for text and JSON;
    * `true` for the defaults. Off by default (a gateway in front usually compresses).
    */
@@ -418,6 +426,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   readonly requestTimeoutMs: number;
   /** How the query is read (`HttpServerOptions.query`). */
   readonly queryMode: HttpQueryMode;
+  /** Whether a call may only check its input (`HttpServerOptions.precognition`). */
+  readonly isPrecognitive: boolean;
   /** Whether the controllers' routes match in any case by default (`HttpServerOptions`). */
   readonly isCaseInsensitive: boolean;
   /** Where the files of multipart forms are kept by default (`HttpServerOptions.uploadStorage`). */
@@ -477,6 +487,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     this.drainTimeoutMs = options.drainTimeoutMs ?? 10_000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 300_000;
     this.queryMode = options.query ?? 'flat';
+    this.isPrecognitive = options.precognition === true;
     this.isCaseInsensitive = options.isCaseInsensitive === true;
     this.uploadStorage = options.uploadStorage ?? 'memory';
     this._uploadTempDir = options.uploadTempDir;
