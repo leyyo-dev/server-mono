@@ -93,6 +93,37 @@ class UnreadBody {
   constructor(readonly stream: AsyncIterable<Uint8Array>) {}
 }
 
+/** The names of the path parameters of a route path, in order: `/a/:id/:part` → `['id', 'part']`. */
+function namesOf(path: string): string[] {
+  return path
+    .split('/')
+    .filter((part) => part.startsWith(':'))
+    .map((part) => part.slice(1));
+}
+
+/**
+ * The `onSend` of the `HEAD` routes of `FastifyProvider` (server-395), as Fastify's own `HEAD`
+ * route of a `GET` route sends: no body, with the `Content-Length` of the body it would have; a
+ * stream is drained unread and keeps the `Content-Length` the handler set, and an answer without a
+ * body keeps the handler's or says `0`.
+ * @see RFC 9110 9.3.2
+ */
+function headOnSend(
+  _req: FastifyRequest,
+  reply: FastifyReply,
+  payload: unknown,
+  done: (error: null, payload: null) => void,
+): void {
+  if (payload instanceof Readable) {
+    payload.resume();
+  } else if (typeof payload === 'string' || payload instanceof Uint8Array) {
+    void reply.header('content-length', String(Buffer.byteLength(payload)));
+  } else if (!reply.hasHeader('content-length')) {
+    void reply.header('content-length', '0');
+  }
+  done(null, null);
+}
+
 /** The code of an error Fastify raised (`FST_ERR_BAD_URL`). */
 function codeOf(error: unknown): unknown {
   return (error as { code?: unknown } | undefined)?.code;
@@ -248,51 +279,120 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
     };
   }
 
-  /** Registers a route with the framework, after `addRoute` checked it. */
+  /**
+   * Registers a route with the framework, after `addRoute` checked it. The `HEAD` requests of a
+   * path go to one Fastify route of its own (`_mountHead`), so a `HEAD` route (`@Head`) wins over
+   * the `GET` route of its path whichever is added first (server-395); Fastify's own `HEAD` route
+   * of a `GET` route is left out.
+   */
   protected mountRoute(route: HttpProviderRoute): void {
+    if (route.method === 'GET' || route.method === 'HEAD') {
+      this._mountHead(route);
+    }
+    if (route.method === 'HEAD') {
+      return;
+    }
     this.native.route({
       method: route.method,
       url: route.path,
-      handler: async (req, reply) => {
-        const headers = this.headersOf(req.headers);
-        let read: ReadBody;
-        try {
-          read =
-            req.body instanceof UnreadBody
-              ? await readBody(req.body.stream, headers, this.bodyLimitsOf(route))
-              : { body: undefined, files: {} };
-        } catch (e) {
-          return write(
-            reply,
-            this.replyInCall(this._outsideOf(req), () =>
-              this.finish(errorReply(BaseError.cast(e)), req.headers.origin),
-            ),
-          );
-        }
-        const queryAt = req.url.indexOf('?');
-        const pathEnd = req.originalUrl.indexOf('?');
-        const answer = await route.handle({
-          method: route.method,
-          // As it came, also when a case-insensitive route rewrote the URL.
-          path: pathEnd < 0 ? req.originalUrl : req.originalUrl.slice(0, pathEnd),
-          params: req.params as Record<string, string>,
-          query: parseQuery(queryAt < 0 ? '' : req.url.slice(queryAt)),
-          headers,
-          body: read.body,
-          ...(read.raw === undefined ? {} : { rawBody: read.raw }),
-          ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
-          files: read.files,
-          ip: req.ip,
-          // The socket's, never `req.ip`: Fastify's `trustProxy` takes that from X-Forwarded-For.
-          ...(req.raw.socket.remoteAddress === undefined
-            ? {}
-            : { peer: req.raw.socket.remoteAddress }),
-          isTls: this.isTlsOf(req.raw),
-          signal: this.signalOf(reply.raw),
-        });
-        return write(reply, this.finish(answer, req.headers.origin));
-      },
+      ...(route.method === 'GET' ? { exposeHeadRoute: false } : {}),
+      handler: (req, reply) => this._serve(route, req, reply, req.params as Record<string, string>),
     });
+  }
+
+  /**
+   * The `HEAD` requests of a path, by its shape (parameters unnamed, no trailing slash): the
+   * `HEAD` route of the path when it has one, else its `GET` route.
+   */
+  private readonly _heads = new Map<
+    string,
+    { head?: HttpProviderRoute; get?: HttpProviderRoute; readonly names: readonly string[] }
+  >();
+
+  /**
+   * Adds a `GET` or `HEAD` route to the `HEAD` answer of its path; the first of a path registers a
+   * Fastify `HEAD` route that serves the `HEAD` route when there is one, else the `GET` route,
+   * without a body (`headOnSend`). Path parameters are handed on under the names of the route
+   * served, by their place.
+   */
+  private _mountHead(route: HttpProviderRoute): void {
+    const shape = route.path.replaceAll(/:[^/]+/g, ':').replace(/(.)\/$/, '$1');
+    let slot = this._heads.get(shape);
+    if (slot === undefined) {
+      const own: { head?: HttpProviderRoute; get?: HttpProviderRoute; names: string[] } = {
+        names: namesOf(route.path),
+      };
+      slot = own;
+      this._heads.set(shape, own);
+      this.native.route({
+        method: 'HEAD',
+        url: route.path,
+        onSend: headOnSend,
+        handler: (req, reply) => {
+          const served = own.head ?? own.get;
+          if (served === undefined) {
+            // Never: the slot is made for the route that is served.
+            reply.callNotFound();
+            return;
+          }
+          const given = req.params as Record<string, string>;
+          const names = namesOf(served.path);
+          const params = Object.fromEntries(
+            names.map((name, index) => [name, given[own.names[index] ?? name] ?? '']),
+          );
+          return this._serve(served, req, reply, params);
+        },
+      });
+    }
+    if (route.method === 'HEAD') {
+      slot.head = route;
+    } else {
+      slot.get = route;
+    }
+  }
+
+  /** Reads the body of a request within the route's limits and answers it through `route`. */
+  private async _serve(
+    route: HttpProviderRoute,
+    req: FastifyRequest,
+    reply: FastifyReply,
+    params: Record<string, string>,
+  ): Promise<FastifyReply> {
+    const headers = this.headersOf(req.headers);
+    let read: ReadBody;
+    try {
+      read =
+        req.body instanceof UnreadBody
+          ? await readBody(req.body.stream, headers, this.bodyLimitsOf(route))
+          : { body: undefined, files: {} };
+    } catch (e) {
+      return write(
+        reply,
+        this.replyInCall(this._outsideOf(req), () =>
+          this.finish(errorReply(BaseError.cast(e)), req.headers.origin),
+        ),
+      );
+    }
+    const queryAt = req.url.indexOf('?');
+    const pathEnd = req.originalUrl.indexOf('?');
+    const answer = await route.handle({
+      method: route.method,
+      // As it came, also when a case-insensitive route rewrote the URL.
+      path: pathEnd < 0 ? req.originalUrl : req.originalUrl.slice(0, pathEnd),
+      params,
+      query: parseQuery(queryAt < 0 ? '' : req.url.slice(queryAt)),
+      headers,
+      body: read.body,
+      ...(read.raw === undefined ? {} : { rawBody: read.raw }),
+      ...(read.stream === undefined ? {} : { bodyStream: read.stream }),
+      files: read.files,
+      ip: req.ip,
+      // The socket's, never `req.ip`: Fastify's `trustProxy` takes that from X-Forwarded-For.
+      ...(req.raw.socket.remoteAddress === undefined ? {} : { peer: req.raw.socket.remoteAddress }),
+      isTls: this.isTlsOf(req.raw),
+      signal: this.signalOf(reply.raw),
+    });
+    return write(reply, this.finish(answer, req.headers.origin));
   }
 
   /** Starts listening; the routes are registered by then. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.20 (2026-12-17)
+
+Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
+
 ## 2.0.19 (2026-12-16)
 
 Precognition: a call that only checks its input, 204 or the validation errors (rule-8, server-t605)

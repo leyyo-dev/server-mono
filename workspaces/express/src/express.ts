@@ -42,7 +42,7 @@ export class ExpressSetup extends HttpServerSetup<ExpressProvider, ExpressSetupO
   }
 }
 
-type RouteMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
+type RouteMethod = 'get' | 'head' | 'post' | 'put' | 'patch' | 'delete' | 'options';
 
 function write(res: Response, reply: HttpReply): void {
   res.status(reply.status);
@@ -195,7 +195,13 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
   /** Hands the routes to Express by specificity, then the last handlers; once. */
   private _route(): void {
     this._isRouted = true;
-    const routes = [...this._routes].sort((a, b) => compareRoutePaths(a.path, b.path));
+    // A HEAD route (`@Head`) before the GET route of its path: Express answers HEAD with the first
+    // GET route that matches when no HEAD route came before it (server-395).
+    const routes = [...this._routes].sort(
+      (a, b) =>
+        compareRoutePaths(a.path, b.path) ||
+        Number(b.method === 'HEAD') - Number(a.method === 'HEAD'),
+    );
     for (const route of routes) {
       this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
         void this.serveGuarded(req, res, () => this._serve(route, req, res));

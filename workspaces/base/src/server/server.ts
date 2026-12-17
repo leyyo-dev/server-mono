@@ -1,4 +1,5 @@
 import { streamBodyReader } from './stream-body.ts';
+import { routeBodyLimit } from './route-body-limit.ts';
 import {
   container as globalContainer,
   containerOf,
@@ -362,7 +363,7 @@ function paramsOfPath(path: string): string[] {
 }
 
 /** Methods whose requests carry no body, so no form with files. */
-const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
+const BODYLESS_METHODS: readonly string[] = ['GET', 'HEAD', 'DELETE'];
 
 /**
  * Whether a version takes the files of a form: its input has an upload field. Until its lazy
@@ -377,6 +378,23 @@ function acceptsUploadsOf(version: RouteVersion): boolean {
     ? !BODYLESS_METHODS.includes(version.method)
     : version.mounted.sources.some((f) => f.source === 'upload');
 }
+/**
+ * The body limit of a route's versions (`@BodyLimit`, server-395): the largest among the versions
+ * that have one, since the body is read before its version is picked; `undefined` when none has
+ * one, so the server's limits hold. A lazy controller not loaded yet and an isolated one tell
+ * none, so their routes read within the server's limits until then.
+ */
+function bodyLimitOf(versions: readonly RouteVersion[]): number | undefined {
+  let largest: number | undefined;
+  for (const version of versions) {
+    const own = version.mounted?.route.bodyLimitBytes;
+    if (own !== undefined && (largest === undefined || own > largest)) {
+      largest = own;
+    }
+  }
+  return largest;
+}
+
 /**
  * The file fields of a route's versions, by form field (server-490): a field several versions
  * take has the largest of their `maxSizeBytes` and `maxCount`, none when one of them has none. `undefined` (any
@@ -470,8 +488,10 @@ export interface HttpServer {
    * whose method and shape are taken already (the same path, a trailing `/` ignored, or other
    * parameter names) is never reached: it is a developer warning (`leyyo.server.route.duplicate`,
    * `leyyo.server.route.ambiguous`) and is not added.
+   * Its `bodyLimitBytes` (server-395) replaces the server's limits for it, as `@BodyLimit` does.
    * @throws {DeveloperError} `leyyo.http.no-server` without an HTTP server,
-   * `leyyo.http.reserved-path` for a path under `/leyyo/`.
+   * `leyyo.http.reserved-path` for a path under `/leyyo/`, `leyyo.http.invalid-body-limit` for a
+   * `bodyLimitBytes` that is not a whole number from 1.
    */
   addRoute(route: HttpProviderRoute): void;
   /**
@@ -607,6 +627,8 @@ class HttpServerImpl implements HttpServer {
       );
     }
     const path = joinPath(route.path);
+    // Before the route takes its shape, so a refused one leaves nothing behind.
+    routeBodyLimit.check(route);
     const below = reservedPath.belowOf(server.contextPath, path);
     reservedPath.check(below, route, 'httpServer.addRoute', route.owner);
     const shape = shapeOf(route.method, path);
@@ -865,6 +887,11 @@ class HttpServerImpl implements HttpServer {
       // A body comes as a stream only when every version of the route takes it so (file-234).
       get isBodyStreamed(): boolean {
         return versions.every((v) => v.isBodyStreamed === true);
+      },
+      // The largest `@BodyLimit` of the versions loaded (server-395): the body is read before
+      // a version is picked.
+      get bodyLimitBytes(): number | undefined {
+        return bodyLimitOf(versions);
       },
       ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
       ...(route.isInternal === true ? { isInternal: true } : {}),

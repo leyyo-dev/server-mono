@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-17)
+
+Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
+
 ## 2.0.36 (2026-12-17)
 
 @leyyo/platform: the platform catalog, presets and the start warning (server-34)

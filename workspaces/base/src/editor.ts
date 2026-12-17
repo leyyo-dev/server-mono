@@ -24,6 +24,8 @@ const ROUTE_METHODS: Readonly<Record<string, string>> = {
   Put: 'PUT',
   Patch: 'PATCH',
   Delete: 'DELETE',
+  Head: 'HEAD',
+  Options: 'OPTIONS',
 };
 /** How far a controller's base classes are followed to its contract. */
 const MAX_DEPTH = 8;

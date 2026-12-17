@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-17)
+
+Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
+
 ## 0.1.5 (2026-12-17)
 
 Optional internal port, isTls on requests, bodiless 204/304, vitestConditions

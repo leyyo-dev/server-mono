@@ -54,8 +54,8 @@ interface CheckedRoute {
 /** The environments where a route without security is closed; elsewhere it is a warning. */
 const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
 
-/** Methods whose requests carry no body: `fetch` sends none with `GET`, proxies drop it. */
-const BODYLESS_METHODS: readonly string[] = ['GET', 'DELETE'];
+/** Methods whose requests carry no body: `fetch` sends none with `GET` and `HEAD`, proxies drop it. */
+const BODYLESS_METHODS: readonly string[] = ['GET', 'HEAD', 'DELETE'];
 
 /**
  * The checks of a route that run once, as the route table is built (todo [21]-[23] of

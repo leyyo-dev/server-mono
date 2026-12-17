@@ -30,6 +30,7 @@ import { accessLog } from './access-log.ts';
 import type { BodyLimits, UploadField } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
+import { routeBodyLimit } from './route-body-limit.ts';
 import { reservedPath } from './reserved-path.ts';
 import { CorsPolicy, type CorsOptions, type RequestHeaders } from './cors.ts';
 import type { CompressionOptions, ReplyFinishSettings } from './reply-finish.ts';
@@ -190,6 +191,14 @@ export interface HttpProviderRoute {
    * the body is read whole, as on a lazy controller not loaded yet.
    */
   readonly isBodyStreamed?: boolean;
+  /**
+   * The largest body of the route, in bytes (`@BodyLimit` of `@leyyo/common-http`, server-395):
+   * it replaces the server's `bodyLimitBytes` and `uploadLimitBytes` for the route, larger or
+   * smaller, for every kind of body (JSON, text, bytes, a streamed body, the fields and files of a
+   * form together). Read before the body is read; a larger body is answered with 413
+   * (`BodyTooLargeError`), as past the server's limits. Unset: the server's limits.
+   */
+  readonly bodyLimitBytes?: number | undefined;
   /**
    * Whether the fixed parts of the path match in any case (`/Orders/All` finds `/orders/all`), to
    * imitate a legacy API (server-26); path parameters keep the case they came in. Unset: the
@@ -670,7 +679,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   /**
    * The limits of the body of a request to `route`: a route that takes no files
    * (`acceptsUploads: false`) reads a multipart form within `bodyLimitBytes` too, and the form
-   * reader knows the route's file fields (`uploadFields`).
+   * reader knows the route's file fields (`uploadFields`). A route with its own limit
+   * (`HttpProviderRoute.bodyLimitBytes`) reads every body within it instead (server-395).
    */
   protected bodyLimitsOf(route?: HttpProviderRoute): BodyLimits {
     const storage = route?.uploadStorage ?? 'memory';
@@ -690,10 +700,19 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     route: HttpProviderRoute | undefined,
     storage: UploadStorageMode,
   ): BodyLimits {
+    const { bodyLimitBytes, uploadLimitBytes } = this;
     return {
-      bodyLimitBytes: this.bodyLimitBytes,
-      uploadLimitBytes:
-        route?.acceptsUploads === false ? this.bodyLimitBytes : this.uploadLimitBytes,
+      // Read per request: the route's own limit (`@BodyLimit`) is known once its lazy controller
+      // is loaded (server-395).
+      get bodyLimitBytes(): number {
+        return route?.bodyLimitBytes ?? bodyLimitBytes;
+      },
+      get uploadLimitBytes(): number {
+        return (
+          route?.bodyLimitBytes ??
+          (route?.acceptsUploads === false ? bodyLimitBytes : uploadLimitBytes)
+        );
+      },
       // The files go to their storage as they are read (server-375).
       ...(storage === 'memory' ? {} : { uploads: { storage, dir: this.uploadTempDir } }),
       // Read only by a multipart form: the route works them out from its versions.
@@ -709,7 +728,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * The answer to a CORS preflight, before any route is looked up; `undefined` when CORS is off
-   * or the request is not a preflight. Every provider asks it first.
+   * or the request is not a preflight. Every provider asks it first, so a preflight never reaches
+   * an `OPTIONS` route (`@Options`): the preflight is the browser's question about the CORS rules,
+   * which the server answers alike for every path; the route answers a plain `OPTIONS` (server-395).
    */
   protected preflight(method: string, headers: RequestHeaders): HttpReply | undefined {
     const cors = this._cors?.preflight(method, headers);
@@ -903,7 +924,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   /**
    * Registers a route; called for every route before `listen`. The path below the context path
    * must not be under `/leyyo/` unless its owner is Leyyo's (`HttpProviderRoute.owner`).
-   * @throws {DeveloperError} `leyyo.http.reserved-path`.
+   * @throws {DeveloperError} `leyyo.http.reserved-path`, `leyyo.http.invalid-body-limit` for a
+   * `bodyLimitBytes` that is not a whole number from 1.
    */
   addRoute(route: HttpProviderRoute): void {
     reservedPath.check(
@@ -912,6 +934,7 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       `${this.label}.addRoute`,
       route.owner,
     );
+    routeBodyLimit.check(route);
     this.mountRoute(route);
     this._paths.add(route);
   }
@@ -921,7 +944,9 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * file (`httpStatic`); else, when the path has routes of other methods, `OPTIONS` answers 204
    * and any other method 405 (`MethodNotAllowedError`), both with `Allow` (server-42, server-25);
    * else 404 (`RouteNotFoundError`). With the security and CORS headers. A CORS preflight was
-   * answered before (`preflight`); `HEAD` finds the `GET` route of a path before it gets here.
+   * answered before (`preflight`); an `OPTIONS` route of the path (`@Options`) answers before the
+   * 204 (server-395); `HEAD` finds its own route (`@Head`), else the `GET` route of a path, before
+   * it gets here. The order of an `OPTIONS` request: the preflight, the route, the 204.
    * The 404, 405 and 204 are answered in a call context of their own (server-387), like a route's
    * call: the caller's correlation id when it is well-formed, else a new one, in the header and
    * the error body; the error filters and the log read that context; the metrics and the access

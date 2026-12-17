@@ -27,15 +27,19 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Body,
+  BodyLimit,
   contract,
   Cookie,
   Delete,
   EventStream,
   Get,
+  Head,
   Header,
   HttpApi,
   HttpList,
+  Options,
   PageQuery,
+  Patch,
   Path,
   Post,
   Status,
@@ -55,6 +59,7 @@ import {
   httpCall,
   httpServer,
   httpStatic,
+  StreamBody,
   UPLOAD_FILE_PREFIX,
   UploadStorage,
   type HttpServerOptions,
@@ -866,6 +871,93 @@ class SuiteUploadController {
  * `:param` at the same place, compared from the left, whichever was mounted first; a trailing `/`
  * is ignored.
  */
+class TusOffsetDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  uploadId!: string;
+}
+
+class TusGetDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+/**
+ * Routes with a body limit of their own, a streamed body, a HEAD and an OPTIONS route, as a tus
+ * server has them (server-395). The HEAD and GET routes of `/:id` name their parameter otherwise,
+ * so a provider that serves both through one route of its framework hands each its own name.
+ */
+@Controller({ path: '/tus' })
+class SuiteTusController {
+  // Answers OPTIONS itself, instead of the server's 204 with Allow.
+  @Options()
+  @NoInput()
+  @Output('undefined')
+  discover(_input: undefined, ctx?: HandlerContext): undefined {
+    const res = ctx?.find(HTTP_RESPONSE);
+    res?.setHeader('Tus-Version', '1.0.0');
+    res?.setHeader('Tus-Max-Size', '300');
+    return undefined;
+  }
+
+  // Wins over the GET route of the path; its answer goes without its body.
+  @Head('/:uploadId')
+  @Input(TusOffsetDto)
+  @Output('string')
+  @Status(200)
+  offset(input: TusOffsetDto, ctx?: HandlerContext): string {
+    ctx?.find(HTTP_RESPONSE)?.setHeader('Upload-Offset', `${input.uploadId}-7`);
+    return 'never sent';
+  }
+
+  @Get('/:id')
+  @Input(TusGetDto)
+  @Output('string')
+  one(input: TusGetDto): string {
+    return `get ${input.id}`;
+  }
+
+  // Above the server's bodyLimitBytes (200), read as it comes.
+  @Patch('/:id')
+  @StreamBody()
+  @BodyLimit(300)
+  @NoInput()
+  @Output('leyyo.core.Integer')
+  @Status(200)
+  async append(_input: undefined, ctx?: HandlerContext): Promise<number> {
+    const stream = ctx?.find(HTTP_REQUEST)?.bodyStream;
+    if (stream === undefined) {
+      return -1;
+    }
+    let bytes = 0;
+    for await (const piece of stream) {
+      bytes += piece.byteLength;
+    }
+    return bytes;
+  }
+
+  // Below the server's bodyLimitBytes.
+  @Post('/small')
+  @BodyLimit(10)
+  @Input('unknown')
+  @Output('leyyo.core.Integer')
+  @Status(200)
+  small(input: unknown): number {
+    return JSON.stringify(input).length;
+  }
+
+  // Above the server's bodyLimitBytes, for JSON and for the fields of a form alike.
+  @Post('/large')
+  @BodyLimit(1000)
+  @Input('unknown')
+  @Output('leyyo.core.Integer')
+  @Status(200)
+  large(input: unknown): number {
+    return JSON.stringify(input).length;
+  }
+}
+
 const ROUTE_TABLE: readonly (readonly [path: string, answer: string])[] = [
   ['/parts/all', 'all parts'],
   ['/parts/all/', 'all parts'],
@@ -1034,6 +1126,7 @@ export function serverSuite(
         SuiteFixedPartController,
         SuiteUploadController,
         SuiteDownloadController,
+        SuiteTusController,
       ],
     });
     const address = await server.listen();
@@ -1059,6 +1152,76 @@ export function serverSuite(
         assert.equal(res.status, 200, path);
         assert.equal(await res.json(), answer, path);
       }
+    });
+  });
+
+  describe(`body limits, streamed bodies, HEAD and OPTIONS routes (server-395)`, () => {
+    test(`[server-t627] @BodyLimit replaces bodyLimitBytes for its route, smaller or larger, JSON and forms alike`, async () => {
+      const json = (path: string, body: string): Promise<Response> =>
+        call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      const small = await json('/tus/small', '"abc"');
+      assert.equal(small.status, 200);
+      assert.equal(await small.json(), 5);
+      const refused = await json('/tus/small', JSON.stringify('x'.repeat(20)));
+      assert.equal(refused.status, 413);
+      testMatch.like(await refused.json(), { name: 'leyyo.http.BodyTooLargeError' });
+      // Larger than the server's 200 bytes.
+      const text = 'y'.repeat(500);
+      const large = await json('/tus/large', JSON.stringify(text));
+      assert.equal(large.status, 200);
+      assert.equal(await large.json(), 502);
+      const form = new FormData();
+      form.append('note', 'z'.repeat(600));
+      const posted = await call('/tus/large', { method: 'POST', body: form });
+      assert.equal(posted.status, 200);
+      const tooLarge = await json('/tus/large', JSON.stringify('w'.repeat(1200)));
+      assert.equal(tooLarge.status, 413);
+      testMatch.like(await tooLarge.json(), { name: 'leyyo.http.BodyTooLargeError' });
+    });
+
+    test(`[server-t628] a streamed body (@StreamBody) reaches its route within the route's own limit`, async () => {
+      const patch = (bytes: number): Promise<Response> =>
+        call('/tus/a', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/offset+octet-stream' },
+          body: new Uint8Array(bytes),
+        });
+      // Larger than the server's 200 bytes, within the route's 300.
+      const taken = await patch(250);
+      assert.equal(taken.status, 200);
+      assert.equal(await taken.json(), 250);
+      const refused = await patch(400);
+      assert.equal(refused.status, 413);
+      testMatch.like(await refused.json(), { name: 'leyyo.http.BodyTooLargeError' });
+    });
+
+    test(`[server-t629] a HEAD route (@Head) wins over the GET route of its path and answers without a body`, async () => {
+      const head = await call('/tus/abc', { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('upload-offset'), 'abc-7');
+      assert.equal(await head.text(), '');
+      const get = await call('/tus/abc');
+      assert.equal(get.status, 200);
+      assert.equal(await get.json(), 'get abc');
+      assert.equal(get.headers.get('upload-offset'), null);
+    });
+
+    test(`[server-t630] an OPTIONS route (@Options) answers OPTIONS itself; a CORS preflight is still the server's`, async () => {
+      const options = await call('/tus', { method: 'OPTIONS' });
+      assert.equal(options.status, 204);
+      assert.equal(options.headers.get('tus-version'), '1.0.0');
+      assert.equal(options.headers.get('allow'), null);
+      const preflight = await call('/tus', {
+        method: 'OPTIONS',
+        headers: { origin: APP, 'access-control-request-method': 'POST' },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), APP);
+      assert.equal(preflight.headers.get('tus-version'), null);
+      // A path without an OPTIONS route keeps the 204 with Allow.
+      const other = await call('/tus/abc', { method: 'OPTIONS' });
+      assert.equal(other.status, 204);
+      assert.equal(other.headers.get('allow'), 'GET, HEAD, PATCH, OPTIONS');
     });
   });
 
