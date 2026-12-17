@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.21 (2026-12-17)
+
+Raise the floor of server in server-testing
+
 ## 2.0.20 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
