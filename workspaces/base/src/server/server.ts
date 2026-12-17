@@ -256,6 +256,12 @@ interface RouteVersion {
   readonly uploadStorage: UploadStorageMode;
   /** `@StreamBody` stands on it: its body comes as a stream (`HttpRequest.bodyStream`). */
   readonly isBodyStreamed?: boolean;
+  /**
+   * The body limit of its record (`@BodyLimit`, server-633), for a version of a lazy controller:
+   * it holds until the class is loaded, then the class's (`MountedRoute.route`) does; an isolated
+   * controller is never loaded here, so its record's holds always. Unset: none was recorded.
+   */
+  readonly bodyLimitBytes?: number;
   /** Marks the route used: the first call reports it observed on the hub (`callEndpointTool`). */
   readonly observe: () => void;
   /** The FQN of its lazy controller; `undefined` for a controller loaded at start. */
@@ -293,6 +299,12 @@ interface RecordedRoute {
   readonly isEventStream?: true;
   /** `@UploadStorage` of the route, else of its controller. */
   readonly uploadStorage?: UploadStorageMode;
+  /**
+   * `@BodyLimit` of the route, else of its controller (server-633): the largest body it reads, in
+   * bytes, before its class is loaded. Left out without one; a record without it (written before
+   * leyyo/cli-mono wrote it) reads within the server's limits until the class loads.
+   */
+  readonly bodyLimitBytes?: number;
   /**
    * A route of an isolated controller: how the main thread authenticates it before its worker
    * starts (`RecordedSecurity`); left out when nothing of it stands on the route or its class.
@@ -381,13 +393,14 @@ function acceptsUploadsOf(version: RouteVersion): boolean {
 /**
  * The body limit of a route's versions (`@BodyLimit`, server-395): the largest among the versions
  * that have one, since the body is read before its version is picked; `undefined` when none has
- * one, so the server's limits hold. A lazy controller not loaded yet and an isolated one tell
- * none, so their routes read within the server's limits until then.
+ * one, so the server's limits hold. A version of a lazy controller not loaded yet, and one of an
+ * isolated controller, takes the limit of its record (server-633); once loaded, its class's.
  */
 function bodyLimitOf(versions: readonly RouteVersion[]): number | undefined {
   let largest: number | undefined;
   for (const version of versions) {
-    const own = version.mounted?.route.bodyLimitBytes;
+    const own =
+      version.mounted === undefined ? version.bodyLimitBytes : version.mounted.route.bodyLimitBytes;
     if (own !== undefined && (largest === undefined || own > largest)) {
       largest = own;
     }
@@ -522,8 +535,12 @@ export interface HttpServer {
    * again by FQN; a route whose middleware cannot be added stays closed) and answers; the client's
    * abort ends the worker. Its routes take no files and answer no streams
    * (`leyyo.http.isolated-event-stream` at start, `leyyo.http.isolated-stream` for a stream answer).
+   * The body limit of a route of a lazy or isolated controller (`@BodyLimit`) comes from its record
+   * until its class is loaded (server-633); a class that declares another one is a stale record,
+   * and its own limit holds from then on.
    * @throws {DeveloperError} `leyyo.http.no-server`, `leyyo.http.reserved-path`, and the errors
-   * of `compileHandler`; `leyyo.http.lazy-without-unit` for a record no unit lists.
+   * of `compileHandler`; `leyyo.http.lazy-without-unit` for a record no unit lists,
+   * `leyyo.http.invalid-body-limit` for a recorded body limit that is not a whole number from 1.
    */
   mount(
     options?: CompileOptions & { readonly controllers?: readonly AnyClass[] },
@@ -793,6 +810,7 @@ class HttpServerImpl implements HttpServer {
         version: r.version,
         ...(r.eventStream === undefined ? {} : { isEventStream: true as const }),
         ...(storage === undefined ? {} : { uploadStorage: storage }),
+        ...(r.bodyLimitBytes === undefined ? {} : { bodyLimitBytes: r.bodyLimitBytes }),
         ...(security === undefined ? {} : { security }),
       };
     });
@@ -888,8 +906,8 @@ class HttpServerImpl implements HttpServer {
       get isBodyStreamed(): boolean {
         return versions.every((v) => v.isBodyStreamed === true);
       },
-      // The largest `@BodyLimit` of the versions loaded (server-395): the body is read before
-      // a version is picked.
+      // The largest `@BodyLimit` of the versions (server-395), a lazy one's from its record until
+      // its class loads (server-633): the body is read before a version is picked.
       get bodyLimitBytes(): number | undefined {
         return bodyLimitOf(versions);
       },
@@ -905,7 +923,8 @@ class HttpServerImpl implements HttpServer {
   /**
    * Mounts the routes of a lazy controller from its record, importing nothing: the class is loaded
    * by the first call of any of them (`_lazyController`).
-   * @throws {DeveloperError} `leyyo.http.lazy-without-unit`, `leyyo.http.reserved-path`.
+   * @throws {DeveloperError} `leyyo.http.lazy-without-unit`, `leyyo.http.reserved-path`,
+   * `leyyo.http.invalid-body-limit` for a recorded body limit that is not a whole number from 1.
    */
   private _mountRecord(
     record: LazyRecord,
@@ -949,6 +968,8 @@ class HttpServerImpl implements HttpServer {
       }
       // The class is not known before it loads, so a lazy controller is never Leyyo's own.
       reservedPath.check(r.path, { method: r.method, path: fullPath }, where);
+      // A record edited by hand: its limit is checked as an added route's (server-633).
+      routeBodyLimit.check({ method: r.method, path: fullPath, bodyLimitBytes: r.bodyLimitBytes });
       if (!this._claim(r.method, fullPath, r.version, where, undefined)) {
         continue;
       }
@@ -968,6 +989,7 @@ class HttpServerImpl implements HttpServer {
         uploadStorage,
         observe,
         fqn: record.fqn,
+        ...(r.bodyLimitBytes === undefined ? {} : { bodyLimitBytes: r.bodyLimitBytes }),
         ...(target === undefined
           ? {}
           : {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.127 (2026-12-17)
+
+Keep the body limit of a lazy or isolated controller in its record (server-633)
+
 ## 2.0.126 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)

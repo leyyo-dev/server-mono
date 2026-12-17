@@ -50,7 +50,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   through `lazyHost` on the first call and mounts its routes then (`_prepareLazy`:
   `compileHandler`, `routeChecks`, the upload storage). The record's `data` is the argument of
   `@Controller` (`options`) and its `routes`, each with `member`, `method`, `path`, `version` and,
-  when set, `isEventStream` and `uploadStorage`, sorted by `routeKeyOf`; `_recordDataOf` builds the
+  when set, `isEventStream`, `uploadStorage` and `bodyLimitBytes` (the limit of the route until
+  its class loads, server-633), sorted by `routeKeyOf`; `_recordDataOf` builds the
   same from a loaded class for `lazyRecords.verify`, and leyyo/cli-mono's `generateLazy` writes it.
   What needs the class (input sources, security, signed links, body writers, error filters) is
   checked at that first call, never at start. `httpServer.loadLazy()` runs the same load for every
