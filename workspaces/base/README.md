@@ -113,6 +113,14 @@ and `FaasRequest` (since 2026-12-02): a package that only reads the request (the
 parameters `@leyyo/caller-idempotency` fingerprints) imports them from `@leyyo/common-http`. Each
 token is one object, whichever package it is imported from.
 
+A route with `@InputFor(mediaType, type)` (common-1987) reads a body in that media type
+(`Content-Type` without its parameters, in lower case: `httpMediaType.baseOf`) with the input
+shape of that type and hands the media type to the call (`ctx.inputMediaType`), so the input
+pipeline checks it with that type and the route's input checks, enrichers and interceptors run as
+for any call; any other body takes the main type. A field `@Body({ whole: true })` gets the whole
+body (a JSON Patch array), its other fields come from the path, the query, headers or cookies. A
+route without `@InputFor` reads no `Content-Type` for it (server-t636, server-t637).
+
 One method and path may have several versions (`@Version(2)` of `@leyyo/common-http`; its README
 has the rules). They answer through one route of the provider: `mediaVersion.pick` takes the
 version from `Content-Type` (the body) or `Accept` (no version is 1) and the route of that version

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.128 (2026-12-18)
+
+Read the input type of the request's media type (@InputFor, common-1987)
+
 ## 2.0.127 (2026-12-17)
 
 Keep the body limit of a lazy or isolated controller in its record (server-633)

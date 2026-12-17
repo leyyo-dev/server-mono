@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.22 (2026-12-18)
+
+Read the input type of the request's media type (@InputFor, common-1987)
+
 ## 2.0.21 (2026-12-17)
 
 Raise the floor of server in server-testing

@@ -13,9 +13,13 @@ import {
   CALL_REQUEST,
   ConflictError,
   correlation,
+  defineCheck,
   ErrorDef,
   Field,
+  ForbiddenError,
+  Fqn,
   Input,
+  InputFor,
   Output,
   Logger,
   NoInput,
@@ -42,6 +46,7 @@ import {
   Patch,
   Path,
   Post,
+  Query,
   Status,
   Upload,
   Version,
@@ -958,6 +963,97 @@ class SuiteTusController {
   }
 }
 
+/** A merge patch of a record (RFC 7396): its id from the path, the fields from the body. */
+class RecordMergeDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  name?: string;
+}
+
+@Fqn('leyyo.server.testing.SuiteOperationDto')
+class SuiteOperationDto {
+  @Field('leyyo.core.PlainText')
+  op!: string;
+  @Field('leyyo.core.PlainText')
+  path!: string;
+}
+
+/** A JSON Patch of a record (RFC 6902): the operations are the whole body. */
+class RecordJsonPatchDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Query()
+  @Field('leyyo.core.Integer | undefined')
+  revision?: number;
+  @Header('If-Match')
+  @Field('leyyo.core.PlainText | undefined')
+  ifMatch?: string;
+  @Body({ whole: true })
+  @Field('leyyo.server.testing.SuiteOperationDto[]')
+  operations!: SuiteOperationDto[];
+}
+
+/** An input-stage check of the record route: no operation on the root of the record. */
+const notRootDef = defineCheck({
+  fqn: 'leyyo.server.testing.NotRoot',
+  contexts: ['http'],
+  stage: 'input',
+  failure: ForbiddenError,
+});
+const NotRoot = notRootDef.factory(() => notRootDef.decorate());
+notRootDef.setCallback((ctx) => {
+  const input = ctx.input;
+  const operations =
+    input instanceof RecordJsonPatchDto
+      ? input.operations
+      : Array.isArray(input)
+        ? (input as SuiteOperationDto[])
+        : [];
+  return operations.every((o) => o.path !== '/');
+});
+
+/**
+ * A route that takes a second and a third input type by the media type of its body
+ * (`@InputFor`, common-1987): a JSON Patch with its id, revision and `If-Match`, and a bare array
+ * of operations; every other body is a merge patch.
+ */
+@Controller({ path: '/records' })
+class SuiteRecordController {
+  @Patch('/:id')
+  @Input(RecordMergeDto)
+  @InputFor('application/json-patch+json', RecordJsonPatchDto)
+  @InputFor('application/x-operations+json', 'leyyo.server.testing.SuiteOperationDto[]')
+  @NotRoot()
+  @Output('unknown')
+  @Status(200)
+  patch(
+    input: RecordMergeDto | RecordJsonPatchDto | SuiteOperationDto[],
+    ctx?: HandlerContext,
+  ): unknown {
+    const mediaType = ctx?.inputMediaType ?? null;
+    if (input instanceof RecordJsonPatchDto) {
+      return {
+        mediaType,
+        kind: 'json-patch',
+        id: input.id,
+        revision: input.revision ?? null,
+        ifMatch: input.ifMatch ?? null,
+        operations: input.operations.map((o) => [
+          o instanceof SuiteOperationDto,
+          `${o.op} ${o.path}`,
+        ]),
+      };
+    }
+    if (Array.isArray(input)) {
+      return { mediaType, kind: 'operations', operations: input.map((o) => `${o.op} ${o.path}`) };
+    }
+    return { mediaType, kind: 'merge', id: input.id, name: input.name ?? null };
+  }
+}
+
 const ROUTE_TABLE: readonly (readonly [path: string, answer: string])[] = [
   ['/parts/all', 'all parts'],
   ['/parts/all/', 'all parts'],
@@ -1127,6 +1223,7 @@ export function serverSuite(
         SuiteUploadController,
         SuiteDownloadController,
         SuiteTusController,
+        SuiteRecordController,
       ],
     });
     const address = await server.listen();
@@ -1222,6 +1319,77 @@ export function serverSuite(
       const other = await call('/tus/abc', { method: 'OPTIONS' });
       assert.equal(other.status, 204);
       assert.equal(other.headers.get('allow'), 'GET, HEAD, PATCH, OPTIONS');
+    });
+  });
+
+  describe(`input types by the media type of the body (common-1987)`, () => {
+    const patch = (body: unknown, type: string, query = '', headers: Record<string, string> = {}) =>
+      call(`/records/r7${query}`, {
+        method: 'PATCH',
+        headers: { 'content-type': type, ...headers },
+        body: JSON.stringify(body),
+      });
+
+    test(`[server-t636] a body in the media type of @InputFor is read and checked with its type, its other fields from their sources; any other body with the main type`, async () => {
+      const operations = [
+        { op: 'replace', path: '/name' },
+        { op: 'remove', path: '/note' },
+      ];
+      const jsonPatch = await patch(
+        operations,
+        'Application/JSON-Patch+JSON; charset=utf-8',
+        '?revision=3',
+        { 'if-match': '"v3"' },
+      );
+      assert.equal(jsonPatch.status, 200);
+      assert.deepEqual(await jsonPatch.json(), {
+        mediaType: 'application/json-patch+json',
+        kind: 'json-patch',
+        id: 'r7',
+        revision: 3,
+        ifMatch: '"v3"',
+        operations: [
+          [true, 'replace /name'],
+          [true, 'remove /note'],
+        ],
+      });
+      // A bare array as the whole input.
+      const bare = await patch(operations, 'application/x-operations+json');
+      assert.equal(bare.status, 200);
+      assert.deepEqual(await bare.json(), {
+        mediaType: 'application/x-operations+json',
+        kind: 'operations',
+        operations: ['replace /name', 'remove /note'],
+      });
+      // Every other media type takes the main type, with the media type the call named.
+      for (const type of ['application/merge-patch+json', 'application/json']) {
+        const merge = await patch({ name: 'Ann' }, type);
+        assert.equal(merge.status, 200, type);
+        assert.deepEqual(
+          await merge.json(),
+          { mediaType: type, kind: 'merge', id: 'r7', name: 'Ann' },
+          type,
+        );
+      }
+    });
+
+    test(`[server-t637] each type refuses what it does not take with a 422 at its path; the input-stage check runs on every type`, async () => {
+      const wrongItem = await patch([{ op: 'add' }], 'application/json-patch+json');
+      assert.equal(wrongItem.status, 422);
+      const items = ((await wrongItem.json()) as { items: { params: { path: string } }[] }).items;
+      assert.equal(items[0]?.params.path, '$.operations[0].path');
+      const bareItem = await patch([{ path: '/a' }], 'application/x-operations+json');
+      assert.equal(bareItem.status, 422);
+      testMatch.like(await bareItem.json(), { items: [{ params: { path: '$[0].op' } }] });
+      // The array in the main type's media type meets an object type: one 422 at $.
+      const asMerge = await patch([{ op: 'add', path: '/a' }], 'application/merge-patch+json');
+      assert.equal(asMerge.status, 422);
+      testMatch.like(await asMerge.json(), { items: [{ params: { path: '$' } }] });
+      // The input-stage check of the route sees the checked operations of both types.
+      for (const type of ['application/json-patch+json', 'application/x-operations+json']) {
+        const root = await patch([{ op: 'remove', path: '/' }], type);
+        assert.equal(root.status, 403, type);
+      }
     });
   });
 

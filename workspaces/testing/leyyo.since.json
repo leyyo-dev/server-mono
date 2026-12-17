@@ -5,5 +5,8 @@
   "leyyo.server.testing.FuzzController.write": "2.0.0",
   "leyyo.server.testing.LegacyFuzzController": "2.0.0",
   "leyyo.server.testing.LegacyFuzzController.all": "2.0.0",
-  "leyyo.server.testing.LegacyFuzzController.item": "2.0.0"
+  "leyyo.server.testing.LegacyFuzzController.item": "2.0.0",
+  "leyyo.server.testing.SuiteOperationDto": "2.0.0",
+  "leyyo.server.testing.SuiteOperationDto.op": "2.0.0",
+  "leyyo.server.testing.SuiteOperationDto.path": "2.0.0"
 }

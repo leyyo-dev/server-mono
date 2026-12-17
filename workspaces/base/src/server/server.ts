@@ -57,6 +57,7 @@ import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
   httpPrefer,
+  httpMediaType,
   inputShapes,
   joinPath,
   mediaVersion,
@@ -202,14 +203,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isObjectBody = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && !ArrayBuffer.isView(value);
 
-/** A route ready to answer, with what was worked out at startup. */
-interface MountedRoute {
+/** How the raw input of a route's handler is read from a request, for one input type. */
+interface InputReading {
   readonly route: HttpRoute;
-  readonly fullPath: string;
   readonly sources: readonly FieldSource[];
   /** How the handler's raw input is built (`inputShapes`). */
   readonly inputKind: InputShape['kind'];
   readonly defaultSource: HttpSource;
+}
+
+/** A route ready to answer, with what was worked out at startup. */
+interface MountedRoute extends InputReading {
+  readonly fullPath: string;
+  /**
+   * How the input is read for a body in a media type with an input type of its own (`@InputFor`,
+   * common-1987), by media type; empty for a route without one.
+   */
+  readonly inputsFor: ReadonlyMap<string, InputReading>;
   readonly plan: ReturnType<typeof compileHandler>;
   /**
    * The error filters of the route, then of its controller (`@ErrorFilter`), then of its body
@@ -1413,6 +1423,24 @@ class HttpServerImpl implements HttpServer {
       sourceError = e;
     }
     const { sources } = shape;
+    // The input of a body in a media type with an input type of its own (common-1987).
+    const inputsFor = new Map<string, InputReading>();
+    for (const mediaType of route.inputFor.keys()) {
+      try {
+        const other = inputShapes.of(route, defaultSource, mediaType);
+        inputsFor.set(mediaType, {
+          route,
+          sources: other.sources,
+          inputKind: other.kind,
+          defaultSource,
+        });
+      } catch (e) {
+        if (!(e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param')) {
+          throw e;
+        }
+        sourceError ??= e;
+      }
+    }
     const plan = compileHandler(cls, route.member, options);
     const closed = this._check(route, fullPath, where, cls, plan, shape, sourceError);
     const writer = httpBodyWriters.of({
@@ -1428,6 +1456,7 @@ class HttpServerImpl implements HttpServer {
       sources,
       inputKind: shape.kind,
       defaultSource,
+      inputsFor,
       plan,
       writer,
       filters: [...httpErrorFilters.ofRoute(cls, route.member), ...(writer?.filters ?? [])],
@@ -1945,7 +1974,16 @@ class HttpServerImpl implements HttpServer {
             query: (await nestQuery(request.query)) as unknown as HttpRequest['query'],
           }
         : request;
-    const raw = inputOf(mounted, read);
+    // The media type of the body picks the input type of an `@InputFor` (common-1987); a route
+    // without one reads no Content-Type here (server-532).
+    const mediaType =
+      mounted.inputsFor.size === 0
+        ? undefined
+        : httpMediaType.baseOf(request.headers['content-type']);
+    const raw = inputOf(
+      (mediaType === undefined ? undefined : mounted.inputsFor.get(mediaType)) ?? mounted,
+      read,
+    );
     // A call that only checks its input (rule-8): the handler never runs.
     const isPrecognition =
       settings.isPrecognitive === true && request.headers['precognition'] === 'true';
@@ -2002,6 +2040,9 @@ class HttpServerImpl implements HttpServer {
       ctx.setLocal(HTTP_REQUEST, request);
       ctx.setLocal(CALL_REQUEST, request);
       ctx.setLocal(HTTP_RESPONSE, control);
+      if (mediaType !== undefined) {
+        ctx.$leyyo.setInputMediaType(mediaType);
+      }
       if (isPrecognition) {
         ctx.$leyyo.validateOnly();
       }
@@ -2339,7 +2380,7 @@ function precognitionErrorOf(error: unknown, only: string | undefined): unknown 
   return kept.length === 0 ? undefined : ValidationError.of(kept);
 }
 
-function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
+function inputOf(mounted: InputReading, request: HttpRequest): unknown {
   if (mounted.inputKind === 'request') {
     return request;
   }
@@ -2365,6 +2406,10 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
       markWrite(value, request);
     }
     return value;
+  }
+  const whole = mounted.sources.find((s) => s.isWhole === true);
+  if (whole !== undefined) {
+    return wholeBodyInputOf(mounted, request, whole);
   }
   // A body that is not an object (an array, text, a number, a boolean, `null`, bytes) is the
   // input as it is, so the DTO type refuses it with one error at `$` (server-366): never read as
@@ -2418,6 +2463,34 @@ function inputOf(mounted: MountedRoute, request: HttpRequest): unknown {
   }
   if (isJson) {
     jsonInput.mark(raw, elsewhere);
+  }
+  markWrite(raw, request);
+  return raw;
+}
+
+/**
+ * The input of a DTO with a whole-body field (`@Body({ whole: true })`, common-1987): the body as
+ * that field's value, whatever it is (an array of a JSON Patch, a scalar), and every other field
+ * from its own source; nothing of the body is read by name.
+ */
+function wholeBodyInputOf(
+  mounted: InputReading,
+  request: HttpRequest,
+  whole: FieldSource,
+): Record<string, unknown> {
+  const raw: Record<string, unknown> = {};
+  for (const source of mounted.sources) {
+    const value = source === whole ? request.body : valueOf(source, request);
+    if (value !== undefined) {
+      raw[source.field] = value;
+    }
+  }
+  if ((request.headers['content-type'] ?? '').toLowerCase().includes('json')) {
+    // The fields of a text source are read leniently; the body is JSON.
+    jsonInput.mark(
+      raw,
+      mounted.sources.filter((s) => s !== whole).map((s) => s.field),
+    );
   }
   markWrite(raw, request);
   return raw;
