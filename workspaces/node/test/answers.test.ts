@@ -1,10 +1,14 @@
 import { strict as assert } from 'node:assert';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { Logger, NoInput, Output, provider } from '@leyyo/core';
 import { EventStream, Get } from '@leyyo/common-http';
 import { Controller, httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
+
+/** A context of the code that starts the server, which its requests must not carry. */
+const starter = new AsyncLocalStorage<string>();
 
 /** Lets the slow route answer; set when the route is entered. */
 let release: (() => void) | undefined;
@@ -40,6 +44,13 @@ class AnswerController {
   @Output('leyyo.core.PlainText')
   quick(): string {
     return 'quick';
+  }
+
+  @Get('/starter')
+  @NoInput()
+  @Output('leyyo.core.PlainText')
+  starter(): string {
+    return starter.getStore() ?? 'none';
   }
 
   @Get('/large')
@@ -107,6 +118,14 @@ function warnings(): unknown[][] {
 }
 
 describe('answers of a node:http server', () => {
+  test('[server-t638] a request carries no async context of the code that started the server (a lifecycle hook)', async () => {
+    const server = NodeHttpProvider.create().http({ port: 0, host: '127.0.0.1' }).attach();
+    httpServer.mount({ controllers: [AnswerController] });
+    const { port } = await starter.run('hook', () => server.listen());
+    const answer = await fetch(`http://127.0.0.1:${String(port)}/answers/starter`);
+    assert.equal(await answer.json(), 'none');
+  });
+
   test('[server-t590] a drain sends an answer not yet started with Connection: close and closes its keep-alive connection once it is sent', async () => {
     entered = new Promise<void>((resolve) => {
       enter = resolve;

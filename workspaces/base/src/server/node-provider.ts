@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable, type Duplex } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -25,6 +26,15 @@ import { pipeStream } from './stream.ts';
 
 /** How often a warning of connections past `maxConnections` comes at most. */
 const DROP_WARN_EVERY_MS = 60_000;
+
+/**
+ * Runs work in the async context this module was loaded in: none, when the application imports
+ * it at its top. A server listens in it, so its connections and requests carry no context of the
+ * code that started it (the lifecycle hook with its clock, the app's context): every request
+ * copied them into its own context, and a request saw the app's values before its call opened
+ * one (common-1892).
+ */
+const outsideContexts = AsyncLocalStorage.snapshot();
 const log = logger.named('leyyo.http.NodeHttpServerProvider');
 
 /** The share of a close's time kept for cutting the connections after the drain (`close`). */
@@ -507,10 +517,12 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private async _listen(server: Server, port: number): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, this.host, () => {
-        server.off('error', reject);
-        resolve();
-      });
+      outsideContexts(() =>
+        server.listen(port, this.host, () => {
+          server.off('error', reject);
+          resolve();
+        }),
+      );
     });
   }
 

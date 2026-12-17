@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import Fastify, {
@@ -28,6 +29,13 @@ import {
 import { NodeHttpServerProvider, guardStall, logStreamFailure } from '@leyyo/server/node';
 
 const log = logger.named('leyyo.http.FastifyProvider');
+
+/**
+ * Runs work in the async context this module was loaded in (none, imported at the top of the
+ * application): the server listens in it, so its requests carry no context of the code that
+ * started it, which each request would copy (common-1892).
+ */
+const outsideContexts = AsyncLocalStorage.snapshot();
 
 /** Options a Fastify server setup collects. */
 export interface FastifySetupOptions extends HttpServerSetupOptions {
@@ -397,7 +405,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
 
   /** Starts listening; the routes are registered by then. */
   async listen(): Promise<HttpAddress> {
-    await this.native.listen({ port: this.port, host: this.host });
+    await outsideContexts(() => this.native.listen({ port: this.port, host: this.host }));
     this.watchErrors(this.native.server);
     this.watchAnswers(this.native.server);
     await this.listenInternal();

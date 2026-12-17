@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.129 (2026-12-18)
+
+Listen in the module's async context, so a request inherits no bootstrap stores (common-1892)
+
 ## 2.0.128 (2026-12-18)
 
 Read the input type of the request's media type (@InputFor, common-1987)

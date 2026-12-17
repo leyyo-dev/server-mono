@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-18)
+
+Listen in the module's async context, so a request inherits no bootstrap stores (common-1892)
+
 ## 2.0.37 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
