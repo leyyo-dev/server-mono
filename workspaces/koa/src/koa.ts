@@ -140,5 +140,6 @@ export class KoaProvider extends NodeHttpServerProvider<Koa> {
       options,
     );
     this._server = undefined;
+    await this.closeInternal();
   }
 }

@@ -52,6 +52,15 @@ class OrderController {
     });
   }
 
+  @Get('/unchanged')
+  @RawInput()
+  @Output('string')
+  unchanged(_input: unknown, ctx?: HandlerContext): string {
+    ctx?.find(HTTP_RESPONSE)?.setStatus(304);
+    ctx?.find(HTTP_RESPONSE)?.setHeader('ETag', 'W/"v1"');
+    return 'the body of the cached answer';
+  }
+
   @Get('/slow')
   @RawInput()
   @Output('string')
@@ -106,6 +115,14 @@ afterEach(async () => {
 });
 
 describe('answer headers', () => {
+  test('[server-t618] a 304 the handler set goes out without its body, with its headers', async () => {
+    const memory = memoryServer([OrderController]);
+    const reply = await memory.inject({ method: 'GET', path: '/orders-api/orders/unchanged' });
+    assert.equal(reply.status, 304);
+    assert.equal(reply.body, undefined);
+    assert.equal(reply.headers['ETag'], 'W/"v1"');
+  });
+
   test('[server-t443] the X- form and a provider`s name of an own header reach the call under the plain name', async () => {
     headerAliases.rename('X-Acme-Tenant-Id', 'Tenant-Id');
     const memory = memoryServer([OrderController]);

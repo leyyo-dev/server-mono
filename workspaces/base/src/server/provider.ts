@@ -74,6 +74,9 @@ const OTHER_METHOD = '_OTHER';
  * invocation (`FaasRequest`) live in leyyo/common-mono's `@leyyo/common-http`, next to
  * `HTTP_REQUEST`, and are re-exported here.
  */
+
+/** The statuses that never carry a body. */
+const BODILESS: ReadonlySet<number> = new Set([204, 304]);
 export type { FaasRequest, HttpRequest };
 
 /** What the server answers; providers write it with their framework. */
@@ -177,6 +180,11 @@ export interface HttpProviderRoute {
    */
   readonly isEventStream?: boolean;
   /**
+   * Whether the route is internal (`ControllerOptions.isInternal`): a server on `node:http` with an
+   * internal port serves it only there; any other server serves it like the rest. Unset: no.
+   */
+  readonly isInternal?: boolean;
+  /**
    * Whether the route takes a body that is no form, no JSON and no text as a stream
    * (`@StreamBody`, `HttpRequest.bodyStream`): every version of the route asks for it. Unset:
    * the body is read whole, as on a lazy controller not loaded yet.
@@ -229,6 +237,13 @@ export interface HttpAddress {
 export interface HttpServerOptions {
   /** `SERVER_PORT`, else `PORT` (`ServerConfig`), else 8040; 0 picks a free port. */
   readonly port?: number;
+  /**
+   * The internal port (`SERVER_INTERNAL_PORT`): the servers on `node:http` serve the internal
+   * routes (`@Controller({ isInternal: true })`, the probes and metrics of `@leyyo/app-infra`) on a
+   * second listener there, and no longer on `port`. Unset, the default: one port serves all. 0
+   * picks a free port.
+   */
+  readonly internalPort?: number;
   /** `0.0.0.0` by default. */
   readonly host?: string;
   /**
@@ -708,7 +723,26 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    * writes its answers through it, error answers too. The handler's own headers win; `Vary`
    * keeps the names of both.
    */
-  protected finish(answer: HttpReply, origin?: string): HttpReply {
+  /** A reply without its body, its media type and its stream. */
+  private _withoutBody(reply: HttpReply): HttpReply {
+    if (reply.body === undefined && reply.stream === undefined && reply.contentType === undefined) {
+      return reply;
+    }
+    const kept: HttpReply = {
+      status: reply.status,
+      headers: reply.headers,
+      body: undefined,
+      ...(reply.statusText === undefined ? {} : { statusText: reply.statusText }),
+      ...(reply.version === undefined ? {} : { version: reply.version }),
+    };
+    return kept;
+  }
+
+  protected finish(given: HttpReply, origin?: string): HttpReply {
+    // 204 and 304 never carry a body (RFC 9110 15.3.5, 15.4.5): a handler that answers its value
+    // with one (a cache that answers 304 to a fresh ETag) sends none, on every provider (the Fetch
+    // API refuses a body with them).
+    const answer = BODILESS.has(given.status) ? this._withoutBody(given) : given;
     const reply =
       answer.stream === undefined
         ? answer

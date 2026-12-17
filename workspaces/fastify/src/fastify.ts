@@ -287,6 +287,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
           ...(req.raw.socket.remoteAddress === undefined
             ? {}
             : { peer: req.raw.socket.remoteAddress }),
+          isTls: this.isTlsOf(req.raw),
           signal: this.signalOf(reply.raw),
         });
         return write(reply, this.finish(answer, req.headers.origin));
@@ -299,6 +300,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
     await this.native.listen({ port: this.port, host: this.host });
     this.watchErrors(this.native.server);
     this.watchAnswers(this.native.server);
+    await this.listenInternal();
     const address = this.native.server.address() as AddressInfo;
     return { host: address.address, port: address.port };
   }
@@ -315,5 +317,6 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       },
       options,
     );
+    await this.closeInternal();
   }
 }

@@ -32,6 +32,16 @@ export class ServerConfig {
   @Alias('PORT')
   port = 8040;
   /**
+   * `SERVER_INTERNAL_PORT`: a second port for the internal routes (the probes and metrics of
+   * `@leyyo/app-infra`, `@Controller({ isInternal: true })`), served there and no longer on the main
+   * port, so the Service of the pod opens the main port only and the probes are never reached
+   * from outside. Unset, the default: one port serves everything. The servers on `node:http`
+   * only; `.http({ internalPort })` of the setup wins over it.
+   */
+  @Field('leyyo.core.Integer | undefined')
+  @Port()
+  internalPort: number | undefined;
+  /**
    * `SERVER_IS_BAGGAGE_TRUSTED`: whether the server trusts its network, so it takes the context
    * fields of the incoming W3C `baggage` header of every caller, token or not
    * (`propagation.fromInbound`). Without it a call's baggage is taken only when its token is a

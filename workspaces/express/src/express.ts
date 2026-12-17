@@ -189,6 +189,7 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       options,
     );
     this._server = undefined;
+    await this.closeInternal();
   }
 
   /** Hands the routes to Express by specificity, then the last handlers; once. */
@@ -267,6 +268,7 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       ...(req.ip === undefined ? {} : { ip: req.ip }),
       // The socket's, never `req.ip`: Express's `trust proxy` takes that from X-Forwarded-For.
       ...(req.socket.remoteAddress === undefined ? {} : { peer: req.socket.remoteAddress }),
+      isTls: this.isTlsOf(req),
     };
     write(res, this.finish(await route.handle(request), req.headers.origin));
   }

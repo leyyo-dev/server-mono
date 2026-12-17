@@ -1,22 +1,26 @@
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable, type Duplex } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { STATUS_CODES } from 'node:http';
-import { asl, BaseError, correlation, DeveloperError, logger } from '@leyyo/core';
+import { asl, BaseError, config, correlation, DeveloperError, logger } from '@leyyo/core';
+import { ServerConfig } from '../config/server.config.ts';
 import { readBody, type ReadBody } from './body.ts';
 import { errorReply } from './errors.ts';
 import { RequestTooSlowError } from './errors/request-too-slow.error.ts';
+import { RouteNotFoundError } from './errors/route-not-found.error.ts';
 import { httpCall } from './http-call.ctx.ts';
 import { requestTarget } from './request-target.ts';
 import {
+  type HttpAddress,
   type HttpCloseOptions,
+  type HttpProviderRoute,
   type HttpReply,
   HttpServerProvider,
   type HttpServerOptions,
   replyHeaders,
   replyPayload,
 } from './provider.ts';
-import { parseQuery, type HttpRouter } from './router.ts';
+import { HttpRouter, parseQuery } from './router.ts';
 import { pipeStream } from './stream.ts';
 
 /** How often a warning of connections past `maxConnections` comes at most. */
@@ -64,6 +68,12 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    * `closeAllConnections` does not reach them, and the server's close waits for them.
    */
   private readonly _upgraded = new Set<Duplex>();
+  /** The internal port of the setup (`.http({ internalPort })`); unset, the config's is read. */
+  private readonly _internalPort: number | undefined;
+  /** The internal routes, served by the internal listener only (app-2). */
+  private readonly _internalRouter = new HttpRouter();
+  /** The internal listener, once it listens. */
+  private _internalServer: Server | undefined;
   /** The servers with the permanent `'error'` listener of `watchErrors`. */
   private readonly _watched = new WeakSet<Server>();
   /** The servers whose answers `watchAnswers` follows. */
@@ -87,6 +97,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    */
   protected constructor(tech: string, name: string | undefined, options: HttpServerOptions = {}) {
     super(tech, name, options);
+    this._internalPort = options.internalPort;
     this.timeouts = {
       requestTimeoutMs: this.requestTimeoutMs,
       headersTimeoutMs: options.headersTimeoutMs ?? 60_000,
@@ -404,15 +415,103 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    * through it.
    */
   protected async listenOn(server: Server): Promise<void> {
+    await this._listen(server, this.port);
+    this.watchErrors(server);
+    this.watchAnswers(server);
+    await this.listenInternal();
+  }
+
+  /**
+   * The internal port (app-2): `.http({ internalPort })`, else `SERVER_INTERNAL_PORT`
+   * (`ServerConfig`); `undefined` when neither is set, and then one port serves every route. Read
+   * when the routes are added, after the config is loaded.
+   */
+  get internalPort(): number | undefined {
+    if (this._internalPort !== undefined) {
+      return this._internalPort;
+    }
+    return config.isLoaded ? config.get(ServerConfig).internalPort : undefined;
+  }
+
+  /** Where the internal listener listens once it runs; `undefined` without one. */
+  get internalAddress(): HttpAddress | undefined {
+    const address = this._internalServer?.address();
+    return typeof address === 'object' && address !== null
+      ? { host: address.address, port: address.port }
+      : undefined;
+  }
+
+  /**
+   * Registers a route; an internal one (`HttpProviderRoute.isInternal`) on a server with an
+   * internal port goes to the internal listener only, so the main port answers 404 for it.
+   */
+  override addRoute(route: HttpProviderRoute): void {
+    if (route.isInternal === true && this.internalPort !== undefined) {
+      this._internalRouter.add(route);
+      return;
+    }
+    super.addRoute(route);
+  }
+
+  /**
+   * Starts the internal listener, a `node:http` server of its own on the internal port and the
+   * provider's host that serves only the internal routes, when there is an internal port and an
+   * internal route; `listenOn` calls it, a provider whose framework listens itself (Fastify) calls
+   * it after the listen.
+   */
+  protected async listenInternal(): Promise<void> {
+    const port = this.internalPort;
+    if (port === undefined || this._internalServer !== undefined || this._internalRouter.isEmpty) {
+      return;
+    }
+    const server = createServer((request, response) => {
+      void this.serveGuarded(request, response, () =>
+        this.serveRouted(this._internalRouter, request, response),
+      );
+    });
+    this.applyTimeouts(server);
+    await this._listen(server, port);
+    this.watchErrors(server);
+    this._internalServer = server;
+  }
+
+  /**
+   * Closes the internal listener; the providers call it after the main server closed, so the
+   * readiness probe answers 503 on it while the main port drains. Its answers are quick (probes,
+   * metrics), so its connections are closed at once.
+   */
+  protected async closeInternal(): Promise<void> {
+    const server = this._internalServer;
+    this._internalServer = undefined;
+    if (!server?.listening) {
+      return;
+    }
+    const closing = new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+    });
+    server.closeAllConnections();
+    await closing;
+  }
+
+  /**
+   * Whether the request came over TLS: its socket is a `TLSSocket` that is encrypted (an HTTPS
+   * server of `node:https`); a plain `node:http` socket is not (security-7).
+   */
+  protected isTlsOf(request: IncomingMessage): boolean {
+    return (request.socket as { encrypted?: unknown }).encrypted === true;
+  }
+
+  /** Listens on a port of the provider's host; a failure to listen (a port in use) rejects. */
+  private async _listen(server: Server, port: number): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(this.port, this.host, () => {
+      server.listen(port, this.host, () => {
         server.off('error', reject);
         resolve();
       });
     });
-    this.watchErrors(server);
-    this.watchAnswers(server);
   }
 
   /**
@@ -625,10 +724,18 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     const found = router.match(method, url.path);
     if (found === undefined) {
       request.resume();
-      this.writeReply(
-        response,
-        await this.unmatchedReply(method, url.path, this.headersOf(request.headers), ip),
-      );
+      // The internal listener knows only its own routes: anything else is not there (404), never
+      // a static file or a 405 of the main port's routes.
+      const reply =
+        router === this._internalRouter
+          ? this.replyInCall(outside, () =>
+              this.finish(
+                errorReply(new RouteNotFoundError({ method, path: url.path })),
+                request.headers.origin,
+              ),
+            )
+          : await this.unmatchedReply(method, url.path, this.headersOf(request.headers), ip);
+      this.writeReply(response, reply);
       return;
     }
     const headers = this.headersOf(request.headers);
@@ -658,6 +765,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         files: read.files,
         signal: this.signalOf(response),
         ...(ip === undefined ? {} : { ip, peer: ip }),
+        isTls: this.isTlsOf(request),
       });
     } catch (e) {
       answer = errorReply(BaseError.cast(e));

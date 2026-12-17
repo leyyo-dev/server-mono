@@ -155,5 +155,6 @@ export class ElysiaNodeProvider extends NodeHttpServerProvider<Elysia> {
       options,
     );
     this._server = undefined;
+    await this.closeInternal();
   }
 }

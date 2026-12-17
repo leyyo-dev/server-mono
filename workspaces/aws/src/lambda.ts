@@ -329,6 +329,12 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         bodySource: new Uint8Array(bytes),
         ...(ip === undefined ? {} : { ip }),
         ...(peer === undefined ? {} : { peer }),
+        // API Gateway and function URLs take HTTPS only; an Application Load Balancer, which
+        // can listen on plain HTTP, writes the scheme it took to X-Forwarded-Proto itself.
+        isTls:
+          !isHttpEvent(event) && event.requestContext?.elb !== undefined
+            ? headers['x-forwarded-proto']?.split(',').at(-1)?.trim().toLowerCase() === 'https'
+            : true,
         faas: requestId === undefined ? {} : { invocationId: requestId },
       });
     } catch (e) {

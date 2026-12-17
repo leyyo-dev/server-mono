@@ -155,6 +155,9 @@ export abstract class FetchServerProvider<N = undefined> extends HttpFunctionPro
         // it comes, never after it was read (server-490).
         bodySource: request.body ?? new Uint8Array(),
         ...(peer === undefined ? {} : { peer, ip: peer }),
+        // The scheme of the address the runtime was asked for: the server's own TLS on Bun and
+        // Deno, the client's to the edge on Cloudflare Workers.
+        isTls: url.protocol === 'https:',
         ...(invocationId === undefined ? {} : { faas: { invocationId } }),
         signal,
       });

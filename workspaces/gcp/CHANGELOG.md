@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-17)
+
+Optional internal port, isTls on requests, bodiless 204/304, vitestConditions
+
 ## 2.0.34 (2026-12-16)
 
 Compressed request bodies (gzip, deflate, br) are decompressed on every provider, within the body limit (server-338)

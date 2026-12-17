@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.124 (2026-12-17)
+
+Optional internal port, isTls on requests, bodiless 204/304, vitestConditions
+
 ## 2.0.123 (2026-12-16)
 
 Providers for Koa, Hono, Elysia and Cloudflare Workers; Hono and Elysia listen on Node.js too (server-1, server-2, server-3, server-7)

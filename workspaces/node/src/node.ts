@@ -108,5 +108,6 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
       },
       options,
     );
+    await this.closeInternal();
   }
 }

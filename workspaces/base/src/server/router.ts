@@ -115,6 +115,11 @@ export class HttpRouter {
   /** Whether a route matches in any case (`HttpProviderRoute.isCaseInsensitive`). */
   private _hasCaseInsensitive = false;
 
+  /** Whether no route was added. */
+  get isEmpty(): boolean {
+    return this._routes.length === 0;
+  }
+
   /**
    * Adds a route at its place by specificity (`compareRoutePaths`); cached results are dropped,
    * since the new route may match them.

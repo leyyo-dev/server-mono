@@ -155,5 +155,6 @@ export class HonoNodeProvider extends NodeHttpServerProvider<Hono<HonoNodeEnv>> 
       options,
     );
     this._server = undefined;
+    await this.closeInternal();
   }
 }

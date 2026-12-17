@@ -185,6 +185,8 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
         // it comes, never after it was read (server-490).
         bodySource: this._bodyOf(request),
         ...(peer === undefined ? {} : { peer }),
+        // The address the front end was asked for, with its scheme.
+        isTls: new URL(request.url).protocol === 'https:',
         faas: invocationId === undefined ? {} : { invocationId },
       });
     } catch (e) {

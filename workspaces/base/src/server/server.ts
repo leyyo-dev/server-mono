@@ -142,6 +142,13 @@ export interface ControllerOptions {
    * `isCaseInsensitive` (`.http(...)`), off by default.
    */
   readonly isCaseInsensitive?: boolean;
+  /**
+   * Whether the controller's routes are internal (the probes and metrics of `@leyyo/app-infra`):
+   * on a server with an internal port (`SERVER_INTERNAL_PORT`, `.http({ internalPort })`) they are
+   * served only there, so a Service that opens the main port alone never lets them out of the
+   * pod; without one they are served on the main port like any other. Off by default (app-2).
+   */
+  readonly isInternal?: boolean;
 }
 
 declare module '@leyyo/core' {
@@ -697,7 +704,12 @@ class HttpServerImpl implements HttpServer {
             mounted,
             load: () => Promise.resolve(mounted),
           },
-          { owner: cls, isCaseInsensitive, isEventStream: route.eventStream !== undefined },
+          {
+            owner: cls,
+            isCaseInsensitive,
+            isEventStream: route.eventStream !== undefined,
+            isInternal: hostOptions?.isInternal === true,
+          },
         );
       }
     }
@@ -825,6 +837,7 @@ class HttpServerImpl implements HttpServer {
       readonly owner?: AnyClass;
       readonly isCaseInsensitive: boolean;
       readonly isEventStream: boolean;
+      readonly isInternal?: boolean;
     },
   ): void {
     this._versions.push(version);
@@ -854,6 +867,7 @@ class HttpServerImpl implements HttpServer {
         return versions.every((v) => v.isBodyStreamed === true);
       },
       ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
+      ...(route.isInternal === true ? { isInternal: true } : {}),
       ...(version.uploadStorage === 'memory' ? {} : { uploadStorage: version.uploadStorage }),
       handle: (request) => this._handle(versions, request),
     };

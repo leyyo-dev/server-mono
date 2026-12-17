@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-17)
+
+Optional internal port, isTls on requests, bodiless 204/304, vitestConditions
+
 ## 2.0.29 (2026-12-16)
 
 server-node, -express, -fastify take @leyyo/server ^2.0.119 (replyInCall)

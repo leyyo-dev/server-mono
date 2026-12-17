@@ -131,6 +131,17 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
    * takes from the left-most entry, chosen by the client. Without the header (a local run of the
    * Functions Framework) the socket's address.
    */
+  /**
+   * Whether the call came over TLS: the scheme Google's front end writes to `X-Forwarded-Proto`
+   * (the last entry, its own, as for the peer); without the front end (a local run) the socket's.
+   */
+  private _isTlsOf(req: Request, headers: Readonly<Record<string, string>>): boolean {
+    const proto = headers['x-forwarded-proto'];
+    return proto === undefined
+      ? (req.socket as { encrypted?: unknown }).encrypted === true
+      : proto.split(',').at(-1)?.trim().toLowerCase() === 'https';
+  }
+
   private _peerOf(req: Request, headers: Readonly<Record<string, string>>): { peer?: string } {
     const peer = platformPeer.lastForwarded(headers) ?? req.socket.remoteAddress;
     return peer === undefined ? {} : { peer };
@@ -169,6 +180,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
         ...(req.rawBody === undefined ? {} : { isBodyDecoded: true }),
         ...(req.ip === undefined ? {} : { ip: req.ip }),
         ...this._peerOf(req, headers),
+        isTls: this._isTlsOf(req, headers),
         faas: req.executionId === undefined ? {} : { invocationId: req.executionId },
       });
     } catch (e) {
