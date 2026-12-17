@@ -1,0 +1,12 @@
+{
+  "leyyo.platform.PlatformKind": {
+    "function": "Function platform",
+    "edge": "Edge runtime",
+    "runtime": "JavaScript runtime",
+    "container": "Container platform"
+  },
+  "leyyo.platform.PlatformSupport": {
+    "supported": "Supported",
+    "unsupported": "Unsupported"
+  }
+}

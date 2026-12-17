@@ -22,6 +22,7 @@
   },
   "type": "module",
   "workspaces": [
+    "workspaces/platform",
     "workspaces/base",
     "workspaces/testing",
     "workspaces/node",

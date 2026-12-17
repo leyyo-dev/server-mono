@@ -52,3 +52,7 @@ NodeHttpProvider.create()
 ```
 
 Bodies are read by Leyyo (`readBody` of `@leyyo/server`): JSON within `bodyLimitBytes`, multipart forms within `uploadLimitBytes` (`bodyLimitBytes` on a route without uploads). `native` is the `node:http` server. The peer of a call and its `ip` (`HttpRequest.peer`, `ip`) are both the socket's `remoteAddress`. Its timeouts are those of `.http(...)` (`requestTimeoutMs` 300 s, `headersTimeoutMs` 60 s, `keepAliveTimeoutMs` 72 s by default); `keepAliveTimeoutMs` and `requestTimeoutMs` of `.node(...)` win over them.
+
+## Container platforms
+
+It imports `@leyyo/platform` (a peer dependency, installed with it): on Fly.io, Heroku, Railway or Render, seen by their own variable (`FLY_APP_NAME`, `DYNO`, `RAILWAY_ENVIRONMENT_NAME`, `RENDER`), the start gives the developer warning `leyyo.platform.preset.missing` until the application imports the platform's preset (`import '@leyyo/platform/fly';`), which names the header its proxy writes the client's address into. The trusted range of that proxy stays the deployment's (`CALLER_IP_TRUSTED_PROXIES`): none of these platforms publishes one. See the README of `@leyyo/platform`.

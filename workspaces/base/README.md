@@ -92,7 +92,9 @@ A field without a source decorator comes from the query (`GET`, `DELETE`) or the
 `PUT`, `PATCH`), or from the path when the route has a parameter of its name. An input typed by an
 interface or a type alias (no `@Input`, its type recorded in `types.json` by `leyyo gen`) follows
 the same rule over the fields of its record and of the types it extends; it has no decorators, so a
-field never comes from a header or a cookie (a DTO class with `@Header` does) (server-t468). An input of a type
+field comes from a header or a cookie only when its type says so: `InHeader<T, 'Tenant-Id'>` and
+`InCookie<T, 'cart'>` of `@leyyo/rule-types` (without a name, the field's own), as `@Header` and
+`@Cookie` on a DTO class (server-330); never otherwise (server-t468). An input of a type
 without recorded fields (`@Input('unknown')`, a string, a union) takes the query or the body as it
 is, with the path parameters added by name when it is an object; a route with no input type at all
 (`@RawInput()`) gets the request. A list route

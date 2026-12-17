@@ -1,0 +1,10 @@
+{
+  "leyyo.platform.PlatformKind": "2.0.0",
+  "leyyo.platform.PlatformKind#container": "2.0.0",
+  "leyyo.platform.PlatformKind#edge": "2.0.0",
+  "leyyo.platform.PlatformKind#function": "2.0.0",
+  "leyyo.platform.PlatformKind#runtime": "2.0.0",
+  "leyyo.platform.PlatformSupport": "2.0.0",
+  "leyyo.platform.PlatformSupport#supported": "2.0.0",
+  "leyyo.platform.PlatformSupport#unsupported": "2.0.0"
+}

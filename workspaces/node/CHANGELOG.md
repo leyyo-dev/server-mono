@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-17)
+
+@leyyo/platform: the platform catalog, presets and the start warning (server-34)
+
 ## 2.0.35 (2026-12-17)
 
 Optional internal port, isTls on requests, bodiless 204/304, vitestConditions

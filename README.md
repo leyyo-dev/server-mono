@@ -47,6 +47,7 @@ the frameworks and the clouds that serve its routes. The core (`@leyyo/core`) an
 | render        | `workspaces/render`        | `@leyyo/server-render`        | `@Render`: a route answered as an HTML page of a template (`x-be-component`)          |
 | link-sql      | `workspaces/link-sql`      | `@leyyo/server-link-sql`      | the marks of signed links made for one use on a SQL connection (`x-be-component`)     |
 | link-document | `workspaces/link-document` | `@leyyo/server-link-document` | the marks of signed links made for one use on a document store (`x-be-component`)     |
+| platform      | `workspaces/platform`      | `@leyyo/platform`             | the platform catalog and the presets of the container platforms (`x-be-component`)    |
 
 `/leyyo/` (below the context path) is reserved for the endpoints Leyyo defines; `@leyyo/server`
 refuses a route of the application there at startup (see `workspaces/base/README.md`). Routes are
