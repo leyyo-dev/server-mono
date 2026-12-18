@@ -4,8 +4,10 @@ import {
   deployment,
   DeveloperError,
   developerWarnings,
+  ENTITY_TAG,
   type Environment,
   type ErrorParams,
+  findByFqn,
   getFqn,
   type HandlerPlan,
   registry,
@@ -79,8 +81,11 @@ export interface RouteChecks {
   /**
    * The advice of a route (server-24): warned of, the route running as usual. A part of the path
    * with a capital letter or `_` (`nam.6`: lowercase kebab-case; `/getUsers`, `/user_profile`), a
-   * part written twice in a row (`/api/api/...`), and a `GET` that answers a plain array instead of
-   * `{ items, pagination }` (`pag.3.1`).
+   * part written twice in a row (`/api/api/...`), a `GET` that answers a plain array instead of
+   * `{ items, pagination }` (`pag.3.1`), and an answer type that is an entity or holds one
+   * (`leyyo.server.route.output.entity`: a class whose decorators carry `ENTITY_TAG` of
+   * `@leyyo/core`, as `@Entity` of `@leyyo/entity` does), where every field of the record would
+   * go out, internal ones too.
    */
   adviceOf(checked: CheckedRoute): RouteProblem[];
   /**
@@ -328,7 +333,56 @@ class RouteChecksImpl implements RouteChecks {
         },
       });
     }
+    const entities = route.output === undefined ? [] : this._entitiesOf(route.output, new Set());
+    if (entities.length > 0) {
+      advice.push({
+        key: 'leyyo.server.route.output.entity',
+        code: 'leyyo.http.entity-output',
+        message: `${shown} of ${where} answers the entity ${entities.join(', ')}`,
+        params: {
+          route: shown,
+          entities,
+          target: where,
+          hint: 'An entity is the stored record: every field of it goes out, internal ones too (a password hash, a tenant, a flag of the back office), and a field added to the record later goes out unnoticed. An answer type (a DTO) names what the client sees.',
+          fix: `Answer a DTO of the fields the client needs from ${where} (@Output(BikeView)), made from the entity (PickType, OmitType) or the view of the entity's routes.`,
+        },
+      });
+    }
     return advice;
+  }
+
+  /**
+   * The names of the entities an answer type is or holds: a class named by a `ref` whose
+   * decorators carry `ENTITY_TAG`, also as an item of an array, a tuple, a union or an
+   * intersection, or a type argument (`HttpList<Bike>`). Each name once, in the order met.
+   */
+  private _entitiesOf(node: TypeNode, seen: Set<string>): string[] {
+    switch (node.kind) {
+      case 'ref': {
+        const own: string[] = [];
+        if (!seen.has(node.name)) {
+          seen.add(node.name);
+          const target = findByFqn(node.name);
+          if (
+            typeof target === 'function' &&
+            registry
+              .decoratorsOf(target as AnyClass, { tags: [ENTITY_TAG] })
+              .some((e) => e.member === undefined)
+          ) {
+            own.push(node.name);
+          }
+        }
+        return [...own, ...node.args.flatMap((a) => this._entitiesOf(a, seen))];
+      }
+      case 'array':
+        return this._entitiesOf(node.item, seen);
+      case 'tuple':
+      case 'union':
+      case 'intersection':
+        return node.items.flatMap((i) => this._entitiesOf(i, seen));
+      case 'literal':
+        return [];
+    }
   }
 
   caseTwinOf(first: ConflictingRoute, second: ConflictingRoute): RouteProblem {

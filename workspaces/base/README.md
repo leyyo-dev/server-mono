@@ -190,14 +190,15 @@ other routes run.
 | `leyyo.server.route.output.dropped` | `@Status(204)` with an `@Output` of a value (a 204 has no body); `@Output('undefined')` says it returns nothing and is fine |
 | `leyyo.server.route.unsecured`      | neither security nor `@Public`                                                                                              |
 
-Advice is warned of the same way and never closes a route (server-t601, server-t602):
+Advice is warned of the same way and never closes a route (server-t601, server-t602, server-t643):
 
-| Key                                | Advice                                                                                                                |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `leyyo.server.route.path.case`     | a part of the path with a capital letter or `_` (`/getUsers`, `/user_profile`); paths are lowercase kebab-case        |
-| `leyyo.server.route.path.repeated` | a part twice in a row (`/api/api/orders`): a prefix given by the context path and the controller, or by both paths    |
-| `leyyo.server.route.path.twin`     | two routes of one method whose paths differ only in case (`/Reports`, `/reports`); both are mounted                   |
-| `leyyo.server.route.output.list`   | a `GET` whose `@Output` is a plain array; a list answers `{ items, pagination }` (`HttpList` of `@leyyo/common-http`) |
+| Key                                | Advice                                                                                                                                                                                                                                  |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.server.route.path.case`     | a part of the path with a capital letter or `_` (`/getUsers`, `/user_profile`); paths are lowercase kebab-case                                                                                                                          |
+| `leyyo.server.route.path.repeated` | a part twice in a row (`/api/api/orders`): a prefix given by the context path and the controller, or by both paths                                                                                                                      |
+| `leyyo.server.route.path.twin`     | two routes of one method whose paths differ only in case (`/Reports`, `/reports`); both are mounted                                                                                                                                     |
+| `leyyo.server.route.output.list`   | a `GET` whose `@Output` is a plain array; a list answers `{ items, pagination }` (`HttpList` of `@leyyo/common-http`)                                                                                                                   |
+| `leyyo.server.route.output.entity` | an answer type that is an entity or holds one (`HttpList<Bike>`): a class whose decorator carries `ENTITY_TAG` of `@leyyo/core` (`@Entity` of `@leyyo/entity`); every field of the record would go out, internal ones too; answer a DTO |
 
 A route has security when a middleware of its chain (the app's, the class's or the method's)
 carries the `security` tag, as those of `@leyyo/security` do; `@Public` (a decorator tagged

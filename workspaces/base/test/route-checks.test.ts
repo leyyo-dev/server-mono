@@ -7,6 +7,7 @@ import {
   defineCheck,
   developerTodos,
   developerWarnings,
+  ENTITY_TAG,
   Field,
   Fqn,
   Input,
@@ -16,7 +17,7 @@ import {
   Suppress,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { Body, Get, Path, Post, Query, Status } from '@leyyo/common-http';
+import { Body, Get, HttpList, Path, Post, Query, Status } from '@leyyo/common-http';
 import { BikeCategoryItems } from '@leyyo/test-velo';
 import {
   compareRoutePaths,
@@ -410,6 +411,64 @@ describe('routes that cannot work', () => {
       await memory.inject({ method: 'GET', path: '/api/api/getUsers/7/user_profile' }),
       { status: 200, body: 'camel' },
     );
+  });
+
+  test('[server-t643] an answer type that is or holds an entity is a warning and the route runs as usual', async () => {
+    const warned = warnings();
+    const memory = MemoryHttpProvider.create().attach();
+    // A class decorator tagged as `@Entity` of `@leyyo/entity` tags its own.
+    const entityDef = registry.define({
+      fqn: 'velo.test.Entity',
+      targets: ['class'],
+      tags: [ENTITY_TAG],
+    });
+    const Entity = entityDef.factory(() => entityDef.decorate(undefined));
+    @Entity()
+    @Fqn('velo.test.BikeRecord')
+    class BikeRecord {
+      @Field('string')
+      name!: string;
+      @Field('string')
+      secret!: string;
+    }
+    @Fqn('velo.test.BikeView')
+    class BikeView {
+      @Field('string')
+      name!: string;
+    }
+    @Controller({ path: '/bikes' })
+    class EntityAnswerController {
+      @Get('/:id')
+      @Output(BikeRecord)
+      one(): BikeRecord {
+        return Object.assign(new BikeRecord(), { name: 'Velo', secret: 's' });
+      }
+
+      @Get('/')
+      @Output(HttpList.type(BikeRecord))
+      list(): HttpList<BikeRecord> {
+        return { items: [], pagination: {} };
+      }
+
+      @Post('/')
+      @Output(BikeView)
+      create(): BikeView {
+        return Object.assign(new BikeView(), { name: 'Velo' });
+      }
+    }
+    httpServer.mount({ controllers: [EntityAnswerController] });
+    testMatch.like(
+      warned().filter((w) => w.key === 'leyyo.server.route.output.entity'),
+      [
+        { params: { entities: ['velo.test.BikeRecord'], target: 'EntityAnswerController.one' } },
+        { params: { entities: ['velo.test.BikeRecord'], target: 'EntityAnswerController.list' } },
+      ],
+    );
+    assert.equal(warned().filter((w) => w.key === 'leyyo.server.route.output.entity').length, 2);
+    testMatch.like(await memory.inject({ method: 'GET', path: '/bikes/7' }), {
+      status: 200,
+      body: { name: 'Velo' },
+    });
   });
 
   test('[server-t602] two paths that differ only in case are warned of once, and both run', async () => {

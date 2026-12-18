@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.131 (2026-12-19)
+
+server: advice when a handler answers an entity (server-24)
+
 ## 2.0.130 (2026-12-18)
 
 server: route index per method, one-frame answer, no per-call closures (server-532, server-533)
