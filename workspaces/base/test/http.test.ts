@@ -639,6 +639,90 @@ describe('router', () => {
     }
   });
 
+  test('[server-t639] the route index finds what a scan of the patterns finds: trailing slashes, empty parts, parameters next to fixed parts, ids past the cache (server-532)', () => {
+    const paths = [
+      '/',
+      '/bikes',
+      '/bikes/:id',
+      '/bikes/count',
+      '/bikes/:id/parts',
+      '/bikes/:id/parts/:partId',
+      '/:area/fixed',
+      '/:area/:id',
+      '/files/:name.json',
+      '/a.b/c',
+    ];
+    const added = paths.map((path) => route(path));
+    const router = new HttpRouter();
+    for (const each of added) {
+      router.add(each);
+    }
+    const sorted = [...added].sort((x, y) => compareRoutePaths(x.path, y.path));
+    const scan = (request: string): HttpProviderRoute | undefined =>
+      sorted.find((r) =>
+        new RegExp(
+          `^${r.path
+            .split('/')
+            .map((part) =>
+              part.startsWith(':') ? '[^/]+' : part.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+            )
+            .join('/')}/?$`,
+        ).test(request),
+      );
+    const requests = [
+      '/',
+      '',
+      '//',
+      '/bikes',
+      '/bikes/',
+      '/bikes//',
+      '/bikes/count',
+      '/bikes/count/',
+      '/bikes/7/parts',
+      '/bikes/7/parts/',
+      '/bikes//parts',
+      '/bikes/7/parts/3',
+      '/bikes/7/parts/3/',
+      '/bikes/7/parts/3/x',
+      '/x/fixed',
+      '/x/y',
+      '/x/y/',
+      '/x',
+      '/files/report.json',
+      '/files/report.json/',
+      '/a.b/c',
+      '/aXb/c',
+      '/BIKES',
+    ];
+    for (let id = 0; id < 1_200; id++) {
+      requests.push(`/bikes/${String(id)}`);
+    }
+    for (const request of requests) {
+      assert.equal(router.match('GET', request)?.route, scan(request), request);
+    }
+    testMatch.same(router.match('GET', '/bikes/1199/parts/9/')?.params, {
+      id: '1199',
+      partId: '9',
+    });
+    assert.equal(router.match('POST', '/bikes'), undefined);
+  });
+
+  test('[server-t640] the index keeps case-insensitive routes, the HEAD fallback and the methods apart (server-532)', () => {
+    const router = new HttpRouter();
+    router.add({ ...route('/Orders/All/:id'), isCaseInsensitive: true });
+    router.add(route('/orders/:id'));
+    router.add({ ...route('/items'), method: 'POST' });
+    testMatch.same(router.match('GET', '/ORDERS/all/Ab')?.params, { id: 'Ab' });
+    assert.equal(router.match('GET', '/ORDERS/all/Ab')?.route.path, '/Orders/All/:id');
+    assert.equal(router.match('GET', '/orders/7')?.route.path, '/orders/:id');
+    assert.equal(router.match('GET', '/Orders/7'), undefined);
+    assert.equal(router.match('HEAD', '/orders/7')?.route.path, '/orders/:id');
+    assert.equal(router.match('GET', '/items'), undefined);
+    assert.equal(router.match('POST', '/items')?.route.path, '/items');
+    router.add(route('/items'));
+    assert.equal(router.match('GET', '/items')?.route.method, 'GET');
+  });
+
   test('[server-t160] a path parameter that is not valid percent-encoding is a 400, not a URIError', () => {
     const router = new HttpRouter();
     router.add(route('/items/:itemId'));

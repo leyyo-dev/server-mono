@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.130 (2026-12-18)
+
+server: route index per method, one-frame answer, no per-call closures (server-532, server-533)
+
 ## 2.0.129 (2026-12-18)
 
 Listen in the module's async context, so a request inherits no bootstrap stores (common-1892)

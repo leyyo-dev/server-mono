@@ -13,6 +13,25 @@ interface CompiledRoute {
   /** Per part of the path, whether it is a `:param`, for the order of `compareRoutePaths`. */
   readonly shape: readonly boolean[];
   readonly names: readonly string[];
+  /**
+   * The parts of the path, `:param` ones as they are; a case-sensitive route is matched by them,
+   * without running its pattern (V8 compiles a pattern at its first run, server-562).
+   */
+  readonly parts: readonly string[];
+  /** Its place in the order of the routes, set when the index is built. */
+  rank: number;
+}
+
+/**
+ * A node of the index of a method's routes, by the parts of their paths: a fixed part by its
+ * upper case (a case-insensitive route matches it in any case), every `:param` as one child.
+ */
+interface IndexNode {
+  /** Made at the first fixed child, as `ends` at the first route: most nodes have one or none. */
+  fixed: Map<string, IndexNode> | undefined;
+  param: IndexNode | undefined;
+  /** The routes whose path ends here. */
+  ends: CompiledRoute[] | undefined;
 }
 
 /** The parsed query of a URL's search part. */
@@ -114,6 +133,8 @@ export class HttpRouter {
   private readonly _matches = new RecentCache<RouteMatch | null>(CACHE_SIZE);
   /** Whether a route matches in any case (`HttpProviderRoute.isCaseInsensitive`). */
   private _hasCaseInsensitive = false;
+  /** The index of the routes by method, built at the first search after an add (server-532). */
+  private _index: Map<string, IndexNode> | undefined;
 
   /** Whether no route was added. */
   get isEmpty(): boolean {
@@ -159,8 +180,11 @@ export class HttpRouter {
       pattern: new RegExp(`^${source}/?$`, flags),
       names,
       shape,
+      parts: route.path.split('/'),
+      rank: 0,
     });
     this._matches.clear();
+    this._index = undefined;
   }
 
   /**
@@ -235,9 +259,41 @@ export class HttpRouter {
     return found === undefined && method === 'HEAD' ? this._findOf('GET', path) : found;
   }
 
+  /**
+   * The first route of the method, in their order, whose pattern takes the path. Only the routes
+   * the index gives for the parts of the path are tried, not every route (server-532: a path not
+   * cached ran every pattern, about 27 µs at 200 routes). A case-sensitive candidate is compared
+   * part by part (`valuesOf`), as its pattern would; a case-insensitive one runs its pattern.
+   */
   private _findOf(method: string, path: string): RouteMatch | undefined {
-    for (const { route, pattern, names } of this._routes) {
-      const found = route.method === method ? pattern.exec(path) : null;
+    const root = this._indexOf(method);
+    if (root === undefined) {
+      return undefined;
+    }
+    const candidates: CompiledRoute[] = [];
+    this._collect(root, path.split('/'), 0, candidates);
+    if (candidates.length > 1) {
+      candidates.sort((a, b) => a.rank - b.rank);
+    }
+    let parts: readonly string[] | undefined;
+    for (const candidate of candidates) {
+      const { route, pattern, names } = candidate;
+      if (route.isCaseInsensitive !== true) {
+        parts ??= path.split('/');
+        const values = valuesOf(candidate.parts, parts);
+        if (values !== undefined) {
+          return {
+            route,
+            params: Object.freeze(
+              Object.fromEntries(
+                names.map((name, index) => [name, this._decode(values[index] ?? '')]),
+              ),
+            ),
+          };
+        }
+        continue;
+      }
+      const found = pattern.exec(path);
       if (found !== null) {
         return {
           route,
@@ -252,6 +308,69 @@ export class HttpRouter {
     return undefined;
   }
 
+  /** The index of the method's routes, built again after an add. */
+  private _indexOf(method: string): IndexNode | undefined {
+    if (this._index === undefined) {
+      const index = new Map<string, IndexNode>();
+      this._routes.forEach((compiled, rank) => {
+        compiled.rank = rank;
+        let node = index.get(compiled.route.method);
+        if (node === undefined) {
+          node = newIndexNode();
+          index.set(compiled.route.method, node);
+        }
+        for (const part of compiled.route.path.split('/')) {
+          if (part.startsWith(':')) {
+            node.param ??= newIndexNode();
+            node = node.param;
+          } else {
+            const key = part.toUpperCase();
+            node.fixed ??= new Map();
+            let child = node.fixed.get(key);
+            if (child === undefined) {
+              child = newIndexNode();
+              node.fixed.set(key, child);
+            }
+            node = child;
+          }
+        }
+        (node.ends ??= []).push(compiled);
+      });
+      this._index = index;
+    }
+    return this._index.get(method);
+  }
+
+  /**
+   * Adds the routes whose paths may take the parts from `at` on: each part goes to the fixed
+   * child of its upper case and, when it is not empty, to the `:param` child; a last empty part
+   * is the trailing slash every pattern allows.
+   */
+  private _collect(
+    node: IndexNode,
+    parts: readonly string[],
+    at: number,
+    out: CompiledRoute[],
+  ): void {
+    if (at === parts.length) {
+      if (node.ends !== undefined) {
+        out.push(...node.ends);
+      }
+      return;
+    }
+    const part = parts[at] ?? '';
+    if (part === '' && at === parts.length - 1 && node.ends !== undefined) {
+      out.push(...node.ends);
+    }
+    const fixed = node.fixed?.get(part.toUpperCase());
+    if (fixed !== undefined) {
+      this._collect(fixed, parts, at + 1, out);
+    }
+    if (part !== '' && node.param !== undefined) {
+      this._collect(node.param, parts, at + 1, out);
+    }
+  }
+
   /** A path parameter decoded; malformed percent-encoding is the client's mistake (400). */
   private _decode(raw: string): string {
     try {
@@ -260,6 +379,37 @@ export class HttpRouter {
       throw InvalidPathError.from(e);
     }
   }
+}
+
+/**
+ * The values of the `:param` parts when the parts of a request take the parts of a route, as its
+ * pattern would: a fixed part exactly, a `:param` any part that is not empty, and one empty part
+ * more at the end (the trailing slash); `undefined` otherwise.
+ */
+function valuesOf(own: readonly string[], parts: readonly string[]): string[] | undefined {
+  const isSlashed = parts.length === own.length + 1 && parts[own.length] === '';
+  if (parts.length !== own.length && !isSlashed) {
+    return undefined;
+  }
+  const values: string[] = [];
+  for (let index = 0; index < own.length; index++) {
+    const expected = own[index] ?? '';
+    const part = parts[index] ?? '';
+    if (expected.startsWith(':')) {
+      if (part === '') {
+        return undefined;
+      }
+      values.push(part);
+    } else if (part !== expected) {
+      return undefined;
+    }
+  }
+  return values;
+}
+
+/** An empty node of the route index. */
+function newIndexNode(): IndexNode {
+  return { fixed: undefined, param: undefined, ends: undefined };
 }
 
 /** Parsed queries by their search part, shared by every caller. */

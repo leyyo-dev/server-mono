@@ -1600,25 +1600,36 @@ class HttpServerImpl implements HttpServer {
       }
     }
     picked.observe();
-    // A mounted route goes on at once: no `await` of a load that already happened (server-532).
+    // A mounted route goes on at once: no `await` of a load that already happened, and no object
+    // for its result (server-532).
     const loaded =
-      picked.isolated === undefined
-        ? picked.mounted === undefined
-          ? await this._loadOf(picked, request)
-          : { mounted: picked.mounted }
-        : {
+      picked.isolated !== undefined
+        ? {
             reply: await this._answerIsolated(
               picked,
               picked.isolated,
               paramsFor(picked, first, request),
               refused,
             ),
-          };
+          }
+        : picked.mounted === undefined
+          ? await this._loadOf(picked, request)
+          : undefined;
     let reply: HttpReply;
-    if ('reply' in loaded) {
+    if (loaded !== undefined && 'reply' in loaded) {
       reply = loaded.reply;
     } else {
-      const { mounted } = loaded;
+      const mounted = loaded === undefined ? picked.mounted : loaded.mounted;
+      if (mounted === undefined) {
+        throw new DeveloperError(
+          'leyyo.http.route.not-mounted',
+          'the route was neither loaded nor mounted',
+          {
+            method: first.method,
+            path: first.fullPath,
+          },
+        );
+      }
       const answered = await this._answer(mounted, paramsFor(picked, first, request), refused);
       // A deprecated route says so in every answer, its errors too (RFC 9745, RFC 8594).
       reply =
@@ -1888,20 +1899,16 @@ class HttpServerImpl implements HttpServer {
 
   /**
    * Answers a call of a route, marked as running for the watch of the event loop (server-526);
-   * `refused` fails it before the input is read (a version).
+   * `refused` fails it before the input is read (a version). One async frame: the watch's start
+   * and end are in `_answerRoute` (server-532).
    */
-  private async _answer(
+  private _answer(
     mounted: MountedRoute,
     request: HttpRequest,
     refused?: BaseError,
     settings: AnswerSettings = this._settingsOf(),
   ): Promise<HttpReply> {
-    const done = loopWatch.enter(mounted.label);
-    try {
-      return await this._answerRoute(mounted, request, refused, settings);
-    } finally {
-      done();
-    }
+    return this._answerRoute(mounted, request, refused, settings);
   }
 
   private async _answerRoute(
@@ -1910,369 +1917,402 @@ class HttpServerImpl implements HttpServer {
     refused: BaseError | undefined,
     settings: AnswerSettings,
   ): Promise<HttpReply> {
-    if (mounted.closed !== undefined) {
-      const closed = mounted.closed;
-      // The client sees a hidden 500; the log names the problem, as the warning at start did.
-      const answer = (): Promise<HttpReply> => {
-        log.error('a closed route was called', closed, {
-          route: `${mounted.route.method} ${mounted.fullPath}`,
-        });
-        return Promise.resolve(errorReply(closed, { request, filters: mounted.filters }));
-      };
-      // In a context of its own, as a call: the answer and the log line carry the correlation id
-      // of this request, never one the process had before (nvl finding of 2026-12-03).
-      const given = correlation.fromHeaders(request.headers);
-      return given === undefined
-        ? asl.run('http', answer)
-        : asl.run('http', answer, { correlationId: given });
-    }
-    const headers: Record<string, string> = {};
-    let status: number | undefined;
-    let contentType: string | undefined;
-    let cookies: Map<string, string> | undefined;
-    const control: HttpResponseControl = {
-      setStatus: (value) => {
-        status = value;
-      },
-      setHeader: (name, value) => {
-        headers[name] = value;
-      },
-      setContentType: (type) => {
-        contentType = type;
-      },
-      setCookie: (name, value, options) => {
-        (cookies ??= new Map()).set(name, stringifySetCookie({ ...options, name, value }));
-      },
-    };
-    const correlationHeaders: Record<string, string> = {};
-    // The call's context ends with `invoke`; the error answer is made in it (the filters read the
-    // context, `Content-Language` the language the call's middleware set: `callLanguage`).
-    const answerError = (thrown: unknown): HttpReply =>
-      errorReply(thrown, { request, filters: mounted.filters });
-    // The call's context, taken once in it (server-560): every piece of work of the answer that
-    // reads the context runs through it. One capture instead of a `bind` per callback, about a
-    // quarter of the memory and the time; before the call ran, the work runs as it is.
-    let inScope: <R>(work: () => R) => R = (work) => work();
-    // An object, not a `let`: the callback of `invoke` sets it, which narrowing does not see.
-    const call = { isIn: false };
-    const inCall = (thrown: unknown): HttpReply => inScope(() => answerError(thrown));
-    // Runs a piece of work of the answer's stream (its failure log) in the call's context; made
-    // only for a stream (common-1892).
-    const runInCall = (): ((work: () => void) => void) => (work) => {
-      inScope(work);
-    };
-    // The writer runs in the call's context too: its helpers read the language and the fields.
-    const writer = mounted.writer;
-    const write =
-      writer === undefined
-        ? undefined
-        : (body: unknown): ReturnType<typeof writer.write> => inScope(() => writer.write(body));
-    const read =
-      settings.queryMode === 'nested'
-        ? {
-            ...request,
-            query: (await nestQuery(request.query)) as unknown as HttpRequest['query'],
-          }
-        : request;
-    // The media type of the body picks the input type of an `@InputFor` (common-1987); a route
-    // without one reads no Content-Type here (server-532).
-    const mediaType =
-      mounted.inputsFor.size === 0
-        ? undefined
-        : httpMediaType.baseOf(request.headers['content-type']);
-    const raw = inputOf(
-      (mediaType === undefined ? undefined : mounted.inputsFor.get(mediaType)) ?? mounted,
-      read,
-    );
-    // A call that only checks its input (rule-8): the handler never runs.
-    const isPrecognition =
-      settings.isPrecognitive === true && request.headers['precognition'] === 'true';
-    // The content of the files of `@Upload({ types })`, read before the call (`prepare` cannot
-    // wait) and refused in it, after the declared values (server-t551).
-    // A call without files has nothing to look at: no `await` for it (server-532).
-    const contentRefusal =
-      refused === undefined && hasFiles(request)
-        ? await uploadContent.refusalOf(mounted.sources, request)
-        : undefined;
-    const result = await mounted.plan.invoke(raw, (ctx) => {
-      inScope = asl.capture();
-      call.isIn = true;
-      // A malformed id is replaced, and said at debug by `correlation` itself (one line).
-      const given = correlation.fromHeaders(request.headers);
-      if (given !== undefined) {
-        asl.setCorrelationId(given);
-      }
-      correlation.toHeaders(correlationHeaders);
-      // The caller's trace context, and the fields another service propagated (W3C baggage)
-      // only from a trusted network (`isBaggageTrusted` of the server when set, else
-      // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core); otherwise they are held until
-      // `@Authenticate` verifies a machine token (`propagation.trustCaller`), and dropped for a
-      // user's token or none.
-      propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
-      // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
-      // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
-      callDeadline.fromInbound(request.headers);
-      viaHeader.fromInbound(request.headers);
-      httpPrefer.fromInbound(request.headers);
-      httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
-      // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
-      callHandler.set(
-        'source',
-        request.method === 'GET' ? mounted.fullPath : `${request.method} ${mounted.fullPath}`,
-      );
-      if (request.faas !== undefined) {
-        faasCall.setAll(request.faas);
-      }
-      // The client's abort reaches `ctx.signal` (server-27); `follow` comes with the next
-      // @leyyo/core, an older one leaves the signal on the request only.
-      if (request.signal !== undefined) {
-        (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
-      }
-      // The deadline of the caller ends the call's signal too; a call that came too late fails.
-      const deadline = callDeadline.signal;
-      if (deadline !== undefined) {
-        if (deadline.aborted) {
-          throw BaseError.cast(deadline.reason as unknown);
-        }
-        (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(deadline);
-      }
-      // The request and the answer stay in the handler context, never in the call scope.
-      ctx.setLocal(HTTP_REQUEST, request);
-      ctx.setLocal(CALL_REQUEST, request);
-      ctx.setLocal(HTTP_RESPONSE, control);
-      if (mediaType !== undefined) {
-        ctx.$leyyo.setInputMediaType(mediaType);
-      }
-      if (isPrecognition) {
-        ctx.$leyyo.validateOnly();
-      }
-      if (refused !== undefined) {
-        throw refused;
-      }
-      checkMaintenance(mounted, headers);
-      checkUploads(mounted.sources, request);
-      if (contentRefusal !== undefined) {
-        throw contentRefusal;
-      }
-    });
-    Object.assign(headers, correlationHeaders);
-    const replyHeaders: Record<string, string | readonly string[]> =
-      cookies === undefined ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
-    if (isPrecognition) {
-      // A cache keeps the answer of a check apart from the answer of the call.
-      const checked = varyHeader.add({ ...replyHeaders, Precognition: 'true' }, 'Precognition');
-      const error = result.ok
-        ? undefined
-        : precognitionErrorOf(result.error, request.headers['precognition-validate-only']);
-      if (error === undefined) {
-        return {
-          status: 204,
-          headers: { ...checked, 'Precognition-Success': 'true' },
-          body: undefined,
+    loopWatch.enter(mounted.label);
+    try {
+      if (mounted.closed !== undefined) {
+        const closed = mounted.closed;
+        // The client sees a hidden 500; the log names the problem, as the warning at start did.
+        const answer = (): Promise<HttpReply> => {
+          log.error('a closed route was called', closed, {
+            route: `${mounted.route.method} ${mounted.fullPath}`,
+          });
+          return Promise.resolve(errorReply(closed, { request, filters: mounted.filters }));
         };
+        // In a context of its own, as a call: the answer and the log line carry the correlation id
+        // of this request, never one the process had before (nvl finding of 2026-12-03).
+        const given = correlation.fromHeaders(request.headers);
+        return await (given === undefined
+          ? asl.run('http', answer)
+          : asl.run('http', answer, { correlationId: given }));
       }
-      const reply = inCall(error);
-      return { ...reply, headers: withHeaders(checked, reply.headers) };
-    }
-    if (!result.ok) {
-      const reply = inCall(result.error);
-      return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
-    }
-    // A success answer says the locale of the call, unless the handler said another one; a cache
-    // keeps an answer per language then (`Vary: Accept-Language`).
-    let isLanguageSet = false;
-    // Without the array of `Object.keys` (common-1892).
-    for (const name in headers) {
-      if (name.length === 16 && name.toLowerCase() === 'content-language') {
-        isLanguageSet = true;
-        break;
-      }
-    }
-    // What the call left in its context, read in one run once it has run (server-532): the
-    // locale a middleware set (`callLanguage.set`) and the `return` preference of `Prefer`.
-    const after = call.isIn ? inScope(callAfter) : NO_CALL_AFTER;
-    const locale = isLanguageSet ? undefined : after.locale;
-    const answerHeaders =
-      locale === undefined
-        ? replyHeaders
-        : varyHeader.add({ ...replyHeaders, 'Content-Language': locale }, 'Accept-Language');
-    // A redirect (`@Redirect`, `httpRedirect.to`) never carries a body: no page, no JSON.
-    if (status !== undefined && status >= 300 && status < 400 && 'Location' in headers) {
-      return { status, headers: replyHeaders, body: undefined };
-    }
-    if (result.stream !== undefined && write !== undefined) {
-      return {
-        ...inCall(
-          new DeveloperError(
-            'leyyo.http.writer-stream',
-            `${mounted.route.member} streams its answer, but the route writes it in another form (@Render)`,
-            {
-              target: mounted.route.member,
-              path: mounted.fullPath,
-              hint: 'A route whose answer is written in another form (@Render) gets the whole body at once; a stream has none.',
-              fix: 'Answer the items as a list, or leave the writer (@Render) out to stream them.',
-            },
-          ),
-        ),
-        headers: replyHeaders,
+      const headers: Record<string, string> = {};
+      let status: number | undefined;
+      let contentType: string | undefined;
+      let cookies: Map<string, string> | undefined;
+      const control: HttpResponseControl = {
+        setStatus: (value) => {
+          status = value;
+        },
+        setHeader: (name, value) => {
+          headers[name] = value;
+        },
+        setContentType: (type) => {
+          contentType = type;
+        },
+        setCookie: (name, value, options) => {
+          (cookies ??= new Map()).set(name, stringifySetCookie({ ...options, name, value }));
+        },
       };
-    }
-    const eventStream = mounted.route.eventStream;
-    if (eventStream !== undefined && result.stream === undefined) {
-      return {
-        ...inCall(
-          new DeveloperError(
-            'leyyo.http.event-stream-not-iterable',
-            `${mounted.route.member} is an @EventStream route but did not return an async iterable`,
-            {
-              target: mounted.route.member,
-              path: mounted.fullPath,
-              hint: 'An @EventStream route answers server-sent events, one per item of an async iterable.',
-              fix: 'Return an async iterable (an async * method), or leave @EventStream out to answer once.',
-            },
-          ),
-        ),
-        headers: replyHeaders,
-      };
-    }
-    if (
-      result.stream !== undefined &&
-      eventStream === undefined &&
-      contentType !== undefined &&
-      !isItemStreamType(contentType)
-    ) {
-      // A handler with its own media type (a file, a zip, an export) answers its chunks as they
-      // come, with its status (200, 206) and headers (Content-Length, Content-Range, ETag).
-      const stream = {
-        ...byteStream(result.stream, contentType, mounted.route.member),
-        runInCall: runInCall(),
-      };
-      // A HEAD request (answered by this GET route) never reads the chunks: the provider stops
-      // the stream and sends the head alone (`withoutStream`, `pipeStream`).
-      const success = status ?? mounted.route.status ?? 200;
-      return { status: success, headers: answerHeaders, body: undefined, stream };
-    }
-    if (result.stream !== undefined) {
-      const encoded = encodeStream(
-        result.stream,
-        // An @EventStream route always answers SSE, whatever the client accepts.
-        eventStream === undefined ? streamFormatOf(request.headers['accept'], contentType) : 'sse',
-        eventStream,
-        // The error event of an SSE stream, through the filters of the route, in the call's context.
-        (thrown: unknown): unknown =>
-          inScope(
-            () =>
-              errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
-          ),
+      const correlationHeaders: Record<string, string> = {};
+      // The call's context, taken once in it (server-560): every piece of work of the answer that
+      // reads the context runs through it. One capture instead of a `bind` per callback, about a
+      // quarter of the memory and the time; before the call ran, the work runs as it is. The error
+      // answer is made in it too (`errorIn`: the filters read the context, `Content-Language` the
+      // language the call's middleware set); no closures a call for them (server-532).
+      let inScope: ScopeRun = RUN_DIRECT;
+      // The writer runs in the call's context too: its helpers read the language and the fields.
+      const writer = mounted.writer;
+      const write =
+        writer === undefined
+          ? undefined
+          : (body: unknown): ReturnType<typeof writer.write> => inScope(() => writer.write(body));
+      const read =
+        settings.queryMode === 'nested'
+          ? {
+              ...request,
+              query: (await nestQuery(request.query)) as unknown as HttpRequest['query'],
+            }
+          : request;
+      // The media type of the body picks the input type of an `@InputFor` (common-1987); a route
+      // without one reads no Content-Type here (server-532).
+      const mediaType =
+        mounted.inputsFor.size === 0
+          ? undefined
+          : httpMediaType.baseOf(request.headers['content-type']);
+      const raw = inputOf(
+        (mediaType === undefined ? undefined : mounted.inputsFor.get(mediaType)) ?? mounted,
+        read,
       );
-      const stream = {
-        ...encoded,
-        contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
-        ...(eventStream?.source === 'push' ? { isPush: true as const } : {}),
-        route: mounted.label,
-        runInCall: runInCall(),
-      };
-      const streamHeaders =
-        stream.format === 'sse' ? { 'Cache-Control': 'no-cache', ...answerHeaders } : answerHeaders;
-      return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
-    }
-    if (write !== undefined) {
-      if (contentType !== undefined) {
+      // A call that only checks its input (rule-8): the handler never runs.
+      const isPrecognition =
+        settings.isPrecognitive === true && request.headers['precognition'] === 'true';
+      // The content of the files of `@Upload({ types })`, read before the call (`prepare` cannot
+      // wait) and refused in it, after the declared values (server-t551).
+      // A call without files has nothing to look at: no `await` for it (server-532).
+      const contentRefusal =
+        refused === undefined && hasFiles(request)
+          ? await uploadContent.refusalOf(mounted.sources, request)
+          : undefined;
+      const result = await mounted.plan.invoke(raw, (ctx) => {
+        inScope = asl.capture();
+        // A malformed id is replaced, and said at debug by `correlation` itself (one line).
+        const given = correlation.fromHeaders(request.headers);
+        if (given !== undefined) {
+          asl.setCorrelationId(given);
+        }
+        correlation.toHeaders(correlationHeaders);
+        // The caller's trace context, and the fields another service propagated (W3C baggage)
+        // only from a trusted network (`isBaggageTrusted` of the server when set, else
+        // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core); otherwise they are held until
+        // `@Authenticate` verifies a machine token (`propagation.trustCaller`), and dropped for a
+        // user's token or none.
+        propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
+        // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
+        // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
+        callDeadline.fromInbound(request.headers);
+        viaHeader.fromInbound(request.headers);
+        httpPrefer.fromInbound(request.headers);
+        httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
+        // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
+        callHandler.set(
+          'source',
+          request.method === 'GET' ? mounted.fullPath : `${request.method} ${mounted.fullPath}`,
+        );
+        if (request.faas !== undefined) {
+          faasCall.setAll(request.faas);
+        }
+        // The client's abort reaches `ctx.signal` (server-27); `follow` comes with the next
+        // @leyyo/core, an older one leaves the signal on the request only.
+        if (request.signal !== undefined) {
+          (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
+        }
+        // The deadline of the caller ends the call's signal too; a call that came too late fails.
+        const deadline = callDeadline.signal;
+        if (deadline !== undefined) {
+          if (deadline.aborted) {
+            throw BaseError.cast(deadline.reason as unknown);
+          }
+          (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(deadline);
+        }
+        // The request and the answer stay in the handler context, never in the call scope.
+        ctx.setLocal(HTTP_REQUEST, request);
+        ctx.setLocal(CALL_REQUEST, request);
+        ctx.setLocal(HTTP_RESPONSE, control);
+        if (mediaType !== undefined) {
+          ctx.$leyyo.setInputMediaType(mediaType);
+        }
+        if (isPrecognition) {
+          ctx.$leyyo.validateOnly();
+        }
+        if (refused !== undefined) {
+          throw refused;
+        }
+        checkMaintenance(mounted, headers);
+        checkUploads(mounted.sources, request);
+        if (contentRefusal !== undefined) {
+          throw contentRefusal;
+        }
+      });
+      Object.assign(headers, correlationHeaders);
+      const replyHeaders: Record<string, string | readonly string[]> =
+        cookies === undefined ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
+      if (isPrecognition) {
+        // A cache keeps the answer of a check apart from the answer of the call.
+        const checked = varyHeader.add({ ...replyHeaders, Precognition: 'true' }, 'Precognition');
+        const error = result.ok
+          ? undefined
+          : precognitionErrorOf(result.error, request.headers['precognition-validate-only']);
+        if (error === undefined) {
+          return {
+            status: 204,
+            headers: { ...checked, 'Precognition-Success': 'true' },
+            body: undefined,
+          };
+        }
+        const reply = errorIn(inScope, error, request, mounted.filters);
+        return { ...reply, headers: withHeaders(checked, reply.headers) };
+      }
+      if (!result.ok) {
+        const reply = errorIn(inScope, result.error, request, mounted.filters);
+        return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
+      }
+      // A success answer says the locale of the call, unless the handler said another one; a cache
+      // keeps an answer per language then (`Vary: Accept-Language`).
+      let isLanguageSet = false;
+      // Without the array of `Object.keys` (common-1892).
+      for (const name in headers) {
+        if (name.length === 16 && name.toLowerCase() === 'content-language') {
+          isLanguageSet = true;
+          break;
+        }
+      }
+      // What the call left in its context, read in one run once it has run (server-532): the
+      // locale a middleware set (`callLanguage.set`) and the `return` preference of `Prefer`.
+      const after = inScope === RUN_DIRECT ? NO_CALL_AFTER : inScope(callAfter);
+      const locale = isLanguageSet ? undefined : after.locale;
+      const answerHeaders =
+        locale === undefined
+          ? replyHeaders
+          : varyHeader.add({ ...replyHeaders, 'Content-Language': locale }, 'Accept-Language');
+      // A redirect (`@Redirect`, `httpRedirect.to`) never carries a body: no page, no JSON.
+      if (status !== undefined && status >= 300 && status < 400 && 'Location' in headers) {
+        return { status, headers: replyHeaders, body: undefined };
+      }
+      if (result.stream !== undefined && write !== undefined) {
         return {
-          ...inCall(
+          ...errorIn(
+            inScope,
             new DeveloperError(
-              'leyyo.http.writer-content-type',
-              `${mounted.route.member} sets the content type ${contentType}, but the route writes its answer in another form (@Render)`,
+              'leyyo.http.writer-stream',
+              `${mounted.route.member} streams its answer, but the route writes it in another form (@Render)`,
               {
                 target: mounted.route.member,
                 path: mounted.fullPath,
-                contentType,
-                hint: 'A route whose answer is written in another form (@Render) has the content type of that form; setContentType and @Download do not go with it.',
-                fix: 'Leave setContentType and @Download out of the route, or leave @Render out.',
+                hint: 'A route whose answer is written in another form (@Render) gets the whole body at once; a stream has none.',
+                fix: 'Answer the items as a list, or leave the writer (@Render) out to stream them.',
               },
             ),
+            request,
+            mounted.filters,
           ),
           headers: replyHeaders,
         };
       }
-      let written: { readonly body: string | Uint8Array; readonly contentType: string };
-      try {
-        written = write(result.body);
-      } catch (e) {
-        const reply = inCall(e);
-        return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
-      }
-      return {
-        status: status ?? mounted.route.status ?? (mounted.route.method === 'POST' ? 201 : 200),
-        headers: answerHeaders,
-        body: written.body,
-        contentType: written.contentType,
-      };
-    }
-    // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
-    const body = result.body;
-    // A handler with its own media type may answer no body: a 304, or a 416 it set itself.
-    if (
-      contentType !== undefined &&
-      body !== undefined &&
-      typeof body !== 'string' &&
-      !(body instanceof Uint8Array)
-    ) {
-      return {
-        ...inCall(
-          new DeveloperError(
-            'leyyo.http.text-body',
-            `${mounted.route.member} sets its own content type but returned neither a string nor bytes`,
-            {
-              target: mounted.route.member,
-              path: mounted.fullPath,
-              hint: 'A handler that sets its own content type (setContentType, @Download) answers the bytes or the text of that type; an object has no form in it.',
-              fix: 'Return a string or bytes (Uint8Array, Buffer), e.g. return Buffer.from(csv); or leave the content type out to answer JSON.',
-            },
+      const eventStream = mounted.route.eventStream;
+      if (eventStream !== undefined && result.stream === undefined) {
+        return {
+          ...errorIn(
+            inScope,
+            new DeveloperError(
+              'leyyo.http.event-stream-not-iterable',
+              `${mounted.route.member} is an @EventStream route but did not return an async iterable`,
+              {
+                target: mounted.route.member,
+                path: mounted.fullPath,
+                hint: 'An @EventStream route answers server-sent events, one per item of an async iterable.',
+                fix: 'Return an async iterable (an async * method), or leave @EventStream out to answer once.',
+              },
+            ),
+            request,
+            mounted.filters,
           ),
-        ),
-        headers,
-      };
+          headers: replyHeaders,
+        };
+      }
+      if (
+        result.stream !== undefined &&
+        eventStream === undefined &&
+        contentType !== undefined &&
+        !isItemStreamType(contentType)
+      ) {
+        // A handler with its own media type (a file, a zip, an export) answers its chunks as they
+        // come, with its status (200, 206) and headers (Content-Length, Content-Range, ETag).
+        const stream = {
+          ...byteStream(result.stream, contentType, mounted.route.member),
+          runInCall: runnerIn(inScope),
+        };
+        // A HEAD request (answered by this GET route) never reads the chunks: the provider stops
+        // the stream and sends the head alone (`withoutStream`, `pipeStream`).
+        const success = status ?? mounted.route.status ?? 200;
+        return { status: success, headers: answerHeaders, body: undefined, stream };
+      }
+      if (result.stream !== undefined) {
+        const encoded = encodeStream(
+          result.stream,
+          // An @EventStream route always answers SSE, whatever the client accepts.
+          eventStream === undefined
+            ? streamFormatOf(request.headers['accept'], contentType)
+            : 'sse',
+          eventStream,
+          // The error event of an SSE stream, through the filters of the route, in the call's context.
+          (thrown: unknown): unknown =>
+            inScope(
+              () =>
+                errorReply(thrown, { request, filters: mounted.filters, isStreamEvent: true }).body,
+            ),
+        );
+        const stream = {
+          ...encoded,
+          contentType: mediaVersion.of(encoded.contentType, mounted.route.version),
+          ...(eventStream?.source === 'push' ? { isPush: true as const } : {}),
+          route: mounted.label,
+          runInCall: runnerIn(inScope),
+        };
+        const streamHeaders =
+          stream.format === 'sse'
+            ? { 'Cache-Control': 'no-cache', ...answerHeaders }
+            : answerHeaders;
+        return { status: status ?? 200, headers: streamHeaders, body: undefined, stream };
+      }
+      if (write !== undefined) {
+        if (contentType !== undefined) {
+          return {
+            ...errorIn(
+              inScope,
+              new DeveloperError(
+                'leyyo.http.writer-content-type',
+                `${mounted.route.member} sets the content type ${contentType}, but the route writes its answer in another form (@Render)`,
+                {
+                  target: mounted.route.member,
+                  path: mounted.fullPath,
+                  contentType,
+                  hint: 'A route whose answer is written in another form (@Render) has the content type of that form; setContentType and @Download do not go with it.',
+                  fix: 'Leave setContentType and @Download out of the route, or leave @Render out.',
+                },
+              ),
+              request,
+              mounted.filters,
+            ),
+            headers: replyHeaders,
+          };
+        }
+        let written: { readonly body: string | Uint8Array; readonly contentType: string };
+        try {
+          written = write(result.body);
+        } catch (e) {
+          const reply = errorIn(inScope, e, request, mounted.filters);
+          return { ...reply, headers: withHeaders(replyHeaders, reply.headers) };
+        }
+        return {
+          status: status ?? mounted.route.status ?? (mounted.route.method === 'POST' ? 201 : 200),
+          headers: answerHeaders,
+          body: written.body,
+          contentType: written.contentType,
+        };
+      }
+      // A list answers its `{ items, pagination }` envelope as it is; paging never goes to headers.
+      const body = result.body;
+      // A handler with its own media type may answer no body: a 304, or a 416 it set itself.
+      if (
+        contentType !== undefined &&
+        body !== undefined &&
+        typeof body !== 'string' &&
+        !(body instanceof Uint8Array)
+      ) {
+        return {
+          ...errorIn(
+            inScope,
+            new DeveloperError(
+              'leyyo.http.text-body',
+              `${mounted.route.member} sets its own content type but returned neither a string nor bytes`,
+              {
+                target: mounted.route.member,
+                path: mounted.fullPath,
+                hint: 'A handler that sets its own content type (setContentType, @Download) answers the bytes or the text of that type; an object has no form in it.',
+                fix: 'Return a string or bytes (Uint8Array, Buffer), e.g. return Buffer.from(csv); or leave the content type out to answer JSON.',
+              },
+            ),
+            request,
+            mounted.filters,
+          ),
+          headers,
+        };
+      }
+      const given =
+        status ??
+        mounted.route.status ??
+        (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
+      let finalHeaders: Readonly<Record<string, string | readonly string[]>> = answerHeaders;
+      if (request.method === 'GET' && given === 200 && contentType === undefined) {
+        // A page of a list links its neighbors (RFC 8288); its `pagination` stays in the body.
+        finalHeaders = linkHeader.add(finalHeaders, listLinks.of(request.query, body));
+      }
+      // `Prefer: return=minimal` drops the JSON body of a change (RFC 7240 4.2): 200 becomes 204,
+      // a 201 keeps its Location.
+      const isMinimal =
+        after.returns === 'minimal' &&
+        MINIMAL_METHODS.has(request.method) &&
+        body !== undefined &&
+        contentType === undefined &&
+        (given === 200 || given === 201);
+      const isApplied = isMinimal || (after.returns === 'representation' && body !== undefined);
+      // The preferences the call applied (`httpPrefer.apply`), with `return` when it was honored.
+      const applied =
+        inScope === RUN_DIRECT || (!isApplied && !after.hasApplied)
+          ? undefined
+          : inScope(isApplied ? applyReturn : appliedPrefer);
+      const success = isMinimal && given === 200 ? 204 : given;
+      const answered = isMinimal ? undefined : body;
+      if (applied !== undefined) {
+        finalHeaders = varyHeader.add(
+          { ...finalHeaders, [httpPrefer.appliedHeader]: applied },
+          'Prefer',
+        );
+      }
+      // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
+      if (contentType !== undefined && answered === undefined) {
+        return { status: success, headers: finalHeaders, body: answered };
+      }
+      return contentType === undefined
+        ? { status: success, headers: finalHeaders, body: answered, version: mounted.route.version }
+        : { status: success, headers: finalHeaders, body: answered, contentType };
+    } finally {
+      loopWatch.leave(mounted.label);
     }
-    const given =
-      status ??
-      mounted.route.status ??
-      (body === undefined ? 204 : mounted.route.method === 'POST' ? 201 : 200);
-    let finalHeaders: Readonly<Record<string, string | readonly string[]>> = answerHeaders;
-    if (request.method === 'GET' && given === 200 && contentType === undefined) {
-      // A page of a list links its neighbors (RFC 8288); its `pagination` stays in the body.
-      finalHeaders = linkHeader.add(finalHeaders, listLinks.of(request.query, body));
-    }
-    // `Prefer: return=minimal` drops the JSON body of a change (RFC 7240 4.2): 200 becomes 204,
-    // a 201 keeps its Location.
-    const isMinimal =
-      after.returns === 'minimal' &&
-      MINIMAL_METHODS.has(request.method) &&
-      body !== undefined &&
-      contentType === undefined &&
-      (given === 200 || given === 201);
-    const isApplied = isMinimal || (after.returns === 'representation' && body !== undefined);
-    // The preferences the call applied (`httpPrefer.apply`), with `return` when it was honored.
-    const applied =
-      !call.isIn || (!isApplied && !after.hasApplied)
-        ? undefined
-        : inScope(isApplied ? applyReturn : appliedPrefer);
-    const success = isMinimal && given === 200 ? 204 : given;
-    const answered = isMinimal ? undefined : body;
-    if (applied !== undefined) {
-      finalHeaders = varyHeader.add(
-        { ...finalHeaders, [httpPrefer.appliedHeader]: applied },
-        'Prefer',
-      );
-    }
-    // A JSON answer names the version of its route (from 2); a handler's own type stays as it is.
-    if (contentType !== undefined && answered === undefined) {
-      return { status: success, headers: finalHeaders, body: answered };
-    }
-    return contentType === undefined
-      ? { status: success, headers: finalHeaders, body: answered, version: mounted.route.version }
-      : { status: success, headers: finalHeaders, body: answered, contentType };
   }
+}
+
+/** Runs work in a call's context; `RUN_DIRECT` before the call ran. */
+type ScopeRun = <R>(work: () => R) => R;
+
+/** Runs work as it is: the answer before its call ran. */
+const RUN_DIRECT: ScopeRun = (work) => work();
+
+/** The error answer of a call, made in its context. */
+function errorIn(
+  inScope: ScopeRun,
+  thrown: unknown,
+  request: HttpRequest,
+  filters: MountedRoute['filters'],
+): HttpReply {
+  return inScope(() => errorReply(thrown, { request, filters }));
+}
+
+/** Runs a piece of work of an answer's stream (its failure log) in the call's context. */
+function runnerIn(inScope: ScopeRun): (work: () => void) => void {
+  return (work) => {
+    inScope(work);
+  };
 }
 
 /** Whether the request carries a file of a form; without building a list of its keys. */

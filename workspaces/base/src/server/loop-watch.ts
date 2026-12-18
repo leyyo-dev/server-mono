@@ -16,8 +16,10 @@ export interface LoopWatch {
   start(thresholdMs: number): void;
   /** Stops watching. */
   stop(): void;
-  /** Marks a call of `route` as running; the returned function marks its end. */
-  enter(route: string): () => void;
+  /** Marks a call of `route` as running; `leave` marks its end, once per `enter`. */
+  enter(route: string): void;
+  /** Marks the end of a call of `route` that `enter` marked. */
+  leave(route: string): void;
   /** The routes running now, with their number of calls. */
   readonly running: ReadonlyMap<string, number>;
 }
@@ -61,22 +63,19 @@ class LoopWatchImpl implements LoopWatch {
     }
   }
 
-  enter(route: string): () => void {
+  enter(route: string): void {
     this._running.set(route, (this._running.get(route) ?? 0) + 1);
     this._touched.add(route);
-    let isDone = false;
-    return () => {
-      if (isDone) {
-        return;
-      }
-      isDone = true;
-      const left = (this._running.get(route) ?? 1) - 1;
-      if (left > 0) {
-        this._running.set(route, left);
-      } else {
-        this._running.delete(route);
-      }
-    };
+  }
+
+  // A pair of calls instead of a closure a call (server-532).
+  leave(route: string): void {
+    const left = (this._running.get(route) ?? 1) - 1;
+    if (left > 0) {
+      this._running.set(route, left);
+    } else {
+      this._running.delete(route);
+    }
   }
 
   private _tick(): void {

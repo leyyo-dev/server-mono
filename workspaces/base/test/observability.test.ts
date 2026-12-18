@@ -12,6 +12,7 @@ import {
   type LogLine,
   type LogWriterOptions,
   Output,
+  ConflictError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Get } from '@leyyo/common-http';
@@ -25,6 +26,7 @@ import {
   UnexpectedUploadError,
 } from '@leyyo/server';
 import { memoryServer } from './fixtures.ts';
+import { loopWatch } from '../src/server/loop-watch.ts';
 
 @Controller({ path: '/orders' })
 class OrderController {
@@ -44,7 +46,28 @@ class OrderController {
     }
     return 2;
   }
+
+  /** Notes the running routes of the watch, then answers. */
+  @Get('/watched/ok')
+  @Output('number')
+  async watchedOk(): Promise<number> {
+    seenRunning.push(new Map(loopWatch.running));
+    await Promise.resolve();
+    return 3;
+  }
+
+  /** Notes the running routes of the watch, then fails. */
+  @Get('/watched/fail')
+  @Output('number')
+  async watchedFail(): Promise<number> {
+    seenRunning.push(new Map(loopWatch.running));
+    await Promise.resolve();
+    throw new ConflictError('watched');
+  }
 }
+
+/** The running routes of the loop watch, as the handlers saw them. */
+const seenRunning: ReadonlyMap<string, number>[] = [];
 
 /** A log writer of the test: keeps every line as JSON. */
 class ArrayWriterProvider extends LogWriterProvider<string[]> {
@@ -280,5 +303,24 @@ describe('the watch of the event loop', () => {
       routes: ['GET /orders-api/orders/held/now'],
     });
     assert.ok((held()?.fields['heldMs'] as number) >= 200);
+  });
+
+  test('[server-t641] a route is running in the watch while its call runs and leaves it after an answer or an error (server-532)', async () => {
+    seenRunning.length = 0;
+    const memory = server();
+    await httpServer.listen();
+    const ok = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/ok' });
+    const failed = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/fail' });
+    testMatch.like(await ok, { status: 200, body: 3 });
+    testMatch.like(await failed, { status: 409 });
+    // Each handler saw its own route running; the order of the two calls is not fixed.
+    assert.equal(seenRunning.length, 2);
+    assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/ok') === 1));
+    assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/fail') === 1));
+    assert.equal(loopWatch.running.size, 0);
+    testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/nothing' }), {
+      status: 404,
+    });
+    assert.equal(loopWatch.running.size, 0);
   });
 });
