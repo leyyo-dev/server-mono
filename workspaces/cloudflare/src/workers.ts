@@ -1,5 +1,10 @@
 import { provider, type ProviderFactory } from '@leyyo/core';
-import { HttpServerSetup, startFunction, type HttpServerSetupOptions } from '@leyyo/server';
+import {
+  functionEntry,
+  HttpServerSetup,
+  startFunction,
+  type HttpServerSetupOptions,
+} from '@leyyo/server';
 import { FetchServerProvider, type FetchHandler, type FetchOptions } from '@leyyo/server-fetch';
 
 /** Options of `.workers(...)`. */
@@ -81,6 +86,7 @@ export class CloudflareWorkersProvider extends FetchServerProvider {
    * request with the attached `CloudflareWorkersProvider`.
    */
   static handler(): FetchHandler {
+    functionEntry.useAssets();
     return async (request, env, context) => {
       await startFunction();
       return provider.get(CloudflareWorkersProvider).fetch(request, env, context);

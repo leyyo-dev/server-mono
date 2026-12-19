@@ -2,6 +2,7 @@ import { asl, BaseError, correlation, provider, type ProviderFactory } from '@le
 import {
   ClientGoneError,
   errorReply,
+  functionEntry,
   HttpFunctionProvider,
   HttpServerSetup,
   parseQuery,
@@ -256,6 +257,7 @@ export class FetchProvider extends FetchServerProvider {
    * with the attached `FetchProvider`.
    */
   static handler(): FetchHandler {
+    functionEntry.useAssets();
     return async (request, env, context) => {
       await startFunction();
       return provider.get(FetchProvider).fetch(request, env, context);

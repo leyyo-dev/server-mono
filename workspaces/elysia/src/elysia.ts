@@ -1,6 +1,11 @@
 import { Elysia, type AnyElysia, type ElysiaConfig } from 'elysia';
 import { provider, type ProviderFactory } from '@leyyo/core';
-import { HttpServerSetup, startFunction, type HttpServerSetupOptions } from '@leyyo/server';
+import {
+  functionEntry,
+  HttpServerSetup,
+  startFunction,
+  type HttpServerSetupOptions,
+} from '@leyyo/server';
 import { FetchServerProvider, type FetchHandler, type FetchOptions } from '@leyyo/server-fetch';
 
 /** Options of `.elysia(...)`. */
@@ -63,6 +68,7 @@ export class ElysiaProvider extends FetchServerProvider<AnyElysia> {
    * with the Elysia application, or with `app` when Leyyo's is used by an application of yours.
    */
   static handler(app?: { handle(request: Request): Promise<Response> }): FetchHandler {
+    functionEntry.useAssets();
     return async (request) => {
       await startFunction();
       return (app ?? provider.get(ElysiaProvider).native).handle(request);

@@ -75,6 +75,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server-testing`.
+- Every provider with a `handler()` (a function) runs `entrySuite` of `@leyyo/server-testing` on
+  a function of its `test/entry` folder, and its `handler()` calls `functionEntry.useAssets()`
+  (`@leyyo/server-cloudflare` calls it without the test: workerd reads a bundle, which it leaves).
 - Every package runs `guardSuite` of `@leyyo/server-testing`; the handler tests of the function
   platforms take their controller from `defineEchoController()` of `@leyyo/server/testing`.
 - The tests of the base share `OrderIdDto` and `memoryServer(controllers)` of `test/fixtures.ts`.

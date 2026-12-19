@@ -113,6 +113,7 @@ export {
   type NodeHttpUpgrade,
 } from './server/provider.ts';
 export { requestTarget, type RequestTarget, type TargetParts } from './server/request-target.ts';
+export { functionEntry, type FunctionEntry } from './server/function-entry.ts';
 export { platformPeer, type PlatformPeer } from './server/platform-peer.ts';
 export { originCheck, type OriginCheck } from './server/origin-check.ts';
 export {

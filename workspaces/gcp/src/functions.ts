@@ -2,6 +2,7 @@ import { http, type Request, type Response } from '@google-cloud/functions-frame
 import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
+  functionEntry,
   HttpFunctionProvider,
   HttpServerSetup,
   InvalidBodyError,
@@ -98,6 +99,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
    * with the attached `GoogleFunctionsProvider`.
    */
   static handler(): (req: Request, res: Response) => Promise<void> {
+    functionEntry.useAssets();
     return async (req, res) => {
       await startFunction();
       await provider.get(GoogleFunctionsProvider).invoke(req, res);

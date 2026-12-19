@@ -107,6 +107,10 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name
 **What it brings.**
 
 - The first call starts the application (config, bootstrap, routes); later calls reuse it.
+- The application's assets (`types.json`, texts, static files) are found next to the entry module
+  (the module that calls `handler()` or `register()`), not next to the main script, which is the
+  platform's own runtime on a function; a built function needs no `packageAssets.useAppDir(...)`
+  call (2026-12-19; on the fetch, Hono and Elysia providers too).
 - A request without a correlation header takes the platform's id: the Lambda request id, the
   Azure invocation id, the Cloud Trace id or the execution id on GCP (each can be turned off,
   e.g. `.lambda({ correlateRequestId: false })`).
@@ -118,13 +122,16 @@ AzureFunctionsProvider.register(); // 'leyyo-http', anonymous; or register('name
 read to its end within `requestTimeoutMs`; an endless `@EventStream` route answers 504
 `StreamBufferTimeoutError` there instead of hanging, and is warned of at mount
 (`leyyo.http.event.stream.buffered`). Lambda ends an environment without a signal, so shutdown
-hooks are not guaranteed there. Leyyo needs Node.js 24, which Lambda (`nodejs24.x`), Azure
+hooks are not guaranteed there. The entry module is taken from the stack when the handler is
+asked for (V8's structured frames, which source maps do not rewrite) instead of an argument such
+as `handler(import.meta.url)`: the entry module stays two lines, and an application that builds
+its handler elsewhere still says its folder with `packageAssets.useAppDir(...)`. Leyyo needs Node.js 24, which Lambda (`nodejs24.x`), Azure
 Functions (not on the Linux Consumption plan) and Cloud Run functions (`nodejs24`) run as
 generally available (2026-11-25); the README of each provider says how. A function that
 starts on an older Node.js warns `leyyo.server.platform.node` with the platform and its version
 (`nodeRuntime`), instead of failing later in a way that is hard to trace.
 
-**server-u45** server-t74, server-t75, server-t78, server-t79, server-t271, server-t272, server-t180
+**server-u45** server-t74, server-t75, server-t78, server-t79, server-t271, server-t272, server-t180, server-t645, server-t646, server-t647, server-t648, server-t649, server-t650, server-t651, server-t652
 
 **server-e287** server-t76, server-t77, server-t206
 

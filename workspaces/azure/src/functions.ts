@@ -9,6 +9,7 @@ import {
 import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
   errorReply,
+  functionEntry,
   HttpFunctionProvider,
   HttpServerSetup,
   parseQuery,
@@ -122,6 +123,7 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     request: HttpRequest,
     context: InvocationContext,
   ) => Promise<HttpResponseInit> {
+    functionEntry.useAssets();
     return async (request, context) => {
       await startFunction();
       return provider.get(AzureFunctionsProvider).invoke(request, context);

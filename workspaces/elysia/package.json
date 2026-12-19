@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-elysia",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "The Elysia server of the Leyyo platform: an Elysia application serves the routes of @leyyo/server, on Node.js, Bun and other fetch runtimes",
   "keywords": [
     "leyyo",
@@ -65,7 +65,7 @@
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.81",
     "@leyyo/core": "^2.0.257",
-    "@leyyo/server": "^2.0.122",
+    "@leyyo/server": "^2.0.132",
     "@leyyo/server-fetch": "^0.1.4"
   },
   "devDependencies": {

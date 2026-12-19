@@ -8,6 +8,7 @@ import {
 } from '@leyyo/core';
 import {
   errorReply,
+  functionEntry,
   HttpFunctionProvider,
   HttpServerSetup,
   InvalidPathError,
@@ -254,6 +255,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
   ):
     | ((event: AwsLambdaEvent, context?: AwsLambdaContext) => Promise<AwsLambdaResult>)
     | ((event: unknown, context?: AwsLambdaContext) => Promise<unknown>) {
+    functionEntry.useAssets();
     const triggers = options.triggers ?? [];
     return async (event: unknown, context?: AwsLambdaContext): Promise<unknown> => {
       await startFunction();

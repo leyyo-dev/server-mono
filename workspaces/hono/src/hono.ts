@@ -1,7 +1,12 @@
 import { Hono, type Context } from 'hono';
 import type { HonoOptions as HonoAppOptions } from 'hono/hono-base';
 import { provider, type ProviderFactory } from '@leyyo/core';
-import { HttpServerSetup, startFunction, type HttpServerSetupOptions } from '@leyyo/server';
+import {
+  functionEntry,
+  HttpServerSetup,
+  startFunction,
+  type HttpServerSetupOptions,
+} from '@leyyo/server';
 import {
   FetchServerProvider,
   type FetchContext,
@@ -68,6 +73,7 @@ export class HonoProvider extends FetchServerProvider<Hono<HonoEnv>> {
    * with the Hono application, or with `app` when Leyyo's is mounted into an application of yours.
    */
   static handler(app?: { fetch: Hono<HonoEnv>['fetch'] }): FetchHandler {
+    functionEntry.useAssets();
     return async (request, env, context) => {
       await startFunction();
       const target = app ?? provider.get(HonoProvider).native;
