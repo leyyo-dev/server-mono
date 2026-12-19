@@ -1,5 +1,12 @@
 import { http, type Request, type Response } from '@google-cloud/functions-framework';
-import { BaseError, config, correlation, provider, type ProviderFactory } from '@leyyo/core';
+import {
+  BaseError,
+  config,
+  correlation,
+  provider,
+  tracing,
+  type ProviderFactory,
+} from '@leyyo/core';
 import {
   errorReply,
   functionEntry,
@@ -21,8 +28,9 @@ import { bodyParsers } from './body-parsers.ts';
 /** Options of `.functions(...)`. */
 export interface GoogleFunctionsOptions {
   /**
-   * The Cloud Trace id (`traceparent`, `X-Cloud-Trace-Context`), else the execution id, is the
-   * correlation id of a request without one; true by default.
+   * The trace id of the request, else the execution id, is the correlation id of a request without
+   * one; true by default. The tracer of the application (`@leyyo/app-otel`) names the trace id
+   * when it can; else it is read from `traceparent`, then `X-Cloud-Trace-Context`.
    */
   readonly correlateTraceId?: boolean;
   /**
@@ -49,14 +57,22 @@ export class GoogleFunctionsSetup extends HttpServerSetup<
   }
 }
 
-/** `00-<trace id>-<span id>-<flags>` of W3C trace context. */
+/**
+ * `00-<trace id>-<span id>-<flags>` of W3C trace context: read here only without a tracer that
+ * names the ids (`tracing.idsOf`).
+ */
 const TRACEPARENT = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/;
-/** `<trace id>/<span id>;o=<flag>` of Google's own header. */
+/** `<trace id>/<span id>;o=<flag>` of Google's own header, which no W3C propagator reads. */
 const CLOUD_TRACE = /^([\da-f]{32})\//;
 
-/** The trace id of the request, else its execution id. */
+/**
+ * The trace id of the request, else its execution id. The tracer plugged into the core answers
+ * first, with its own propagators (`tracing.idsOf`), so the correlation id is the trace id the
+ * call's span gets; without a tracer, or when it names none, the two headers are read here.
+ */
 function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): string | undefined {
   return (
+    tracing.idsOf(headers)?.traceId ??
     TRACEPARENT.exec(headers['traceparent'] ?? '')?.[1] ??
     CLOUD_TRACE.exec(headers['x-cloud-trace-context'] ?? '')?.[1] ??
     req.executionId

@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { lifecycle } from '@leyyo/core';
+import { lifecycle, tracing, type CallTracer } from '@leyyo/core';
 import { GoogleFunctionsProvider } from '@leyyo/server-gcp';
 import { defineEchoController } from '@leyyo/server/testing';
 import { getTestServer } from '@google-cloud/functions-framework/testing';
@@ -60,5 +60,40 @@ describe('the Cloud Run function', () => {
       headers: { 'correlation-id': 'given-1', traceparent: `00-${TRACE}-00f067aa0ba902b7-01` },
     });
     assert.equal(given.headers.get('correlation-id'), 'given-1');
+  });
+
+  test('[server-t653] the tracer of the application names the trace id first, the headers are the fallback', async () => {
+    const own = 'a'.repeat(32);
+    // A tracer whose propagator reads a format of its own (B3), not `traceparent`.
+    const tracer: CallTracer = {
+      start: () => ({ within: (fn) => fn(), end: () => undefined }),
+      inject: () => undefined,
+      extract: () => undefined,
+      activeIds: () => undefined,
+      idsOf: (headers) => {
+        const b3 = headers['b3'];
+        return typeof b3 === 'string'
+          ? { traceId: b3.slice(0, 32), spanId: b3.slice(33) }
+          : undefined;
+      },
+    };
+    tracing.use(tracer);
+    try {
+      const b3 = await fetch(`${origin}/fn/echo?word=a`, {
+        headers: { b3: `${own}-00f067aa0ba902b7`, traceparent: `00-${TRACE}-00f067aa0ba902b7-01` },
+      });
+      assert.equal(b3.headers.get('correlation-id'), own);
+      // The tracer names none: the headers read here still correlate the call.
+      const google = await fetch(`${origin}/fn/echo?word=a`, {
+        headers: { 'x-cloud-trace-context': `${TRACE}/1;o=1` },
+      });
+      assert.equal(google.headers.get('correlation-id'), TRACE);
+      const given = await fetch(`${origin}/fn/echo?word=a`, {
+        headers: { 'correlation-id': 'given-2', b3: `${own}-00f067aa0ba902b7` },
+      });
+      assert.equal(given.headers.get('correlation-id'), 'given-2');
+    } finally {
+      tracing.$testReset();
+    }
   });
 });

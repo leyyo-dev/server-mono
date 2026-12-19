@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-19)
+
+server-gcp: the trace id through tracing.idsOf first (server-28)
+
 ## 2.0.36 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)
