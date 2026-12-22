@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-23)
+
+server-fastify: needs @leyyo/server 2.0.133 for the route helpers
+
 ## 2.0.35 (2026-12-23)
 
 server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
