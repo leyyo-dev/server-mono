@@ -1,3 +1,4 @@
+import { routeParamNameOf } from './router.ts';
 import {
   type AnyClass,
   BaseError,
@@ -162,10 +163,11 @@ class SignedRoutesImpl implements SignedRoutes {
     const path = template
       .split('/')
       .map((segment) => {
-        if (!segment.startsWith(':')) {
+        if (!segment.startsWith(':') && !segment.startsWith('*')) {
           return segment;
         }
-        const name = segment.slice(1);
+        // A wildcard takes its value as it is: the parts of the rest of the path, with slashes.
+        const name = routeParamNameOf(segment);
         const value = params[name];
         if (value === undefined || Array.isArray(value)) {
           throw new DeveloperError(

@@ -594,6 +594,37 @@ describe('router', () => {
     assert.equal(router.match('GET', '/users')?.route, users);
   });
 
+  test('[server-t656] a fixed part, a parameter with a pattern, a parameter and a wildcard are tried in that order', () => {
+    const router = new HttpRouter();
+    // Added least specific first: the order of the paths decides, never the order of the adds.
+    for (const path of ['/docs/*rest', '/docs/:name', '/docs/:id(\\d+)', '/docs/all']) {
+      router.add(route(path));
+    }
+    const pathOf = (path: string): string | undefined => router.match('GET', path)?.route.path;
+    assert.equal(pathOf('/docs/all'), '/docs/all');
+    assert.equal(pathOf('/docs/42'), '/docs/:id(\\d+)');
+    assert.equal(pathOf('/docs/42x'), '/docs/:name');
+    assert.equal(pathOf('/docs/a/b'), '/docs/*rest');
+    assert.equal(pathOf('/docs'), undefined);
+    assert.equal(pathOf('/docs/'), undefined);
+    testMatch.same(router.match('GET', '/docs/a/b%2Fc/d/')?.params, { rest: 'a/b/c/d' });
+    testMatch.same(router.match('GET', '/docs/42')?.params, { id: '42' });
+    // The pattern is run on the decoded value: %34%32 is 42.
+    assert.equal(pathOf('/docs/%34%32'), '/docs/:id(\\d+)');
+    testMatch.same(router.methodsOf('/docs/a/b'), ['GET']);
+  });
+
+  test('[server-t657] a case-insensitive route with a pattern and a wildcard keeps the case of what they take', () => {
+    const router = new HttpRouter();
+    router.add({ ...route('/Docs/:id(\\d+)/Files/*path'), isCaseInsensitive: true });
+    testMatch.same(router.match('GET', '/docs/7/FILES/A/b.TXT')?.params, {
+      id: '7',
+      path: 'A/b.TXT',
+    });
+    assert.equal(router.match('GET', '/docs/x/files/a'), undefined);
+    assert.equal(router.casedPath('GET', '/docs/7/FILES/A/b.TXT'), '/Docs/7/Files/A/b.TXT');
+  });
+
   test('[server-t480] a fixed part wins over a parameter when paths of other lengths sit between them', () => {
     const router = new HttpRouter();
     for (const path of [

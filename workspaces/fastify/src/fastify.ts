@@ -25,6 +25,9 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
   type ReadBody,
+  routeParamNameOf,
+  routeParamNamesOf,
+  routeShapeOf,
 } from '@leyyo/server';
 import { NodeHttpServerProvider, guardStall, logStreamFailure } from '@leyyo/server/node';
 
@@ -103,10 +106,41 @@ class UnreadBody {
 
 /** The names of the path parameters of a route path, in order: `/a/:id/:part` → `['id', 'part']`. */
 function namesOf(path: string): string[] {
+  return routeParamNamesOf(path);
+}
+
+/**
+ * A route path as Fastify's router (find-my-way) takes it: the pattern of a parameter anchored at
+ * both ends (`:id(\\d+)` → `:id(^(?:\\d+)$)`), a wildcard without its name (`*path` → `*`).
+ */
+function urlOf(path: string): string {
   return path
     .split('/')
-    .filter((part) => part.startsWith(':'))
-    .map((part) => part.slice(1));
+    .map((part) => {
+      if (part.startsWith('*')) {
+        return '*';
+      }
+      const open = part.indexOf('(');
+      return part.startsWith(':') && open > 0 && part.endsWith(')')
+        ? `${part.slice(0, open)}(^(?:${part.slice(open + 1, -1)})$)`
+        : part;
+    })
+    .join('/');
+}
+
+/**
+ * The path parameters under the names of the route: Fastify gives what a wildcard took as `*`.
+ * `undefined` when the wildcard took nothing (`/files/` for `/files/*path`), which is no match.
+ */
+function givenOf(path: string, given: Record<string, string>): Record<string, string> | undefined {
+  const last = path.slice(path.lastIndexOf('/') + 1);
+  if (!last.startsWith('*')) {
+    return given;
+  }
+  const { '*': rest, ...others } = given;
+  // A slash at the end is not a part of the rest.
+  const value = (rest ?? '').replace(/\/$/, '');
+  return value === '' ? undefined : { ...others, [routeParamNameOf(last)]: value };
 }
 
 /**
@@ -302,9 +336,16 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
     }
     this.native.route({
       method: route.method,
-      url: route.path,
+      url: urlOf(route.path),
       ...(route.method === 'GET' ? { exposeHeadRoute: false } : {}),
-      handler: (req, reply) => this._serve(route, req, reply, req.params as Record<string, string>),
+      handler: (req, reply) => {
+        const params = givenOf(route.path, req.params as Record<string, string>);
+        if (params === undefined) {
+          reply.callNotFound();
+          return;
+        }
+        return this._serve(route, req, reply, params);
+      },
     });
   }
 
@@ -324,7 +365,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
    * served, by their place.
    */
   private _mountHead(route: HttpProviderRoute): void {
-    const shape = route.path.replaceAll(/:[^/]+/g, ':').replace(/(.)\/$/, '$1');
+    const shape = routeShapeOf(route.path).replace(/(.)\/$/, '$1');
     let slot = this._heads.get(shape);
     if (slot === undefined) {
       const own: { head?: HttpProviderRoute; get?: HttpProviderRoute; names: string[] } = {
@@ -334,7 +375,7 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       this._heads.set(shape, own);
       this.native.route({
         method: 'HEAD',
-        url: route.path,
+        url: urlOf(route.path),
         onSend: headOnSend,
         handler: (req, reply) => {
           const served = own.head ?? own.get;
@@ -343,7 +384,12 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
             reply.callNotFound();
             return;
           }
-          const given = req.params as Record<string, string>;
+          // The slot's route named the parameters Fastify gives; a wildcard is its last one.
+          const given = givenOf(route.path, req.params as Record<string, string>);
+          if (given === undefined) {
+            reply.callNotFound();
+            return;
+          }
           const names = namesOf(served.path);
           const params = Object.fromEntries(
             names.map((name, index) => [name, given[own.names[index] ?? name] ?? '']),

@@ -73,6 +73,7 @@ import {
   type CookieOptions,
   type HttpResponseControl,
   viaHeader,
+  routePath,
 } from '@leyyo/common-http';
 import { answerLinks } from './answer-links.ts';
 import { linkHeader } from './link-header.ts';
@@ -111,7 +112,7 @@ import { routeDeprecation } from './route-deprecation.ts';
 import { varyHeader } from './vary.ts';
 import { uploadFiles, type UploadStorageMode } from './upload-files.ts';
 import { loopWatch } from './loop-watch.ts';
-import { HttpRouter, type RouteMatch } from './router.ts';
+import { HttpRouter, routeParamNamesOf, routeShapeOf, type RouteMatch } from './router.ts';
 import {
   bufferReply,
   type BufferLimits,
@@ -193,7 +194,7 @@ function deprecationOf(
 
 /** The shape of a route, its path parameters unnamed: `GET /orders/:` for `/orders/:orderId`. */
 function shapeOf(method: HttpMethod, path: string): string {
-  return `${method} ${path.replaceAll(/:[^/]+/g, ':')}`;
+  return `${method} ${routeShapeOf(path)}`;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -378,10 +379,7 @@ function routeKeyOf(route: {
 
 /** The names of the path parameters of a path, in order: `/orders/:orderId` → `['orderId']`. */
 function paramsOfPath(path: string): string[] {
-  return path
-    .split('/')
-    .filter((s) => s.startsWith(':'))
-    .map((s) => s.slice(1));
+  return routeParamNamesOf(path);
 }
 
 /** Methods whose requests carry no body, so no form with files. */
@@ -1656,8 +1654,12 @@ class HttpServerImpl implements HttpServer {
     }
     const server = this._provider;
     const durationMs = performance.now() - started;
-    httpServerMetrics.measured(request.method, picked.fullPath, reply.status, durationMs / 1000);
-    accessLog.write(request, picked.fullPath, reply, durationMs);
+    // The label is the path without its patterns: `/orders/:id`, not `/orders/:id(\\d+)`.
+    const label = picked.fullPath.includes('(')
+      ? routePath.plain(picked.fullPath)
+      : picked.fullPath;
+    httpServerMetrics.measured(request.method, label, reply.status, durationMs / 1000);
+    accessLog.write(request, label, reply, durationMs);
     if (server === undefined) {
       return reply;
     }

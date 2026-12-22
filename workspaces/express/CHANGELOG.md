@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-23)
+
+server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
+
 ## 2.0.31 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)

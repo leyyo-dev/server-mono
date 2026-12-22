@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.133 (2026-12-23)
+
+server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
+
 ## 2.0.131 (2026-12-19)
 
 server: advice when a handler answers an entity (server-24)

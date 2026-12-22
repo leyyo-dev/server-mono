@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-23)
+
+server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
+
 ## 2.0.34 (2026-12-18)
 
 Listen in the module's async context, so a request inherits no bootstrap stores (common-1892)

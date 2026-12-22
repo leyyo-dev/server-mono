@@ -1,3 +1,4 @@
+import { routePath } from '@leyyo/common-http';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -32,6 +33,19 @@ export interface ExpressOptions {
 /** Options an Express server setup collects. */
 export interface ExpressSetupOptions extends HttpServerSetupOptions {
   readonly express?: ExpressOptions;
+}
+
+/**
+ * The path parameters as Express read them: the parts of a wildcard (`*path`) come as a list of
+ * decoded parts, joined with a slash again, as every provider gives them.
+ */
+function paramsOf(given: Record<string, unknown>): Record<string, string> {
+  const params: Record<string, string> = {};
+  for (const [name, value] of Object.entries(given)) {
+    // A slash at the end leaves an empty last part, which is not a part of the rest.
+    params[name] = Array.isArray(value) ? value.filter((i) => i !== '').join('/') : String(value);
+  }
+  return params;
 }
 
 /** The setup of `ExpressProvider`. */
@@ -203,9 +217,23 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
         Number(b.method === 'HEAD') - Number(a.method === 'HEAD'),
     );
     for (const route of routes) {
-      this.native[route.method.toLowerCase() as RouteMethod](route.path, (req, res) => {
-        void this.serveGuarded(req, res, () => this._serve(route, req, res));
+      // Express takes no pattern in a path: the parameter is registered without it, and a value
+      // its pattern refuses goes on to the next route of the path, as a route that did not match.
+      const checks = routePath.parse(route.path).flatMap((i) => {
+        const pattern = routePath.patternOf(i);
+        return i.kind === 'param' && pattern !== undefined ? [{ name: i.name, pattern }] : [];
       });
+      this.native[route.method.toLowerCase() as RouteMethod](
+        routePath.plain(route.path),
+        (req, res, next) => {
+          const given = req.params as Record<string, unknown>;
+          if (checks.some((i) => !i.pattern.test(String(given[i.name])))) {
+            next('route');
+            return;
+          }
+          void this.serveGuarded(req, res, () => this._serve(route, req, res));
+        },
+      );
     }
     this.native.use((req, res) => {
       void this.serveGuarded(req, res, () => this._notFound(req, res));
@@ -263,7 +291,7 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       method: route.method,
       // As it came, also when a case-insensitive route rewrote `req.url`.
       path: queryAt < 0 ? req.originalUrl : req.originalUrl.slice(0, queryAt),
-      params: req.params as Record<string, string>,
+      params: paramsOf(req.params),
       query: req.query as Record<string, string | readonly string[]>,
       headers,
       body: read.body,

@@ -1,3 +1,4 @@
+import { routePath } from '@leyyo/common-http';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
 import type { HttpProviderRoute } from './provider.ts';
 
@@ -10,9 +11,14 @@ export interface RouteMatch {
 interface CompiledRoute {
   readonly route: HttpProviderRoute;
   readonly pattern: RegExp;
-  /** Per part of the path, whether it is a `:param`, for the order of `compareRoutePaths`. */
-  readonly shape: readonly boolean[];
+  /** Per part of the path, its kind (`PartKind`), for the order of `compareRoutePaths`. */
+  readonly shape: readonly PartKind[];
   readonly names: readonly string[];
+  /**
+   * Per name, the pattern its decoded value must match as a whole (`:id(\d+)`); `undefined` for
+   * a route without one, which most are.
+   */
+  readonly checks: readonly (RegExp | undefined)[] | undefined;
   /**
    * The parts of the path, `:param` ones as they are; a case-sensitive route is matched by them,
    * without running its pattern (V8 compiles a pattern at its first run, server-562).
@@ -23,8 +29,68 @@ interface CompiledRoute {
 }
 
 /**
+ * The kind of a part of a route path, in the order the kinds are tried at one place: a fixed text,
+ * a parameter with a pattern, a parameter, a wildcard.
+ */
+type PartKind = 0 | 1 | 2 | 3;
+const FIXED: PartKind = 0;
+const PATTERN_PARAM: PartKind = 1;
+const PARAM: PartKind = 2;
+const WILDCARD: PartKind = 3;
+
+/**
+ * The names of the parameters of a route path, in order, a last wildcard among them:
+ * `/orders/:orderId(\\d+)/*rest` → `['orderId', 'rest']`.
+ */
+export function routeParamNamesOf(path: string): string[] {
+  return path
+    .split('/')
+    .filter((i) => kindOf(i) !== FIXED)
+    .map((i) => routeParamNameOf(i));
+}
+
+/**
+ * The shape of a route path, its parameters unnamed: `/orders/:` for `/orders/:orderId`,
+ * `/orders/:(\\d+)` for `/orders/:id(\\d+)`, `/files/*` for `/files/*path`. Two routes of one method
+ * with one shape take the same requests.
+ */
+export function routeShapeOf(path: string): string {
+  return path
+    .split('/')
+    .map((i) => {
+      const kind = kindOf(i);
+      if (kind === FIXED) {
+        return i;
+      }
+      if (kind === WILDCARD) {
+        return '*';
+      }
+      return kind === PATTERN_PARAM ? `:${i.slice(i.indexOf('('))}` : ':';
+    })
+    .join('/');
+}
+
+/** The kind of a part as it is written; a part with a `:` that is no whole parameter is one. */
+function kindOf(part: string): PartKind {
+  if (part.startsWith('*')) {
+    return WILDCARD;
+  }
+  if (!part.startsWith(':')) {
+    return FIXED;
+  }
+  return part.endsWith(')') && part.includes('(') ? PATTERN_PARAM : PARAM;
+}
+
+/** The name of a parameter or wildcard part: `:id(\d+)` → `id`, `*path` → `path`. */
+export function routeParamNameOf(part: string): string {
+  const open = part.indexOf('(');
+  return part.slice(1, open > 0 && part.endsWith(')') ? open : undefined);
+}
+
+/**
  * A node of the index of a method's routes, by the parts of their paths: a fixed part by its
- * upper case (a case-insensitive route matches it in any case), every `:param` as one child.
+ * upper case (a case-insensitive route matches it in any case), every parameter as one child,
+ * with or without a pattern, and the routes whose wildcard begins here.
  */
 interface IndexNode {
   /** Made at the first fixed child, as `ends` at the first route: most nodes have one or none. */
@@ -32,6 +98,8 @@ interface IndexNode {
   param: IndexNode | undefined;
   /** The routes whose path ends here. */
   ends: CompiledRoute[] | undefined;
+  /** The routes whose last part, a wildcard, takes every part from here on. */
+  wild: CompiledRoute[] | undefined;
 }
 
 /** The parsed query of a URL's search part. */
@@ -86,7 +154,8 @@ class RecentCache<V> {
  * The order of two route paths by specificity, for `Array.prototype.sort` (stable, so paths of one
  * specificity keep the order they were added in): compared part by part from the left, a fixed
  * part before a `:param` at the same place, so `/categories/all` comes before
- * `/categories/:category` whichever was added first; paths of other lengths go shorter first. A
+ * `/categories/:category` whichever was added first; a parameter with a pattern (`:id(\d+)`)
+ * before one without, and a wildcard (`*path`) last; paths of other lengths go shorter first. A
  * trailing slash is ignored. The own router keeps its routes in this order and the Express provider
  * adds them to Express in it; Fastify's router (find-my-way) lets the fixed part win on its own, so
  * every provider answers alike.
@@ -98,25 +167,26 @@ export function compareRoutePaths(a: string, b: string): number {
   return compareShapes(shapeOf(a), shapeOf(b));
 }
 
-/** Per part of a route path, whether it is a `:param`; empty parts (a trailing slash) are left out. */
-function shapeOf(path: string): boolean[] {
+/** Per part of a route path, its kind; empty parts (a trailing slash) are left out. */
+function shapeOf(path: string): PartKind[] {
   return path
     .split('/')
     .filter((part) => part !== '')
-    .map((part) => part.startsWith(':'));
+    .map((part) => kindOf(part));
 }
 
 /** `compareRoutePaths` on the shapes of two paths, so a router splits each path once. */
-function compareShapes(left: readonly boolean[], right: readonly boolean[]): number {
+function compareShapes(left: readonly PartKind[], right: readonly PartKind[]): number {
   const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index++) {
-    const order = Number(left[index] === true) - Number(right[index] === true);
+    const order = (left[index] ?? FIXED) - (right[index] ?? FIXED);
     if (order !== 0) {
       return order;
     }
   }
-  // Paths of other lengths never match one request; ordering them by length keeps the order total,
-  // so `/bikes` between `/bikes/:id` and `/bikes/count` cannot leave the sort inconsistent.
+  // Paths of other lengths match one request only through a wildcard, which is the last kind at
+  // its place; ordering the rest by length keeps the order total, so `/bikes` between
+  // `/bikes/:id` and `/bikes/count` cannot leave the sort inconsistent.
   return left.length - right.length;
 }
 
@@ -147,14 +217,27 @@ export class HttpRouter {
    */
   add(route: HttpProviderRoute): void {
     const names: string[] = [];
+    const checks: (RegExp | undefined)[] = [];
     const source = route.path
       .split('/')
       .map((segment) => {
-        if (segment.startsWith(':')) {
-          names.push(segment.slice(1));
-          return '([^/]+)';
+        const kind = kindOf(segment);
+        if (kind === FIXED) {
+          return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
         }
-        return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        names.push(routeParamNameOf(segment));
+        // The pattern of a parameter is run on its decoded value, after the route's own.
+        checks.push(
+          kind === PATTERN_PARAM
+            ? routePath.patternOf({
+                kind: 'param',
+                name: routeParamNameOf(segment),
+                pattern: segment.slice(segment.indexOf('(') + 1, -1),
+              })
+            : undefined,
+        );
+        // A wildcard takes the rest, one part or more; the last slash stays the pattern's.
+        return kind === WILDCARD ? '(.+?)' : '([^/]+)';
       })
       .join('/');
     // A case-insensitive route (server-26) matches its fixed parts in any case; a parameter
@@ -179,6 +262,7 @@ export class HttpRouter {
       route,
       pattern: new RegExp(`^${source}/?$`, flags),
       names,
+      checks: checks.some((i) => i !== undefined) ? checks : undefined,
       shape,
       parts: route.path.split('/'),
       rank: 0,
@@ -210,7 +294,7 @@ export class HttpRouter {
    */
   methodsOf(path: string): string[] {
     const methods = new Set(
-      this._routes.filter(({ pattern }) => pattern.test(path)).map(({ route }) => route.method),
+      this._routes.filter((i) => this._takes(i, path)).map(({ route }) => route.method),
     );
     return [...methods];
   }
@@ -236,7 +320,7 @@ export class HttpRouter {
       // A parameter that is not valid percent-encoding: the framework answers it as it does.
       return path;
     }
-    route ??= this._routes.find(({ pattern }) => pattern.test(path))?.route;
+    route ??= this._routes.find((i) => this._takes(i, path))?.route;
     if (route?.isCaseInsensitive !== true) {
       return path;
     }
@@ -245,7 +329,8 @@ export class HttpRouter {
       .split('/')
       .map((part, index) => {
         const fixed = own[index];
-        return fixed === undefined || fixed.startsWith(':') ? part : fixed;
+        // Past the route's own parts (a trailing slash, the parts of a wildcard) nothing is fixed.
+        return fixed === undefined || kindOf(fixed) !== FIXED || isWild(own, index) ? part : fixed;
       })
       .join('/');
   }
@@ -277,32 +362,16 @@ export class HttpRouter {
     }
     let parts: readonly string[] | undefined;
     for (const candidate of candidates) {
-      const { route, pattern, names } = candidate;
-      if (route.isCaseInsensitive !== true) {
+      let values: readonly string[] | undefined;
+      if (candidate.route.isCaseInsensitive !== true) {
         parts ??= path.split('/');
-        const values = valuesOf(candidate.parts, parts);
-        if (values !== undefined) {
-          return {
-            route,
-            params: Object.freeze(
-              Object.fromEntries(
-                names.map((name, index) => [name, this._decode(values[index] ?? '')]),
-              ),
-            ),
-          };
-        }
-        continue;
+        values = valuesOf(candidate.parts, parts);
+      } else {
+        values = candidate.pattern.exec(path)?.slice(1);
       }
-      const found = pattern.exec(path);
-      if (found !== null) {
-        return {
-          route,
-          params: Object.freeze(
-            Object.fromEntries(
-              names.map((name, index) => [name, this._decode(found[index + 1] ?? '')]),
-            ),
-          ),
-        };
+      const params = values === undefined ? undefined : this._paramsOf(candidate, values);
+      if (params !== undefined) {
+        return { route: candidate.route, params };
       }
     }
     return undefined;
@@ -319,8 +388,14 @@ export class HttpRouter {
           node = newIndexNode();
           index.set(compiled.route.method, node);
         }
+        let isWild = false;
         for (const part of compiled.route.path.split('/')) {
-          if (part.startsWith(':')) {
+          const kind = kindOf(part);
+          if (kind === WILDCARD) {
+            isWild = true;
+            break;
+          }
+          if (kind !== FIXED) {
             node.param ??= newIndexNode();
             node = node.param;
           } else {
@@ -334,7 +409,11 @@ export class HttpRouter {
             node = child;
           }
         }
-        (node.ends ??= []).push(compiled);
+        if (isWild) {
+          (node.wild ??= []).push(compiled);
+        } else {
+          (node.ends ??= []).push(compiled);
+        }
       });
       this._index = index;
     }
@@ -362,12 +441,61 @@ export class HttpRouter {
     if (part === '' && at === parts.length - 1 && node.ends !== undefined) {
       out.push(...node.ends);
     }
+    // A wildcard takes what is left when it is one part or more.
+    if (part !== '' && node.wild !== undefined) {
+      out.push(...node.wild);
+    }
     const fixed = node.fixed?.get(part.toUpperCase());
     if (fixed !== undefined) {
       this._collect(fixed, parts, at + 1, out);
     }
     if (part !== '' && node.param !== undefined) {
       this._collect(node.param, parts, at + 1, out);
+    }
+  }
+
+  /**
+   * The parameters of a route from the raw values of its parts, decoded; `undefined` when a value
+   * does not match the pattern of its parameter, so the next route is tried. A wildcard's parts
+   * are decoded one by one and joined with a slash again.
+   */
+  private _paramsOf(
+    compiled: CompiledRoute,
+    values: readonly string[],
+  ): Readonly<Record<string, string>> | undefined {
+    const { names, checks, shape } = compiled;
+    const isWild = shape.at(-1) === WILDCARD;
+    const params: Record<string, string> = {};
+    for (const [index, name] of names.entries()) {
+      const raw = values[index] ?? '';
+      const value =
+        isWild && index === names.length - 1
+          ? raw
+              .split('/')
+              .map((i) => this._decode(i))
+              .join('/')
+          : this._decode(raw);
+      if (checks?.[index]?.test(value) === false) {
+        return undefined;
+      }
+      params[name] = value;
+    }
+    return Object.freeze(params);
+  }
+
+  /** Whether a route takes a path, its patterns included; a value that cannot be decoded does. */
+  private _takes(compiled: CompiledRoute, path: string): boolean {
+    const found = compiled.pattern.exec(path);
+    if (found === null) {
+      return false;
+    }
+    if (compiled.checks === undefined) {
+      return true;
+    }
+    try {
+      return this._paramsOf(compiled, found.slice(1)) !== undefined;
+    } catch {
+      return true;
     }
   }
 
@@ -382,20 +510,33 @@ export class HttpRouter {
 }
 
 /**
- * The values of the `:param` parts when the parts of a request take the parts of a route, as its
- * pattern would: a fixed part exactly, a `:param` any part that is not empty, and one empty part
- * more at the end (the trailing slash); `undefined` otherwise.
+ * The values of the parameter parts when the parts of a request take the parts of a route, as its
+ * pattern would: a fixed part exactly, a parameter any part that is not empty, a last wildcard
+ * every part that is left (one or more), and one empty part more at the end (the trailing slash);
+ * `undefined` otherwise.
  */
 function valuesOf(own: readonly string[], parts: readonly string[]): string[] | undefined {
-  const isSlashed = parts.length === own.length + 1 && parts[own.length] === '';
-  if (parts.length !== own.length && !isSlashed) {
-    return undefined;
+  const isWildcard = kindOf(own.at(-1) ?? '') === WILDCARD;
+  // The parts a wildcard takes end before the empty part of a trailing slash.
+  const end = isWildcard && parts.at(-1) === '' ? parts.length - 1 : parts.length;
+  if (isWildcard) {
+    if (end < own.length) {
+      return undefined;
+    }
+  } else {
+    const isSlashed = parts.length === own.length + 1 && parts[own.length] === '';
+    if (parts.length !== own.length && !isSlashed) {
+      return undefined;
+    }
   }
   const values: string[] = [];
   for (let index = 0; index < own.length; index++) {
     const expected = own[index] ?? '';
     const part = parts[index] ?? '';
-    if (expected.startsWith(':')) {
+    const kind = kindOf(expected);
+    if (kind === WILDCARD) {
+      values.push(parts.slice(index, end).join('/'));
+    } else if (kind !== FIXED) {
       if (part === '') {
         return undefined;
       }
@@ -407,9 +548,14 @@ function valuesOf(own: readonly string[], parts: readonly string[]): string[] | 
   return values;
 }
 
+/** Whether the part at `index` of a request lies in the wildcard of a route's parts. */
+function isWild(own: readonly string[], index: number): boolean {
+  return index >= own.length - 1 && kindOf(own.at(-1) ?? '') === WILDCARD;
+}
+
 /** An empty node of the route index. */
 function newIndexNode(): IndexNode {
-  return { fixed: undefined, param: undefined, ends: undefined };
+  return { fixed: undefined, param: undefined, ends: undefined, wild: undefined };
 }
 
 /** Parsed queries by their search part, shared by every caller. */

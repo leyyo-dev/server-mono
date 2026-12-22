@@ -1095,3 +1095,28 @@ Some features work about as well in Nest, natively or with a well-known package:
 **server-e311** server-t193, server-t201, server-t209
 
 **server-d312** server-t170, server-t210
+
+## Numeric ids beside slugs, and a path that goes on: patterns and wildcards (2026-12-23)
+
+**Situation.** A catalog answers `/shelves/12` by id and `/shelves/top` by name, and serves the
+files of a shelf below it at any depth (`/shelves/12/files/2026/photo.jpg`).
+
+**In NestJS.** On Express 5 the path takes a named wildcard (`*path`, a list of parts) but no
+pattern any more; on Fastify a pattern and an unnamed `*`. The same controller reads its parameters
+differently by the platform, and which of two overlapping routes answers follows the order they
+were written in.
+
+**What Leyyo offers.** `:shelfId(\\d+)` and `*path` in the route path, the same on every provider:
+the pattern picks its values and leaves the rest to the next route, the wildcard gives the rest of
+the path as one decoded text, and the order is by specificity (fixed, pattern, parameter,
+wildcard), never by the order of the code (server-41).
+
+```ts
+@Get('/:shelfId(\\d+)/files/*path')
+file(input: ShelfFile): Promise<StreamableFile> { ... } // input.path: '2026/photo.jpg'
+```
+
+**What it does not bring.** Groups, alternatives across slashes and optional parts; a wildcard in
+the middle of a path; a pattern in the `route` label of the metrics.
+
+**server-u659** server-t654, server-t655, server-t656, server-t657

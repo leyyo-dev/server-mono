@@ -27,7 +27,15 @@ export {
   type FunctionRequest,
   type UnreadFunctionRequest,
 } from './server/function.ts';
-export { compareRoutePaths, HttpRouter, parseQuery, type RouteMatch } from './server/router.ts';
+export {
+  compareRoutePaths,
+  HttpRouter,
+  parseQuery,
+  routeParamNameOf,
+  routeParamNamesOf,
+  routeShapeOf,
+  type RouteMatch,
+} from './server/router.ts';
 export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
   bufferReply,

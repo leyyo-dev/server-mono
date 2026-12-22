@@ -606,6 +606,82 @@ class SuiteParamPartController {
   }
 }
 
+class ShelfDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  shelfId!: string;
+}
+
+class ShelfNameDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  name!: string;
+}
+
+class ShelfFileDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  shelfId!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  path!: string;
+}
+
+class ShelfRestDto {
+  @Path()
+  @Field('leyyo.core.PlainText')
+  rest!: string;
+}
+
+/**
+ * The shelves of the Velo warehouse: a parameter with a pattern beside one without on the same
+ * place, and wildcards for the rest of a path, mounted least specific first (server-41).
+ */
+@Controller({ path: '/shelves' })
+class SuiteShelfController {
+  @Get('/*rest')
+  @Input(ShelfRestDto)
+  @Output('string')
+  rest(input: ShelfRestDto): string {
+    return `rest ${input.rest}`;
+  }
+
+  @Get('/:name')
+  @Input(ShelfNameDto)
+  @Output('string')
+  named(input: ShelfNameDto): string {
+    return `shelf named ${input.name}`;
+  }
+
+  @Get('/:shelfId(\\d+)')
+  @Input(ShelfDto)
+  @Output('string')
+  one(input: ShelfDto): string {
+    return `shelf ${input.shelfId}`;
+  }
+
+  @Get('/:shelfId(\\d+)/files/*path')
+  @Input(ShelfFileDto)
+  @Output('string')
+  file(input: ShelfFileDto): string {
+    return `file ${input.path} of ${input.shelfId}`;
+  }
+}
+
+/** Paths of the shelves and their answers: the pattern, the wildcards and what they leave. */
+const SHELF_TABLE: readonly (readonly [path: string, answer: string])[] = [
+  ['/shelves/12', 'shelf 12'],
+  ['/shelves/12/', 'shelf 12'],
+  ['/shelves/top', 'shelf named top'],
+  ['/shelves/12a', 'shelf named 12a'],
+  ['/shelves/12/files/manual.pdf', 'file manual.pdf of 12'],
+  ['/shelves/12/files/2026/photo%20one.jpg', 'file 2026/photo one.jpg of 12'],
+  ['/shelves/12/files/2026/', 'file 2026 of 12'],
+  ['/shelves/top/files/manual.pdf', 'rest top/files/manual.pdf'],
+  ['/shelves/12/files', 'rest 12/files'],
+  ['/shelves/12/notes/a', 'rest 12/notes/a'],
+];
+
 /** The bytes of the large download: 4 MiB, each byte its offset modulo 251. */
 const BIG_FILE = Buffer.from(Array.from({ length: 4 * 1024 * 1024 }, (_v, i) => i % 251));
 
@@ -1216,6 +1292,7 @@ export function serverSuite(
     httpServer.mount({
       controllers: [
         SuiteParamPartController,
+        SuiteShelfController,
         SuiteController,
         SuiteLateController,
         SuiteMoreController,
@@ -1249,6 +1326,25 @@ export function serverSuite(
         assert.equal(res.status, 200, path);
         assert.equal(await res.json(), answer, path);
       }
+    });
+  });
+
+  describe(`parameters with a pattern and wildcards (server-41)`, () => {
+    test(`[server-t654] a pattern picks its values and leaves the rest to the next route; a wildcard takes the rest of the path, decoded`, async () => {
+      for (const [path, answer] of SHELF_TABLE) {
+        const res = await call(path);
+        assert.equal(res.status, 200, path);
+        assert.equal(await res.json(), answer, path);
+      }
+    });
+
+    test(`[server-t655] HEAD and a method without a route answer as on any other path`, async () => {
+      const head = await call('/shelves/12/files/manual.pdf', { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), '');
+      const refused = await call('/shelves/12/files/manual.pdf', { method: 'DELETE' });
+      assert.equal(refused.status, 405);
+      assert.match(refused.headers.get('allow') ?? '', /GET/);
     });
   });
 

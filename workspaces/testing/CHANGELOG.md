@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.24 (2026-12-23)
+
+server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
+
 ## 2.0.22 (2026-12-18)
 
 Read the input type of the request's media type (@InputFor, common-1987)

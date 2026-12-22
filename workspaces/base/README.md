@@ -133,6 +133,25 @@ matched by position. A second route of one method, path and version is never rea
 route checks below (server-t156, server-t210). `Vary` values of the server (CORS, compression, versions) are joined, never
 replaced (server-t466).
 
+A part of a path is a fixed text, a parameter or, as the last part, a wildcard:
+
+| Part             | Takes                                                 | `@Path` value                      |
+| ---------------- | ----------------------------------------------------- | ---------------------------------- |
+| `:orderId`       | one part, any value                                   | the decoded part                   |
+| `:orderId(\\d+)` | one part, only a value the pattern matches as a whole | the decoded part                   |
+| `*path`          | the rest of the path, one part or more                | the decoded parts, joined with `/` |
+
+At one place they are tried in this order: the fixed text, the parameter with a pattern, the
+parameter, the wildcard. So `/shelves/:shelfId(\\d+)` and `/shelves/:name` live side by side (`12`
+goes to the first, `top` to the second), and `/shelves/*rest` takes what has more parts
+(server-t654 to server-t657). A pattern is run on the decoded value and is checked when the route
+is declared (no slash, group or backreference, at most 100 characters; `routePath` of
+`@leyyo/common-http`); the `route` label of the metrics and the access log leaves it out
+(`/shelves/:shelfId`). A wildcard never takes an empty rest: `/files/` is no `/files/*path`.
+Express gets the parameter without its pattern and the provider checks the value before the
+route runs; Fastify gets the pattern anchored and the wildcard as its `*`; every provider answers
+alike.
+
 Routes are matched by specificity, never by the order they were added, and the same on every
 provider: compared part by part from the left, a fixed part wins over a `:param` at the same place,
 so `GET /categories/all` answers `/categories/all` and `GET /categories/gravel` goes to
