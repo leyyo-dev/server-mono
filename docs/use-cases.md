@@ -463,7 +463,8 @@ interceptor, the access log from nestjs-pino; nothing reports endpoints.
 `http_server_request_duration_seconds{method, route}`, with the route template as the label, once
 `@leyyo/app-infra` plugs in its Prometheus registry. `SERVER_SHOULD_LOG_ACCESS=true` writes one
 line per request. Every route is reported on the hub as a call endpoint when mounted and at its
-first call.
+first call. A hub attached after the mount reads the mounted routes from the server, so
+the order of the startup code loses none; without a hub nothing is kept (2026-12-23).
 
 **What it brings.**
 

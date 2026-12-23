@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.138 (2026-12-23)
+
+a hub attached late reads the endpoints again from the package's own registry (prd.11)
+
 ## 2.0.137 (2026-12-23)
 
 the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)

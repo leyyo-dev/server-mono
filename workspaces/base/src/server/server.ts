@@ -613,6 +613,11 @@ class HttpServerImpl implements HttpServer {
   /** The mounted routes by method, path in lower case and version, for the case twins. */
   private _lowered = new Map<string, ConflictingRoute>();
 
+  constructor() {
+    // A hub attached after the mount reads the routes again; without one nothing is read.
+    callEndpointTool.registerSource('http', 'server', () => this._endpoints());
+  }
+
   get isWarm(): boolean {
     return this._warming === undefined;
   }
@@ -864,15 +869,27 @@ class HttpServerImpl implements HttpServer {
 
   /** Declares a route on the hub (`callEndpointTool`); the function marks it observed. */
   private _declare(method: HttpMethod, fullPath: string, tech: string): () => void {
-    const endpoint: CallEndpointInput = {
-      area: 'http',
-      tech,
-      role: 'server',
-      method,
-      target: fullPath,
-    };
+    const endpoint = this._endpointOf(method, fullPath, tech);
     callEndpointTool.declare(endpoint);
     return callEndpointTool.observer(endpoint);
+  }
+
+  /** A mounted route as the call endpoint the hub is told. */
+  private _endpointOf(method: HttpMethod, fullPath: string, tech: string): CallEndpointInput {
+    return { area: 'http', tech, role: 'server', method, target: fullPath };
+  }
+
+  /**
+   * The mounted routes as call endpoints, read by `callEndpointTool` when the hub gets its
+   * transport after the mount (leyyo/common-mono `docs/hooks.md`, section 9): from `routes`, which
+   * the server keeps anyway, never a list of its own.
+   */
+  private _endpoints(): CallEndpointInput[] {
+    const server = provider.find(HttpServerProvider);
+    if (server === undefined) {
+      return [];
+    }
+    return this.routes.map((r) => this._endpointOf(r.method, r.path, server.tech));
   }
 
   /**
