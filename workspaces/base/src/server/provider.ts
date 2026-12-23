@@ -27,6 +27,7 @@ import {
 } from '@leyyo/common-http';
 import { MAX_TIMER_MS, ServerConfig } from '../config/server.config.ts';
 import { accessLog } from './access-log.ts';
+import { httpServerAttachWatch } from './attach-watch.ts';
 import type { BodyLimits, UploadField } from './body.ts';
 import { errorReply } from './errors.ts';
 import { InvalidPathError } from './errors/invalid-path.error.ts';
@@ -1296,4 +1297,11 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 }
 
-provider.defineArea<HttpServerProvider>({ area: 'http-server', base: HttpServerProvider });
+provider.defineArea<HttpServerProvider>({
+  area: 'http-server',
+  base: HttpServerProvider,
+  // The host refuses a server attached after it mounted the routes (record-39).
+  onAttach: (server) => {
+    httpServerAttachWatch.added(server);
+  },
+});

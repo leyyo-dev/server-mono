@@ -77,6 +77,7 @@ import {
   routePath,
 } from '@leyyo/common-http';
 import { answerLinks } from './answer-links.ts';
+import { httpServerAttachWatch } from './attach-watch.ts';
 import { linkHeader } from './link-header.ts';
 import { listLinks } from './list-links.ts';
 import { httpBodyWriters, type HttpBodyWriter } from './body-writer.ts';
@@ -2689,11 +2690,17 @@ testResets.register('leyyo.http-server.server', async () => {
 /**
  * Puts the HTTP server into the lifecycle: routes are mounted when the application gets ready, the
  * server listens once the start checks passed (`@OnServe`, common-1759), so no request arrives at
- * an application whose start still fails; it closes when the application drains.
+ * an application whose start still fails; it closes when the application drains. From the end of
+ * its mount until it stops, a server attached to the area is refused in its `attach()`
+ * (`leyyo.http.late-server`, record-39): it would have no route and would never listen.
  */
 @Injectable()
 export class HttpServerHost {
   private _needsClose = false;
+  /** Refuses a server attached after the mount (record-39); the same function, to end its watch. */
+  private readonly _refuse = (server: HttpServerProvider): void => {
+    throw httpServerAttachWatch.late(server, 'HttpServerHost');
+  };
 
   /**
    * Mounts the routes of the application this host runs in (its container and the controllers
@@ -2707,6 +2714,8 @@ export class HttpServerHost {
       return;
     }
     this._needsClose = httpServer.mount({ container: containerOf(this) }) !== undefined;
+    // From here a server would get no route and would never listen: its attach is refused.
+    httpServerAttachWatch.watch(this._refuse);
   }
 
   /** Opens the port, after the verify hooks and the start checks; nothing in a worker. */
@@ -2724,6 +2733,7 @@ export class HttpServerHost {
    */
   @OnDrain()
   async stop(call: HookCall): Promise<void> {
+    httpServerAttachWatch.unwatch(this._refuse);
     if (!this._needsClose) {
       return;
     }

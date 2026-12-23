@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.136 (2026-12-23)
+
+an HTTP server attached after the host mounted is refused with leyyo.http.late-server; gRPC-Web adds its route at ready (record-39)
+
 ## 2.0.135 (2026-12-23)
 
 server: a provider hands the raw requests of a path on (addRawPath), for Socket.IO long polling; the GCP trace fallback is tested (websocket-3, server-28)

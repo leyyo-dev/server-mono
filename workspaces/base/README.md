@@ -819,6 +819,42 @@ application it runs in: the `@Controller` classes its container sees, never ever
 defined in the process (server-t333, server-t423). An application that lists its own `classes` lists its controllers there
 too, and an override of the application's container (a test's) reaches the routes.
 
+**Attach the server before the application is ready.** The host has no bootstrap hook, so a
+server attached before the start, in any bootstrap hook (server-t677), or in a ready hook ordered
+before the host (`@OnReady({ before: [HttpServerHost] })`, server-t678) is mounted and listens. A
+ready hook without that order may run after the host and is not promised. From the end of its
+mount until it stops, the host refuses a server attached to the area: that `attach()` throws
+`DeveloperError` `leyyo.http.late-server`, in a ready hook that runs after the host (the start
+fails with it, server-t679), in a serve hook or while the application runs (server-t680).
+
+```ts
+@Injectable()
+class ServerSetup {
+  @OnBootstrap()
+  attach(): void {
+    FastifyProvider.create().http({ port: this.port }).attach(); // in time
+  }
+}
+```
+
+- It is refused and not mounted late because the routes go to the server once, at `ready`: the
+  controllers and what other packages add then (the API documents of `@leyyo/doc`, the WebSocket
+  upgrades, gRPC-Web, the infra endpoints of the application). A server mounted later would come
+  up without those routes, and before this refusal it was never mounted and never listened,
+  without a word.
+- It only shows where the host mounted without a server (an application without controllers, or
+  the start would have failed with `leyyo.http.no-server`). Where a server was attached in time,
+  a second one is the core's refusal, as before: the area holds one server
+  (`leyyo.core.provider.already-defined`, server-t682).
+- The refused server stays in the area, as `@leyyo/core` keeps a provider whose `onAttach` threw:
+  `provider.find(HttpServerProvider)` gives it, it has no route, never listens and is not closed
+  by the host (it opened nothing), and one more attach is the core's refusal (server-t680). The
+  error is a developer error: fix the line, do not catch it.
+- After the shutdown, and after a start that failed and rolled back, nothing is refused and
+  nothing is mounted: the process may attach for a next application (server-t679, server-t681).
+  A hand mount (`httpServer.mount()` without the host) refuses nothing, and the worker of an
+  isolated controller, where the host mounts nothing, neither (server-t682).
+
 A hand mount chooses the same way: `httpServer.mount({ controllers })` mounts the given classes,
 `httpServer.mount({ container })` the `@Controller` classes of that container, and
 `httpServer.mount()` those of the global container (`container` of `@leyyo/core`). A test

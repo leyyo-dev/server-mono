@@ -1181,3 +1181,31 @@ in the core: `X-Cloud-Trace-Context` is Google's own header, and a function with
 answered with its trace id before; taking that away would change the logs of every such function.
 
 **server-u676** server-t272, server-t653, server-t661, server-t662
+
+## A server attached too late is refused where it is attached (2026-12-23)
+
+**Situation.** A team attaches its HTTP server in a class of its own, and one day the line moves
+into a ready hook, or into code that runs after the start. The application has no controllers of
+its own (it serves the documents, a WebSocket endpoint or gRPC-Web), so nothing fails: the start
+passes, and the port is never opened.
+
+**In NestJS.** There is no late attach: the HTTP adapter is an argument of `NestFactory.create`,
+so the application cannot exist without it. A second server started by hand is the team's own
+code, and Nest's routes, pipes and filters are not on it.
+
+**What Leyyo offers.** A provider is attached by a line of the application, at a moment the
+application chooses, so the moment is checked: `HttpServerHost` mounts the routes when the
+application gets ready, and from then until it stops an HTTP server attached to the area is
+refused in its own `attach()` with `leyyo.http.late-server`, whose stack is the line to move and
+whose fix names where it belongs (before the start or in a bootstrap hook).
+
+**Why it is shaped this way.** A late data source is opened late, and a late WebSocket or gRPC
+server joins; a late HTTP server is refused instead, because the other packages hand it their
+routes once, at `ready`, and cannot do it again: a server mounted late would listen without the
+documents, the upgrades and the infra endpoints. A clear failure at the start is better than a
+server that answers half of the application (record-39, decided by proposal 2026-12-23).
+
+**What it does not bring.** A way to attach a server while the application runs; a second
+application of the process (after the shutdown of the first) attaches as before.
+
+server-t677, server-t678, server-t679, server-t680, server-t681, server-t682

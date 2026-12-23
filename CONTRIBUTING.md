@@ -71,6 +71,37 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `src/server/route-deprecation.ts`); `Link` joins the handler's own `Link`. The headers are looked
   up once in `_mountRoute`, so a lazy controller's at its first call. A deprecation without days
   sends none (common-230, decided 2026-11-28).
+- **An HTTP server attached after the host mounted is refused, not joined** (record-39 of
+  leyyo/common-mono's `docs/todo.md`; decided by proposal 2026-12-23, by the session that works the
+  todo, not by the user yet). `HttpServerHost` mounts at `@OnReady` and listens at `@OnServe`;
+  `httpServer.mount` returns `undefined` without a server and without controllers, so a server
+  attached later was never mounted, never listened and was never closed (`_needsClose` stayed
+  false), without a word: the late-attach trap of the data sources, one stage later.
+  - **Refuse.** That `attach()` throws `DeveloperError` `leyyo.http.late-server`, whose fix says to
+    attach before the start or in a bootstrap hook. The data-source hosts, the WebSocket and gRPC
+    servers and the MQTT broker join a late one; this area cannot: other packages add their
+    routes to the server at `ready` (the document hosts of leyyo/doc-mono, the WebSocket upgrades,
+    gRPC-Web, `WebHost` of leyyo/app-mono) and cannot add them later, and a framework such as
+    Fastify takes no route after it listens, so a joined server would come up without those
+    routes.
+  - **Where.** `onAttach` of the area (`provider.defineArea`, `src/server/provider.ts`) tells
+    `httpServerAttachWatch` (`src/server/attach-watch.ts`, not exported from the package). The
+    host watches from the end of its `start` (after the mount, with or without a server) to its
+    `stop` (`@OnDrain`, and `@OnShutdown` for a start that rolled back); never in the worker of
+    an isolated controller, where it mounts nothing. `testResets` ends every watch. The base does
+    it all: no provider package has code for it.
+  - **What holds by the order of the hooks.** The host has no bootstrap hook, so every bootstrap
+    hook is in time (server-t677); so is a ready hook ordered `before: [HttpServerHost]`
+    (server-t678). A ready hook after the host (server-t679), a serve hook and the running
+    application (server-t680) are refused. Where a server was attached in time the watch never
+    fires: the area holds one provider, and the core refuses the second before the area is told
+    (server-t682).
+  - **The refused server stays in the area**, as the core keeps a provider whose `onAttach` threw.
+    Consequence: `provider.find(HttpServerProvider)` gives a server without routes that does not
+    listen, `httpServer.addRoute` would hand it a route nobody reaches, and the host does not
+    close it (nothing was opened). Accepted: the error is a developer error that fails the start
+    or the call that attached, not a state to go on from.
+  - A hand mount (`httpServer.mount()` in a test) sets no watch: only the host refuses.
 
 ## Tests
 
