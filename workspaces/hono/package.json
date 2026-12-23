@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-hono",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "The Hono server of the Leyyo platform: a Hono application serves the routes of @leyyo/server, on Node.js and every runtime Hono runs on",
   "keywords": [
     "leyyo",

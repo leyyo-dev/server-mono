@@ -102,6 +102,30 @@ standard TC39 decorators, `@leyyo/core` imported first.
     close it (nothing was opened). Accepted: the error is a developer error that fails the start
     or the call that attached, not a state to go on from.
   - A hand mount (`httpServer.mount()` in a test) sets no watch: only the host refuses.
+- **The platform catalog's start check runs from `@leyyo/server`, for every server package**
+  (server-34; decided by the user, 2026-12-23). `@leyyo/platform` (`workspaces/platform`) adds a
+  lifecycle extension at its import (`leyyo.platform.check`), which runs `platformCheck.check()`
+  once per start of the application, whatever the number of its servers. `src/index.ts` of
+  `workspaces/base` imports it (a peer dependency of `@leyyo/server`), so Express, Fastify, Koa,
+  Hono, Elysia, fetch, `node:http` and the clouds all run it and no provider imports
+  `@leyyo/platform`: one writer. A new provider gets it with `@leyyo/server` and runs
+  `platformSuite` of `@leyyo/server-testing` (server-t686 to server-t688). Until then only
+  `@leyyo/server-node` imported it.
+  - **The presets name only the client header, for good** (decided by the user, 2026-12-23): Fly,
+    Heroku, Railway and Render publish no address range of their proxies, and an invented one would
+    let a client choose its address. Until a deployment sets `CALLER_IP_TRUSTED_PROXIES` the
+    caller's address is the proxy's; the answer is the start warning
+    `leyyo.platform.proxy.untrusted`, which names the key and says whose address the caller has.
+    It is given only where the platform's variable is set, so a developer machine stays quiet.
+  - `leyyo.platform.preset.unread` (decided by the session that works the todo, 2026-12-23, not by
+    the user): a preset imported while `@leyyo/caller-ip`, the only reader of its header, is not
+    loaded. The check asks `packageGuard.has('@leyyo/caller-ip')` (the registration that package's
+    guard makes), so `@leyyo/platform` does not depend on it.
+  - The key counts as set from the environment or from the loaded config (`config.report()`, the
+    line of the key `filled`), so a config file is seen too; the report has the line only when
+    `@leyyo/caller-ip` is loaded, which is when the key is read at all.
+  - `PlatformEntry.deployFiles` holds the platform's own files in a project folder (data only);
+    the table of leyyo/cli-mono (`DEPLOY_FILES` of `local/platform-presets.ts`) can read it.
 
 ## Tests
 
@@ -111,7 +135,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
-- Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server-testing`.
+- Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server-testing`, and
+  `platformSuite` (the start check of the platform catalog through the package).
 - Every provider with a `handler()` (a function) runs `entrySuite` of `@leyyo/server-testing` on
   a function of its `test/entry` folder, and its `handler()` calls `functionEntry.useAssets()`
   (`@leyyo/server-cloudflare` calls it without the test: workerd reads a bundle, which it leaves).

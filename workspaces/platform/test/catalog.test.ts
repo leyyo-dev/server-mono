@@ -43,4 +43,23 @@ describe('platformCatalog', () => {
         .sort(),
     );
   });
+
+  test('[server-t689] the container platforms with a preset name their deployment files, each file once', () => {
+    const files = Object.fromEntries(
+      platformCatalog.filter((p) => p.deployFiles !== undefined).map((p) => [p.id, p.deployFiles]),
+    );
+    assert.deepEqual(files, {
+      fly: ['fly.toml'],
+      heroku: ['Procfile', 'heroku.yml'],
+      railway: ['railway.json', 'railway.toml'],
+      render: ['render.yaml'],
+    });
+    const all = Object.values(files).flat();
+    assert.equal(new Set(all).size, all.length);
+    for (const entry of platformCatalog) {
+      if (entry.preset !== undefined) {
+        assert.ok((entry.deployFiles ?? []).length > 0, entry.id);
+      }
+    }
+  });
 });

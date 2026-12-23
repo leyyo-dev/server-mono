@@ -794,7 +794,7 @@ contract's (`leyyo.http.contract-route`), with a quick fix that removes them.
 
 **server-e310** server-t129, server-t131, server-t132, server-t134
 
-## Every platform by its name: the platform catalog (planned, todo [34])
+## Every platform by its name: the platform catalog (server-34)
 
 **Situation.** A developer searches "leyyo fly.io", "leyyo railway" or "leyyo render". Most of
 these platforms run a container that listens on `PORT`; Leyyo runs there today with
@@ -815,6 +815,11 @@ its environment.
 - At start, a platform recognized by its own variable (`FLY_APP_NAME`) without its preset gives a
   developer warning; `leyyo doctor` checks the same, and `leyyo new --platform fly` writes the
   preset and the platform's files.
+- The start check comes with `@leyyo/server`, so it runs on every server package (Express,
+  Fastify, Koa, Hono, Elysia, fetch, `node:http`), once per start. With the preset imported it
+  warns until the deployment sets `CALLER_IP_TRUSTED_PROXIES` (no platform publishes its proxy's
+  addresses, so no preset trusts one: until then the caller's address is the proxy's), and when
+  `@leyyo/caller-ip`, the only reader of the preset's header, is not loaded.
 
 **What it brings.**
 
@@ -826,7 +831,7 @@ its environment.
 that proxy. The platform's variable says where the image runs, not who sent the request, so it only
 warns; trusting the header stays an explicit choice, made by installing the preset.
 
-**server-u67**
+**server-u67** server-t620, server-t621, server-t622, server-t623, server-t624, server-t625, server-t626, server-t683, server-t684, server-t685, server-t686, server-t687, server-t688, server-t689
 
 ## A fetch provider under the function platforms (planned, todo [35])
 

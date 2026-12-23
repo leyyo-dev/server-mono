@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-23)
+
+the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)
+
 ## 2.0.35 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

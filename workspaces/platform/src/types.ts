@@ -34,6 +34,12 @@ export interface PlatformEntry {
    * on.
    */
   readonly variable?: string;
+  /**
+   * The deployment files of the platform that show it in a project folder (`fly.toml`), where its
+   * variable is not set: what `leyyo doctor` looks for. None when the platform has no file of its
+   * own.
+   */
+  readonly deployFiles?: readonly string[];
   /** The preset of its proxy headers, for a container platform with verified values. */
   readonly preset?: PlatformPreset;
   /** Why Leyyo does not run there; only for an unsupported platform. */

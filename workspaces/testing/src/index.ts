@@ -5,5 +5,6 @@ import './guard.ts';
 export { entrySuite, type EntryBuildOptions, type EntrySuiteOptions } from './entry-suite.ts';
 export { guardSuite } from './guard-suite.ts';
 export { inputSuite } from './input-suite.ts';
+export { platformSuite } from './platform-suite.ts';
 export { serverSuite, type SuiteOptions, type SuiteSender } from './server-suite.ts';
 export { signedLinkStoreSuite } from './signed-link-store-suite.ts';

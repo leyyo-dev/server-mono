@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.137 (2026-12-23)
+
+the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)
+
 ## 2.0.136 (2026-12-23)
 
 an HTTP server attached after the host mounted is refused with leyyo.http.late-server; gRPC-Web adds its route at ready (record-39)

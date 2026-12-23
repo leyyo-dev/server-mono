@@ -89,6 +89,7 @@ export const platformCatalog: readonly PlatformEntry[] = [
     support: 'supported',
     packageName: '@leyyo/server-node',
     variable: 'FLY_APP_NAME',
+    deployFiles: ['fly.toml'],
     preset: {
       module: '@leyyo/platform/fly',
       // "Fly-Client-IP: The IP address of the client from the perspective of Fly Proxy." The
@@ -106,6 +107,7 @@ export const platformCatalog: readonly PlatformEntry[] = [
     support: 'supported',
     packageName: '@leyyo/server-node',
     variable: 'DYNO',
+    deployFiles: ['Procfile', 'heroku.yml'],
     preset: {
       module: '@leyyo/platform/heroku',
       // "If the Heroku router receives a request with the X-Forwarded-For header already present,
@@ -123,6 +125,7 @@ export const platformCatalog: readonly PlatformEntry[] = [
     support: 'supported',
     packageName: '@leyyo/server-node',
     variable: 'RAILWAY_ENVIRONMENT_NAME',
+    deployFiles: ['railway.json', 'railway.toml'],
     preset: {
       module: '@leyyo/platform/railway',
       // "X-Real-IP for identifying client's remote IP." X-Forwarded-For is not documented.
@@ -139,6 +142,7 @@ export const platformCatalog: readonly PlatformEntry[] = [
     support: 'supported',
     packageName: '@leyyo/server-node',
     variable: 'RENDER',
+    deployFiles: ['render.yaml'],
     preset: {
       module: '@leyyo/platform/render',
       // Cloudflare adds CF-Connecting-IP to every public request and refuses one a client sent

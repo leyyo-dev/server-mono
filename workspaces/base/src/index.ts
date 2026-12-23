@@ -2,6 +2,10 @@
 // loads the Symbol.metadata polyfill the decorators below need and the call scope the server's
 // requests run in.
 import './guard.ts';
+// The platform catalog: its start check (`platformCheck.check`, a lifecycle extension) warns of a
+// container platform without its preset, without trusted proxies or without a reader of its
+// header. Imported here, so every server package runs it and none imports it (server-34).
+import '@leyyo/platform';
 
 // The server: the http-server area, its providers' base, the router and the function platforms.
 export {

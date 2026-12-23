@@ -47,6 +47,8 @@ rule).
 npm install @leyyo/server @leyyo/common-http @leyyo/core
 ```
 
+`@leyyo/platform` is a peer dependency too (npm installs it): the server imports the platform catalog, whose start check warns on a container platform (Fly.io, Heroku, Railway, Render) of a preset that is missing, of `CALLER_IP_TRUSTED_PROXIES` not set (until then the address of every caller is the proxy's) and of a preset no package reads. Every server package runs it through this one. See the README of `@leyyo/platform`.
+
 ```ts
 import { contract, Get, HttpApi, Path, Post } from '@leyyo/common-http';
 import { Controller } from '@leyyo/server';
