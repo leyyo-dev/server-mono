@@ -475,7 +475,9 @@ const signedDef = defineCheck<SignedOptions | undefined>({
  * application that authenticates every route (`pipeline.use(registry.get(Authenticate))`, or
  * `@Authenticate()` on the controller), put `@Public()` of `@leyyo/security` next to it, which
  * drops that `@Authenticate` and never this check; without it the link is asked for a user too
- * and answers 401.
+ * and answers 401. On a controller it stays under a method's `@Public()` too (`@leyyo/core`
+ * 2.0.277 or later): the signature is checked and no user is asked for; `@Skip` of it is
+ * refused, so a route that must be open goes into a controller without it.
  *
  * `@Signed({ once: true })` takes only links made for one use and marks each used in the store of
  * `signedLinks` before the handler runs; a link followed again is refused with

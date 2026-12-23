@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.143 (2026-12-24)
+
+a self-securing rule on a controller stays under a method's @Public (core 2.0.277)
+
 ## 2.0.142 (2026-12-24)
 
 @Signed secures its route by itself: a signed link starts under @leyyo/security and brings no security.none warning

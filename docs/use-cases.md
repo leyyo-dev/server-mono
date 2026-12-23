@@ -721,6 +721,9 @@ const link = signedRoutes.url(
   route is authenticated (`pipeline.use(registry.get(Authenticate))`, or `@Authenticate()` on the
   controller), `@Public()` goes next to `@Signed()`: it drops that `@Authenticate`, never the
   signature check; without it the link from the email answers 401 (server-t708 to server-t711).
+  With `@Signed()` on the controller, a method's `@Public()` does the same: the controller's
+  signature check stays and no user is asked for (`@leyyo/core` 2.0.277 or later; server-t712,
+  server-t713).
 
 **Why it is shaped this way.** A MAC, not an encrypted token: the link must stay readable, and an
 encrypted payload would repeat the path and query inside it. Expired is 403 like the others, not
@@ -731,7 +734,7 @@ and `@SmsReports` do: the signature is the credential, so no rule asks such a ro
 It does not drop an `@Authenticate` of the whole application by itself: only `@Public()` opens
 what the application closed, so a route never loses a security rule without a line that says so.
 
-**server-u63** server-t263, server-t264, server-t265, server-t266, server-t267, server-t708, server-t709, server-t710, server-t711
+**server-u63** server-t263, server-t264, server-t265, server-t266, server-t267, server-t708, server-t709, server-t710, server-t711, server-t712, server-t713
 
 **server-e308** server-t268, server-t270
 

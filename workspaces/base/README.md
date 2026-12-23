@@ -1240,8 +1240,8 @@ signedRoutes.url('velo.notification.NewsletterController.unsubscribe', { ... });
   from an email cannot pass). On an application that authenticates every route
   (`pipeline.use(registry.get(Authenticate))`, or `@Authenticate()` on the controller), put
   `@Public()` of `@leyyo/security` next to it: it drops the `@Authenticate` of the application and
-  the controller, never `@Signed` of the same level, so the signature is still checked. Without
-  `@Public()` there, the route asks for a user too, and the link answers 401.
+  the controller, never `@Signed`, so the signature is still checked. Without `@Public()` there,
+  the route asks for a user too, and the link answers 401.
 
   ```ts
   @Get('/:list/unsubscribe')
@@ -1251,8 +1251,24 @@ signedRoutes.url('velo.notification.NewsletterController.unsubscribe', { ... });
   unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
   ```
 
-  With `@Signed()` on the controller, `@Public()` goes on the controller too: on a method it drops
-  the controller's security, `@Signed` included, and that route is open.
+  With `@Signed()` on the controller, `@Public()` goes on the controller or on a method, with the
+  same result: it takes away the user that `@Authenticate` asks for and never the controller's
+  `@Signed()` (`@leyyo/core` 2.0.277 or later; before, a method's `@Public()` dropped it and that
+  route was open). A call without a signature is still 403 `UrlSignatureMissingError`. A route of
+  a signed controller cannot be opened: `@Skip(Signed)` is refused at start
+  (`leyyo.core.middleware.skip-security`), so such a route goes into another controller, or
+  `@Signed()` goes on each route that needs it.
+
+  ```ts
+  @Controller({ path: '/polls' })
+  @Signed()
+  class PollController {
+    @Get('/vote')
+    @Public() // no user asked; the link is still checked
+    @Input(VoteDto)
+    vote(input: VoteDto): Promise<void> { ... }
+  }
+  ```
 
 - Without `@leyyo/protect` set up, making a link and calling a signed route are the developer
   error `leyyo.http.signed-url.no-protection`. A path parameter holding `/` (`%2F`) is checked

@@ -99,7 +99,7 @@ class ReminderController {
   }
 }
 
-/** Every route signed by the class: `@Public()` belongs on the class too. */
+/** Every route signed by the class: `@Public()` on the class or on a method, the same. */
 @Fqn('velo.notification.SurveyController')
 @Controller({ path: '/surveys' })
 @Open()
@@ -112,7 +112,8 @@ class SurveyController {
     return `${input.email} answered`;
   }
 
-  // On the method it drops the security of the class as well, `@Signed` included: an open route.
+  // On the method it drops the caller rules of the class and the application, never the class's
+  // `@Signed`: a rule that secures its route by itself stays, whatever level it was put on.
   @Get('/intro')
   @Open()
   @Output('string')
@@ -214,14 +215,17 @@ describe('@Signed as the security of its route', () => {
     const answer = signedRoutes.url([SurveyController, 'answer'], { email: EMAIL });
     assert.equal((await memory.inject({ method: 'GET', path: answer })).status, 200);
     assert.equal((await memory.inject({ method: 'GET', path: `${answer}x` })).status, 403);
-    // `@Public()` on a method drops the class's security too, so the class's `@Signed` with it.
+    // `@Public()` on a method never drops the class's `@Signed` (`@leyyo/core` 2.0.277): the
+    // route is not open, its link is still checked, and no user is asked for.
     testMatch.like(
       await memory.inject({ method: 'GET', path: '/notification-api/surveys/intro' }),
-      {
-        status: 200,
-        body: 'intro',
-      },
+      { status: 403, body: { name: 'leyyo.http.UrlSignatureMissingError' } },
     );
+    const intro = signedRoutes.url([SurveyController, 'intro'], {});
+    testMatch.like(await memory.inject({ method: 'GET', path: intro }), {
+      status: 200,
+      body: 'intro',
+    });
   });
 
   test('[server-t711] without @Public() the rule of the whole application stays: a signed link is asked for a user too (401), as every route of that application is', async () => {
@@ -229,6 +233,55 @@ describe('@Signed as the security of its route', () => {
     const memory = await ready([ReminderController]);
     const link = signedRoutes.url([ReminderController, 'snooze'], { email: EMAIL });
     testMatch.like(await memory.inject({ method: 'GET', path: link }), {
+      status: 401,
+      body: { name: 'leyyo.core.UnauthorizedError' },
+    });
+  });
+
+  test("[server-t712] @Signed() on the controller and @Public() on a method, under a caller rule of the whole application and one of the class: the method's link is checked (missing, forged: 403) and followed without a user; its sibling without @Public() is asked for a user", async () => {
+    /** The class signs every route and asks for a user; one route is opened. */
+    @Fqn('velo.notification.CampaignController')
+    @Controller({ path: '/campaigns' })
+    @Signed()
+    @SignedIn()
+    class CampaignController {
+      @Get('/preview')
+      @Open()
+      @Input(EmailDto)
+      @Output('string')
+      preview(input: EmailDto): string {
+        return `${input.email} previewed`;
+      }
+
+      @Get('/send')
+      @Input(EmailDto)
+      @Output('string')
+      send(input: EmailDto): string {
+        return `${input.email} sent`;
+      }
+    }
+    pipeline.use(signedInDef);
+    const memory = await ready([CampaignController]);
+    const preview = signedRoutes.url([CampaignController, 'preview'], { email: EMAIL });
+    testMatch.like(
+      await memory.inject({
+        method: 'GET',
+        path: `/notification-api/campaigns/preview?email=${encodeURIComponent(EMAIL)}`,
+      }),
+      { status: 403, body: { name: 'leyyo.http.UrlSignatureMissingError' } },
+    );
+    testMatch.like(await memory.inject({ method: 'GET', path: `${preview}x` }), {
+      status: 403,
+      body: { name: 'leyyo.http.UrlSignatureInvalidError' },
+    });
+    // Signed: neither the application's nor the class's caller rule is left to ask for a user.
+    testMatch.like(await memory.inject({ method: 'GET', path: preview }), {
+      status: 200,
+      body: `${EMAIL} previewed`,
+    });
+    // The control: without `@Public()` a rightly signed link is asked for a user.
+    const send = signedRoutes.url([CampaignController, 'send'], { email: EMAIL });
+    testMatch.like(await memory.inject({ method: 'GET', path: send }), {
       status: 401,
       body: { name: 'leyyo.core.UnauthorizedError' },
     });

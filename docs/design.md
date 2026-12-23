@@ -248,12 +248,21 @@ JSDoc ("a signed route needs no `@Public` or other security middleware"):
   security middleware of the levels above (`@Skip` is refused for it), so a route never loses a
   rule without a line that says so; `secures-itself` only says that the rule needs no layer. It
   would also need a change of the core's plan and of the three siblings. `@Public()` drops the
-  application's and the controller's security middleware and keeps the method's, so `@Signed` on
-  the route stays (server-t710); without `@Public()` the link is asked for a user and answers 401
+  application's and the controller's rules that ask for a caller and never `@Signed`, of any
+  level (server-t710); without `@Public()` the link is asked for a user and answers 401
   (server-t711).
-- **`@Signed()` on a controller**: `@Public()` belongs on the controller too. On a method it drops
-  the controller's security, `@Signed` included, and the route is open (server-t710); the same
-  holds for every security rule on a class, by the core's design.
+- **`@Signed()` on a controller** (changed 2026-12-24, with `@leyyo/core` 2.0.277):
+  `@Public()` goes on the controller or on a method, with the same result. An opener drops the
+  rules that ask for a caller (tagged `security` only) of the levels above it and never a rule
+  tagged `secures-itself`, whatever level it was put on; so a method's `@Public()` under the
+  controller's `@Signed()` keeps the signature check and only takes the user away: 403
+  `UrlSignatureMissingError` unsigned, 200 signed (server-t710, server-t712 with stand-ins of the
+  two decorators, server-t713 with the real `@Public` and `@Authenticate` of `@leyyo/security`
+  2.0.49). Up to core 2.0.276 the method's `@Public()` dropped the controller's `@Signed` too and
+  the route was silently open; server-t710 asserted that and was corrected. `@Skip(Signed)` is
+  refused (`leyyo.core.middleware.skip-security`): a route of a signed controller that must be
+  open moves to another controller, or `@Signed()` goes on each route that needs it. The peer
+  floor of `@leyyo/core` is `^2.0.277` for it.
 
 ## When a memory store of signed links is checked (2026-12-23)
 
