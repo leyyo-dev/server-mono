@@ -13,6 +13,7 @@ import { signedLinkStoreSuite } from '@leyyo/server-testing';
 import { signedLinks } from '@leyyo/server';
 import { SignedLinkDocument } from '@leyyo/server-link-document';
 import { documentSignedLinkStore } from '../src/document-signed-link-store.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 let count = 0;
 const memory = async (name?: string): Promise<DocumentMemory> => {
@@ -102,6 +103,11 @@ describe('memory', () => {
 const mongo = testTool.envOf('DOCUMENT_MONGODB');
 const mongoUrl = mongo['url'];
 describe.skipIf(mongoUrl === undefined)('mongodb', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-link-document',
+    target: 'MongoDB 8 (mongo:8)',
+    kind: 'container',
+  });
   let store: DocumentMongodb | undefined;
   const suffix = Date.now().toString(36);
   const made: string[] = [];
@@ -137,6 +143,11 @@ describe.skipIf(mongoUrl === undefined)('mongodb', () => {
 const couchbase = testTool.envOf('DOCUMENT_COUCHBASE');
 const couchbaseUrl = couchbase['url'];
 describe.skipIf(couchbaseUrl === undefined)('couchbase', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-link-document',
+    target: 'Couchbase Server 8.0.3 (couchbase/server:8.0.3)',
+    kind: 'container',
+  });
   let store: DocumentCouchbase | undefined;
   const collection = `links_${Date.now().toString(36)}`;
 
@@ -200,6 +211,11 @@ describe.skipIf(couchbaseUrl === undefined)('couchbase', () => {
 // collection of its own, and the emulator keeps nothing on restart.
 const firestoreHost = testTool.envOf('FIRESTORE')['emulatorHost'];
 describe.skipIf(firestoreHost === undefined)('firestore', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-link-document',
+    target: 'Firestore emulator (gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators)',
+    kind: 'emulator',
+  });
   let store: DocumentFirestore | undefined;
   const suffix = Date.now().toString(36);
 
@@ -231,6 +247,11 @@ describe.skipIf(firestoreHost === undefined)('firestore', () => {
 // emptied before each test and deleted at the end.
 const dynamoEndpoint = testTool.envOf('DOCUMENT_DYNAMODB')['endpoint'];
 describe.skipIf(dynamoEndpoint === undefined)('dynamodb', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-link-document',
+    target: 'DynamoDB Local (amazon/dynamodb-local:latest)',
+    kind: 'emulator',
+  });
   let store: DocumentDynamodb | undefined;
   const collection = `links_${Date.now().toString(36)}`;
 

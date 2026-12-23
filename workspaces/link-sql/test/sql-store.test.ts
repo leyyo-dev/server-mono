@@ -17,6 +17,7 @@ import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 import { sqlSignedLinkStore } from '../src/sql-signed-link-store.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 afterEach(async () => {
   // The Spanner connection is the file's own (its block below closes it).
@@ -197,6 +198,11 @@ for (const server of SERVERS) {
 // the library itself), in a database of its own per run.
 const spannerHost = testTool.envOf('SPANNER_EMULATOR')['host'];
 describe.skipIf(spannerHost === undefined)('spanner', { timeout: 120_000 }, () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-link-sql',
+    target: 'Cloud Spanner emulator (gcr.io/cloud-spanner-emulator/emulator:latest)',
+    kind: 'emulator',
+  });
   const project = 'leyyo';
   const instanceId = 'links';
   const databaseId = `links-${Date.now().toString(36)}`;

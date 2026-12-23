@@ -8,6 +8,7 @@ import { strict as assert } from 'node:assert';
 import { fileURLToPath } from 'node:url';
 import { testTool } from '@leyyo/core/testing';
 import { build } from 'esbuild';
+import { vitestKit } from '@leyyo/test/vitest';
 
 const url = testTool.envOf('SERVER_AWS_LAMBDA')['url'];
 
@@ -25,6 +26,12 @@ async function invoke(path: string, query = ''): Promise<Record<string, unknown>
 }
 
 describe.skipIf(url === undefined)('on the Lambda runtime', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/server-aws',
+    target:
+      'AWS Lambda Node.js 24 runtime (public.ecr.aws/lambda/nodejs:24, runtime interface emulator)',
+    kind: 'emulator',
+  });
   beforeAll(async () => {
     await build({
       entryPoints: [fileURLToPath(new URL('lambda/function.ts', import.meta.url))],

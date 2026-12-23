@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 2.0.33 (2026-12-17)
 
 Per-route body limits, HEAD and OPTIONS routes; streamed bodies on every provider (server-395)

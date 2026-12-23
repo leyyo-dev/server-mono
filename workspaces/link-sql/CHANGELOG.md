@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 0.1.17 (2026-12-11)
 
 server: signed links on SQL and document stores, route-only middleware, bounds
