@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.135 (2026-12-23)
+
+server: a provider hands the raw requests of a path on (addRawPath), for Socket.IO long polling; the GCP trace fallback is tested (websocket-3, server-28)
+
 ## 2.0.134 (2026-12-23)
 
 server: the start logs a line per route on a developer machine, only the count elsewhere (cli-706)

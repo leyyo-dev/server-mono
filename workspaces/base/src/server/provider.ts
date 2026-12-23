@@ -236,6 +236,37 @@ export interface NodeHttpUpgrade {
  */
 export type HttpUpgrade = NodeHttpUpgrade;
 
+/**
+ * The requests of one path prefix on Node.js, handed on as `node:http` made them, before any
+ * routing: for a library that serves a protocol of its own over plain HTTP on the server's port
+ * (the long polling of Socket.IO). The handler writes the whole answer itself; none of what the
+ * server does for a route happens (no body is read, no CORS or security headers, no error body,
+ * no metrics), only the limits of `node:http` hold (the header and request timeouts, the
+ * connection limits) and a close of the server waits for the answer.
+ */
+export interface NodeHttpRawPath {
+  /**
+   * The full path prefix, context path included: `/orders-api/socket.io`. It takes the path
+   * itself and everything below it (`/orders-api/socket.io/`, `.../socket.io/x`), never a path
+   * that only starts with the same letters (`/orders-api/socket.iox`). A trailing slash is left
+   * out.
+   */
+  readonly path: string;
+  /** The class that serves it, as `HttpProviderRoute.owner`. */
+  readonly owner?: AnyClass;
+  /**
+   * Answers a request. What it throws, or rejects with, is answered as every failure of the
+   * server (500), when the answer has not started.
+   */
+  handle(request: IncomingMessage, response: ServerResponse): void | Promise<void>;
+}
+
+/**
+ * The raw requests a server hands on (`addRawPath`): on Node.js those of `node:http`
+ * (`NodeHttpRawPath`); a fetch runtime's variant joins this union when such a provider exists.
+ */
+export type HttpRawPath = NodeHttpRawPath;
+
 /** Where the server listens once it started. */
 export interface HttpAddress {
   readonly host: string;
@@ -473,6 +504,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
    */
   readonly canUpgrade: boolean = false;
   private readonly _upgrades = new Map<string, HttpUpgrade>();
+  /**
+   * Whether the server hands on the raw requests of a path prefix (`addRawPath`): the servers on
+   * `node:http` do, function platforms do not.
+   */
+  readonly canServeRaw: boolean = false;
+  /** The raw paths by their prefix, without a trailing slash. */
+  private readonly _rawPaths = new Map<string, HttpRawPath>();
   private readonly _isBaggageTrusted: boolean | undefined;
   private readonly _streamWriteStallMs: number | undefined;
   private readonly _eventStreamWriteStallMs: number | undefined;
@@ -857,6 +895,68 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   }
 
   /**
+   * Hands the requests of a path prefix to `raw.handle` as they came, before any routing: the
+   * prefix is taken from the routes, the static files and the 404 of the server. Returns a
+   * disposer for this registration. The path below the context path must not be under `/leyyo/`
+   * unless its owner is Leyyo's.
+   * @throws {DeveloperError} `leyyo.http.invalid-raw-path` for a prefix that is not a path or is
+   * the whole server, `leyyo.http.reserved-path` for a path under `/leyyo/`,
+   * `leyyo.http.raw-path-unsupported` when the server cannot,
+   * `leyyo.http.duplicate-raw-path` for a prefix taken already.
+   */
+  addRawPath(raw: HttpRawPath): () => void {
+    const path = raw.path.replace(/\/+$/, '');
+    if (!/^(\/[^/?#\s]+)+$/.test(path) || path === this.contextPath) {
+      throw setupError(
+        'leyyo.http.invalid-raw-path',
+        `The raw path '${raw.path}' is not a path prefix below the root of the server`,
+        {
+          path: raw.path,
+          hint: 'A raw path is a full path prefix such as /orders-api/socket.io: it starts with a slash, has no query, and is neither the root nor the context path itself, which would take every request from the routes.',
+          fix: "Give the prefix of the library alone, e.g. provider.addRawPath({ path: '/orders-api/socket.io', handle }).",
+        },
+      );
+    }
+    reservedPath.check(
+      reservedPath.belowOf(this.contextPath, path),
+      { path },
+      `${this.label}.addRawPath`,
+      raw.owner,
+    );
+    if (!this.canServeRaw) {
+      throw setupError(
+        'leyyo.http.raw-path-unsupported',
+        `The HTTP server ${this.label} cannot hand on raw requests; run on a server of node:http (node, express, fastify, koa)`,
+        {
+          provider: this.label,
+          path,
+          hint: 'A raw path hands the request and the response of node:http to a library (the long polling of Socket.IO); a server without them (the cloud function providers, the fetch runtimes) has nothing to hand over.',
+          fix: 'Run the service on NodeHttpProvider, ExpressProvider, FastifyProvider or KoaProvider, e.g. FastifyProvider.create().attach(), or leave the library out of this deployment.',
+        },
+      );
+    }
+    if (this._rawPaths.has(path)) {
+      throw setupError(
+        'leyyo.http.duplicate-raw-path',
+        `The raw requests of ${path} are taken already`,
+        {
+          path,
+          hint: 'The requests of a prefix go to one handler; a second one for the same prefix would never be reached.',
+          fix: "Give each library its own prefix (e.g. '/socket.io' and '/sockjs'), or add the prefix once.",
+        },
+      );
+    }
+    this._rawPaths.set(path, raw);
+    let registered = true;
+    return () => {
+      if (registered) {
+        registered = false;
+        this._rawPaths.delete(path);
+      }
+    };
+  }
+
+  /**
    * The answer of a request whose serving failed, as `serveGuarded` writes it: the error reply
    * with the security and CORS headers, 400 for a path that cannot be read; a 5xx is logged once.
    * A provider whose framework hands it an error of its own (Express's error middleware) answers
@@ -1070,6 +1170,29 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   /** The upgrade added for a path (`addUpgrade`), for a server that hands upgrades on. */
   protected upgradeOf(path: string): HttpUpgrade | undefined {
     return this._upgrades.get(path);
+  }
+
+  /**
+   * The raw path that takes a request path (`addRawPath`): the longest prefix that is the path
+   * or a parent of it; `undefined` when none does, which costs nothing on a server without one.
+   */
+  protected rawPathOf(path: string): HttpRawPath | undefined {
+    if (this._rawPaths.size === 0) {
+      return undefined;
+    }
+    let found: HttpRawPath | undefined;
+    let length = 0;
+    for (const [prefix, raw] of this._rawPaths) {
+      if (
+        prefix.length > length &&
+        path.startsWith(prefix) &&
+        (path.length === prefix.length || path[prefix.length] === '/')
+      ) {
+        found = raw;
+        length = prefix.length;
+      }
+    }
+    return found;
   }
 
   /** Stops the streams being written (`finish`): a close that ran out of time cuts them. */

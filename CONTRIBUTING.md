@@ -35,6 +35,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   give its own class a `leyyo.` FQN, but that is not a security boundary (its code runs in the same
   process anyway), and enforcing it would need the file of every class at decoration time. The
   owner check only catches mistakes; a `leyyo.` FQN in an application is a review finding.
+- A raw path (`addRawPath`, server-675) hands the requests of a path prefix to a library before
+  any routing. Every provider on `node:http` calls `takeRawRequests(server)` once, right after it
+  made its server and before `applyTimeouts` / `applyLimits`: it wraps the `'request'` listeners
+  the server has then (the framework's), so the listeners added later (the pending-header count,
+  the watch of the answers for a drain) still see every request. A new provider on `node:http`
+  calls it too; `serverSuite` checks it (server-t663).
 - Every error answer goes through `errorReply` (`src/server/errors.ts`): the handlers' errors
   and the providers' own (no route, a body that cannot be read). It asks the error filters
   (`src/server/error-filters.ts`: the route's, the controller's, the application's), then answers

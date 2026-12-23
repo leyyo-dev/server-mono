@@ -482,6 +482,33 @@ also has `pipeStream` and `guardStall` (writing a stream into a Node.js `Writabl
 a fetch variant joins later. Every server keeps `requestTimeoutMs`, with which the function
 platforms bound a buffered stream.
 
+A library that speaks a protocol of its own over plain HTTP on the server's port (the long polling
+of Socket.IO) takes the requests of a path prefix as `node:http` made them, before any routing:
+
+```ts
+const remove = provider.get(HttpServerProvider).addRawPath({
+  path: '/orders-api/socket.io', // the path itself and everything below it
+  handle: (request, response) => {
+    engine.handleRequest(request, response); // the handler writes the whole answer
+  },
+});
+```
+
+The prefix is taken from the routes, the static files and the 404 of the server; the longest
+prefix wins, `/orders-api/socket.iox` is not below it, and the disposer gives it back. Nothing the
+server does for a route happens there (no body is read, no CORS or security headers, no metrics):
+the origin check, the authentication and the body limit are the handler's. What still holds is
+`node:http`'s own (the header and request timeouts, the connection limits), the target check (a
+target `requestTarget` refuses is answered 400 by the server and never handed on), the error
+answer of a handler that throws or rejects (500, logged), and a close that waits for the answer.
+The servers on `node:http` hand raw paths on (`canServeRaw`; a provider calls
+`takeRawRequests(server)` once, right after it made its server); a function platform and a fetch
+runtime refuse `addRawPath` with `leyyo.http.raw-path-unsupported`. The other refusals are
+`leyyo.http.invalid-raw-path` (not a path, the root or the context path itself),
+`leyyo.http.reserved-path` (under `/leyyo/`) and `leyyo.http.duplicate-raw-path`. A raw path is a
+`NodeHttpRawPath`; `HttpRawPath` is the union a fetch variant joins later (server-t663 to
+server-t667).
+
 The servers on `node:http` (node, express, fastify) share their timeouts, options of `.http(...)`:
 `requestTimeoutMs` (300 seconds by default; the whole request, a slow upload included),
 `headersTimeoutMs` (60 seconds; at most `requestTimeoutMs`) and `keepAliveTimeoutMs` (72 seconds),

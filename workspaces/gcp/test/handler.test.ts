@@ -96,4 +96,38 @@ describe('the Cloud Run function', () => {
       tracing.$testReset();
     }
   });
+
+  test('[server-t661] a tracer that fails on the headers leaves the trace id to the headers read here', async () => {
+    const tracer: CallTracer = {
+      start: () => ({ within: (fn) => fn(), end: () => undefined }),
+      inject: () => undefined,
+      extract: () => undefined,
+      activeIds: () => undefined,
+      idsOf: () => {
+        throw new TypeError('a broken propagator');
+      },
+    };
+    tracing.use(tracer);
+    try {
+      const w3c = await fetch(`${origin}/fn/echo?word=a`, {
+        headers: { traceparent: `00-${TRACE}-00f067aa0ba902b7-01` },
+      });
+      assert.equal(w3c.status, 200);
+      assert.equal(w3c.headers.get('correlation-id'), TRACE);
+    } finally {
+      tracing.$testReset();
+    }
+  });
+
+  test('[server-t662] a traceparent that is not one is passed over: the Google header, then the execution id', async () => {
+    const other = 'b'.repeat(32);
+    const google = await fetch(`${origin}/fn/echo?word=a`, {
+      headers: { traceparent: `00-${TRACE}-short-01`, 'x-cloud-trace-context': `${other}/1;o=1` },
+    });
+    assert.equal(google.headers.get('correlation-id'), other);
+    const execution = await fetch(`${origin}/fn/echo?word=a`, {
+      headers: { traceparent: 'not-a-trace', 'function-execution-id': 'exec-1' },
+    });
+    assert.equal(execution.headers.get('correlation-id'), 'exec-1');
+  });
 });

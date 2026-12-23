@@ -66,20 +66,6 @@ const TRACEPARENT = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/;
 const CLOUD_TRACE = /^([\da-f]{32})\//;
 
 /**
- * The trace id of the request, else its execution id. The tracer plugged into the core answers
- * first, with its own propagators (`tracing.idsOf`), so the correlation id is the trace id the
- * call's span gets; without a tracer, or when it names none, the two headers are read here.
- */
-function traceIdOf(req: Request, headers: Readonly<Record<string, string>>): string | undefined {
-  return (
-    tracing.idsOf(headers)?.traceId ??
-    TRACEPARENT.exec(headers['traceparent'] ?? '')?.[1] ??
-    CLOUD_TRACE.exec(headers['x-cloud-trace-context'] ?? '')?.[1] ??
-    req.executionId
-  );
-}
-
-/**
  * Serves the routes of `@leyyo/server` on Cloud Run functions (Cloud Functions 2nd gen) through
  * the Functions Framework. There is no port of its own; the entry module attaches the provider
  * and registers the function the deployment names as its target:
@@ -160,6 +146,21 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
       : proto.split(',').at(-1)?.trim().toLowerCase() === 'https';
   }
 
+  /**
+   * The trace id of the request, else its execution id. The tracer plugged into the core answers
+   * first, with its own propagators (`tracing.idsOf`), so the correlation id is the trace id the
+   * call's span gets. Without a tracer, or when it names none (or fails on the headers), the two
+   * headers are read here: the correlation by trace id needs no `@leyyo/app-otel` (server-28).
+   */
+  private _traceIdOf(req: Request, headers: Readonly<Record<string, string>>): string | undefined {
+    return (
+      tracing.idsOf(headers)?.traceId ??
+      TRACEPARENT.exec(headers['traceparent'] ?? '')?.[1] ??
+      CLOUD_TRACE.exec(headers['x-cloud-trace-context'] ?? '')?.[1] ??
+      req.executionId
+    );
+  }
+
   private _peerOf(req: Request, headers: Readonly<Record<string, string>>): { peer?: string } {
     const peer = platformPeer.lastForwarded(headers) ?? req.socket.remoteAddress;
     return peer === undefined ? {} : { peer };
@@ -173,7 +174,7 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
   async invoke(req: Request, res: Response): Promise<void> {
     const headers = this.headersOf(req.headers);
     const header = correlation.header;
-    const traceId = this._correlateTraceId ? traceIdOf(req, headers) : undefined;
+    const traceId = this._correlateTraceId ? this._traceIdOf(req, headers) : undefined;
     if (
       header !== undefined &&
       traceId !== undefined &&

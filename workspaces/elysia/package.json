@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-elysia",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "The Elysia server of the Leyyo platform: an Elysia application serves the routes of @leyyo/server, on Node.js, Bun and other fetch runtimes",
   "keywords": [
     "leyyo",

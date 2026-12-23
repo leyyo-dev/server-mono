@@ -15,6 +15,7 @@ import {
   type HttpAddress,
   type HttpCloseOptions,
   type HttpProviderRoute,
+  type HttpRawPath,
   type HttpReply,
   HttpServerProvider,
   type HttpServerOptions,
@@ -73,6 +74,9 @@ const TIMEOUT_CHECK_MAX_MS = 30_000;
 export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProvider<N> {
   /** The timeouts of the `node:http` server (`applyTimeouts`). */
   readonly timeouts: HttpServerTimeouts;
+  override readonly canServeRaw: boolean = true;
+  /** The servers whose requests `takeRawRequests` looks at first. */
+  private readonly _rawTaken = new WeakSet<Server>();
   /**
    * The sockets of upgrades still open, cut when `close` runs out of time: Node's
    * `closeAllConnections` does not reach them, and the server's close waits for them.
@@ -634,6 +638,55 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       clearTimeout(timer);
       this._stalls.delete(response);
     }
+  }
+
+  /**
+   * Puts the raw paths (`addRawPath`) before the framework of a `node:http` server: a request
+   * below one goes to its handler and never reaches the `'request'` listeners the server has at
+   * this call (the framework's); every other request reaches them as before. A provider calls it
+   * once, right after it made the server and before `applyTimeouts`, so the listeners added later
+   * (the limits, the watch of the answers for a drain) still see every request. A target
+   * `requestTarget` refuses is left to the framework, which answers it 400.
+   */
+  protected takeRawRequests(server: Server): void {
+    if (this._rawTaken.has(server)) {
+      return;
+    }
+    this._rawTaken.add(server);
+    const listeners = server.listeners('request') as ((
+      request: IncomingMessage,
+      response: ServerResponse,
+    ) => void)[];
+    server.removeAllListeners('request');
+    server.on('request', (request: IncomingMessage, response: ServerResponse) => {
+      const raw = this._rawOf(request);
+      if (raw === undefined) {
+        for (const listener of listeners) {
+          listener.call(server, request, response);
+        }
+        return;
+      }
+      // A handler that throws or rejects fails this request only, answered as every failure.
+      void this.serveGuarded(request, response, async () => {
+        await raw.handle(request, response);
+      });
+    });
+  }
+
+  /** The raw path of a request; none for a target that is refused, which the framework answers. */
+  private _rawOf(request: IncomingMessage): HttpRawPath | undefined {
+    const url = request.url ?? '/';
+    const queryAt = url.indexOf('?');
+    const found = this.rawPathOf(queryAt < 0 ? url : url.slice(0, queryAt));
+    if (found === undefined) {
+      return undefined;
+    }
+    try {
+      requestTarget.check(url);
+    } catch {
+      return undefined;
+    }
+    return found;
   }
 
   /**

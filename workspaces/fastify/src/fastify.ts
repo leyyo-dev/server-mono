@@ -234,6 +234,8 @@ export class FastifyProvider extends NodeHttpServerProvider<FastifyInstance> {
       bodyLimit: this.bodyLimitBytes,
     });
     this.native.server.headersTimeout = headersTimeoutMs;
+    // Before the limits and Fastify's own routing: a raw path never reaches Fastify.
+    this.takeRawRequests(this.native.server);
     this.applyLimits(this.native.server);
     this.native.server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);

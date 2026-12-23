@@ -122,6 +122,7 @@ export class ElysiaNodeProvider extends NodeHttpServerProvider<Elysia> {
         this.serveFetch(req, res, (request) => this.native.handle(request)),
       );
     });
+    this.takeRawRequests(server);
     this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);

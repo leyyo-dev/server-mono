@@ -1120,3 +1120,64 @@ file(input: ShelfFile): Promise<StreamableFile> { ... } // input.path: '2026/pho
 the middle of a path; a pattern in the `route` label of the metrics.
 
 **server-u659** server-t654, server-t655, server-t656, server-t657
+
+## A library's own HTTP protocol on the server's port: raw paths (2026-12-23)
+
+**Situation.** A team's browsers sit behind proxies that cut WebSocket upgrades, so Socket.IO has
+to fall back to long polling: plain GET and POST requests below `/socket.io/`, which the library
+answers itself, on the same port as the API.
+
+**In NestJS.** The Socket.IO adapter attaches Engine.IO to the `node:http` server behind Nest's
+back: it takes the `'request'` listeners off the server and puts its own in front, on every
+platform alike. Nothing of Nest knows the path is taken, a route below it is never reached without
+a word, and a function platform fails only when a client connects.
+
+**What Leyyo offers.** `addRawPath` of the HTTP server provider: a provider-level handler for the
+requests of one path prefix, handed on as `node:http` made them, before any routing, on every
+server on `node:http` (node, Express, Fastify, Koa, Hono and Elysia on Node.js).
+
+```ts
+const remove = provider.get(HttpServerProvider).addRawPath({
+  path: '/orders-api/socket.io',
+  handle: (request, response) => engine.handleRequest(request, response),
+});
+```
+
+**What it brings.**
+
+- One way in for every framework: the prefix is checked when it is added (a path below the server,
+  not under `/leyyo/`, not taken twice), the longest prefix wins and the disposer gives it back.
+- A function platform or a fetch runtime refuses it at start (`leyyo.http.raw-path-unsupported`),
+  not at the first client.
+- A handler that throws answers the standard 500 and is logged; the timeouts and the connection
+  limits of the server hold, and a target the server refuses (`..`, `//`) never reaches the
+  library.
+
+**What it does not bring.** Anything the server does for a route: the body, CORS, the security
+headers, the metrics and the access log are the handler's own business. It is a door for a
+library, not a second way to write endpoints (`@leyyo/websocket-socketio` uses it for long
+polling).
+
+**server-u675** server-t663, server-t664, server-t665, server-t666, server-t667
+
+## A function's correlation id is the trace id, with or without a tracer (2026-12-23)
+
+**Situation.** A Cloud Run function is called without a correlation header; its logs should be
+found by the id Cloud Trace already shows for the request.
+
+**In NestJS.** Nothing joins the two: a correlation id is an interceptor the team writes, and the
+trace id reaches the logs only through the OpenTelemetry log instrumentation.
+
+**What Leyyo offers.** The GCP provider takes the trace id as the correlation id of such a call.
+It asks the tracer of the application first (`tracing.idsOf` of `@leyyo/core`, which
+`@leyyo/app-otel` answers with its propagators), so the id is the one the call's span gets,
+whatever format the propagators read. Without a tracer, when it names none, or when it fails on
+the headers, the provider reads `traceparent`, then `X-Cloud-Trace-Context`, then takes the
+execution id: the correlation by trace id needs no `@leyyo/app-otel` (server-28, kept so
+2026-12-23).
+
+**Why it is shaped this way.** The two patterns stay in the provider as the fallback rather than
+in the core: `X-Cloud-Trace-Context` is Google's own header, and a function without a tracer
+answered with its trace id before; taking that away would change the logs of every such function.
+
+**server-u676** server-t272, server-t653, server-t661, server-t662

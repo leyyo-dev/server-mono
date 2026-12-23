@@ -107,6 +107,7 @@ export class KoaProvider extends NodeHttpServerProvider<Koa> {
     const server = createServer((req, res) => {
       void callback(req, res);
     });
+    this.takeRawRequests(server);
     this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);

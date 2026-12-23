@@ -122,6 +122,7 @@ export class HonoNodeProvider extends NodeHttpServerProvider<Hono<HonoNodeEnv>> 
         this.serveFetch(req, res, async (request) => this.native.fetch(request)),
       );
     });
+    this.takeRawRequests(server);
     this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);

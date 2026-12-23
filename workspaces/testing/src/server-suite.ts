@@ -1,5 +1,10 @@
 import fs from 'node:fs';
-import { request as httpRequest, ServerResponse, type Server } from 'node:http';
+import {
+  request as httpRequest,
+  ServerResponse,
+  type IncomingMessage,
+  type Server,
+} from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -2260,6 +2265,155 @@ export function serverSuite(
       assert.match(await upgradeTo(origin, '/suite/other'), /^HTTP\/1\.1 404 /);
     });
 
+    test('[server-t663] hands on the raw requests of a path prefix when it can, before any routing', async () => {
+      const raw = {
+        path: '/suite/raw-echo/',
+        handle: async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) {
+            chunks.push(chunk as Buffer);
+          }
+          response.writeHead(200, {
+            'Content-Type': 'text/plain',
+            'Raw-Method': request.method ?? '',
+          });
+          response.end(`${request.url ?? ''}|${Buffer.concat(chunks).toString('utf8')}`);
+        },
+      };
+      if (!server.canServeRaw) {
+        assert.throws(
+          () => {
+            server.addRawPath(raw);
+          },
+          testMatch.error({ code: 'leyyo.http.raw-path-unsupported' }),
+        );
+        return;
+      }
+      const remove = server.addRawPath(raw);
+      onTestFinished(remove);
+      assert.throws(
+        () => {
+          server.addRawPath({ ...raw, path: '/suite/raw-echo' });
+        },
+        testMatch.error({ code: 'leyyo.http.duplicate-raw-path' }),
+      );
+      // The prefix itself, with and without the slash, and what is below it; the query as it came.
+      for (const target of ['/raw-echo', '/raw-echo/', '/raw-echo/a/b?EIO=4&t=x%20y']) {
+        const got = await call(target);
+        assert.equal(got.status, 200);
+        assert.equal(got.headers.get('raw-method'), 'GET');
+        assert.equal(await got.text(), `/suite${target}|`);
+      }
+      // The body is the handler's to read: no parser of the server touched it.
+      const posted = await call('/raw-echo/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{ not json',
+      });
+      assert.equal(posted.status, 200);
+      assert.equal(await posted.text(), '/suite/raw-echo/|{ not json');
+      // A path that only starts with the same letters is the server's.
+      assert.equal((await call('/raw-echoes')).status, 404);
+      assert.equal((await call('/orders/7')).status, 200);
+    });
+
+    test('[server-t664] a raw path takes its prefix from the routes, the longest prefix wins, and a disposer gives it back', async () => {
+      if (!server.canServeRaw) {
+        return;
+      }
+      const answer =
+        (text: string) =>
+        (_request: IncomingMessage, response: ServerResponse): void => {
+          response.end(text);
+        };
+      const outer = server.addRawPath({ path: '/suite/orders', handle: answer('outer') });
+      const inner = server.addRawPath({ path: '/suite/orders/7', handle: answer('inner') });
+      onTestFinished(() => {
+        outer();
+        inner();
+      });
+      assert.equal(await (await call('/orders/7')).text(), 'inner');
+      assert.equal(await (await call('/orders/7/lines')).text(), 'inner');
+      assert.equal(await (await call('/orders/8')).text(), 'outer');
+      inner();
+      assert.equal(await (await call('/orders/7')).text(), 'outer');
+      outer();
+      // A disposer called again removes nothing of a later registration.
+      const again = server.addRawPath({ path: '/suite/orders/7', handle: answer('again') });
+      onTestFinished(again);
+      inner();
+      assert.equal(await (await call('/orders/7')).text(), 'again');
+      again();
+      const routed = await call('/orders/7');
+      assert.equal(routed.status, 200);
+      assert.match(routed.headers.get('content-type') ?? '', /^application\/json/);
+    });
+
+    test('[server-t665] a raw handler that throws or rejects fails that request with the error answer, never the process', async () => {
+      if (!server.canServeRaw) {
+        return;
+      }
+      const thrown = server.addRawPath({
+        path: '/suite/raw-thrown',
+        handle: () => {
+          throw new BaseError('a broken raw handler');
+        },
+      });
+      const rejected = server.addRawPath({
+        path: '/suite/raw-rejected',
+        handle: () => Promise.reject(new BaseError('a broken raw handler')),
+      });
+      onTestFinished(() => {
+        thrown();
+        rejected();
+      });
+      for (const target of ['/raw-thrown', '/raw-rejected/x']) {
+        const got = await call(target);
+        assert.equal(got.status, 500);
+        testMatch.like(await got.json(), { name: 'leyyo.core.InternalError' });
+      }
+      assert.equal((await call('/orders/7')).status, 200);
+    });
+
+    test('[server-t666] a raw path that is not a prefix below the server, or is under /leyyo/, is refused on every server', () => {
+      const handle = (): void => undefined;
+      for (const bad of ['/', '/suite', '/suite/', 'suite/raw', '/suite/raw?x=1', '/suite//raw']) {
+        assert.throws(
+          () => {
+            server.addRawPath({ path: bad, handle });
+          },
+          testMatch.error({ code: 'leyyo.http.invalid-raw-path' }),
+          bad,
+        );
+      }
+      assert.throws(
+        () => {
+          server.addRawPath({ path: '/suite/leyyo/raw', handle });
+        },
+        testMatch.error({ code: 'leyyo.http.reserved-path' }),
+      );
+    });
+
+    test('[server-t667] a target the server refuses below a raw path is answered 400 by the server, not handed on', async () => {
+      if (!server.canServeRaw) {
+        return;
+      }
+      let calls = 0;
+      const remove = server.addRawPath({
+        path: '/suite/raw-target',
+        handle: (_request: IncomingMessage, response: ServerResponse) => {
+          calls++;
+          response.end('raw');
+        },
+      });
+      onTestFinished(remove);
+      const head = await rawGet(origin, '/suite/raw-target/%2e%2e/orders/7');
+      assert.match(head, /^HTTP\/1\.1 400 /);
+      assert.equal(calls, 0);
+      assert.equal(await (await call('/raw-target/ok')).text(), 'raw');
+      assert.equal(calls, 1);
+    });
+
     test(`[server-t98] a body of an unknown media type reaches the handler as its bytes`, async () => {
       const scanned = await call('/orders/scan', {
         method: 'POST',
@@ -3177,6 +3331,15 @@ function upgradeTo(origin: string, path: string): Promise<string> {
   return rawRequest(
     origin,
     `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n`,
+  );
+}
+
+/** Sends a GET of `path` as it is written, which `fetch` would normalize; the answer's bytes. */
+function rawGet(origin: string, path: string): Promise<string> {
+  const url = new URL(origin);
+  return rawRequest(
+    origin,
+    `GET ${path} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
   );
 }
 

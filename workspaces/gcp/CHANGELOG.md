@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-23)
+
+server: a provider hands the raw requests of a path on (addRawPath), for Socket.IO long polling; the GCP trace fallback is tested (websocket-3, server-28)
+
 ## 2.0.38 (2026-12-19)
 
 server-gcp: the trace id through tracing.idsOf first (server-28)

@@ -115,9 +115,11 @@ export {
   type HttpReplyPayload,
   type HttpRequest,
   type HttpQueryMode,
+  type HttpRawPath,
   type HttpServerOptions,
   type HttpServerSetupOptions,
   type HttpUpgrade,
+  type NodeHttpRawPath,
   type NodeHttpUpgrade,
 } from './server/provider.ts';
 export { requestTarget, type RequestTarget, type TargetParts } from './server/request-target.ts';

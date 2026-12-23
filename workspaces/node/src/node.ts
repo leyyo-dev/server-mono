@@ -61,6 +61,7 @@ export class NodeHttpProvider extends NodeHttpServerProvider<Server> {
     this.native = createServer((req, res) => {
       void this.serveGuarded(req, res, () => this.serveRouted(this._router, req, res));
     });
+    this.takeRawRequests(this.native);
     this.native.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);
     });

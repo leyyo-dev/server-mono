@@ -170,6 +170,7 @@ export class ExpressProvider extends NodeHttpServerProvider<Express> {
       this._route();
     }
     const server = createServer(this.native);
+    this.takeRawRequests(server);
     this.applyTimeouts(server);
     server.on('upgrade', (req, socket, head) => {
       this.upgrade(req, socket, head);

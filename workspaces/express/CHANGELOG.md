@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-23)
+
+server: a provider hands the raw requests of a path on (addRawPath), for Socket.IO long polling; the GCP trace fallback is tested (websocket-3, server-28)
+
 ## 2.0.32 (2026-12-23)
 
 server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)
