@@ -152,6 +152,12 @@ Express gets the parameter without its pattern and the provider checks the value
 route runs; Fastify gets the pattern anchored and the wildcard as its `*`; every provider answers
 alike.
 
+At its start the server logs one line, `http server listening`, with the provider, the port and
+the number of routes. On a developer machine (`DEPLOY_ENV` or `NODE_ENV` `development`, the default
+when neither is set) a line `route` per route follows, with its method, path and version; a
+deployed service logs only the count, and `leyyo list routes` reads the routes from the manifest
+(server-t660).
+
 Routes are matched by specificity, never by the order they were added, and the same on every
 provider: compared part by part from the left, a fixed part wins over a `:param` at the same place,
 so `GET /categories/all` answers `/categories/all` and `GET /categories/gravel` goes to

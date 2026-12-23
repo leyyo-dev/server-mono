@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.134 (2026-12-23)
+
+server: the start logs a line per route on a developer machine, only the count elsewhere (cli-706)
+
 ## 2.0.133 (2026-12-23)
 
 server: a path parameter takes a pattern (:id(\d+)) and the last part may be a wildcard (*path), the same on every provider (server-41)

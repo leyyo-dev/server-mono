@@ -49,6 +49,7 @@ import {
   timeLimits,
   type WarningTarget,
   config,
+  CommonConfig,
   InputConfig,
   appGraph,
   ValidationError,
@@ -1234,6 +1235,17 @@ class HttpServerImpl implements HttpServer {
           port: address.port,
           routes: this._versions.length,
         });
+        // A line per route only on a developer machine (the user, 2026-12-23): in a deployed
+        // service they are noise in the logs, and `leyyo list routes` reads them from the manifest.
+        if (config.isLoaded && config.get(CommonConfig).deployEnv === 'development') {
+          for (const version of this._versions) {
+            log.info('route', {
+              method: version.method,
+              path: version.fullPath,
+              ...(version.version === 1 ? {} : { version: version.version }),
+            });
+          }
+        }
         loopWatch.start(config.isLoaded ? config.get(ServerConfig).loopHoldWarnMs : 1000);
         if (config.isLoaded && config.get(ServerConfig).shouldWarmUp) {
           this._warmUp(server);

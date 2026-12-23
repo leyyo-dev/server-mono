@@ -2955,6 +2955,26 @@ describe('starting the server', () => {
     assert.equal(closed.mock.calls.length, 1);
   });
 
+  test('[server-t660] the start logs a line per route on a developer machine, only the count elsewhere', async () => {
+    const routesOf = async (environment: string): Promise<string[]> => {
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      config.load({ sources: [testTool.source({ DEPLOY_ENV: environment })] });
+      const lines = logger.$testCapture();
+      memoryServer([OrderController]);
+      await httpServer.listen();
+      await httpServer.close();
+      assert.equal(lines.filter((l) => l.message === 'http server listening').length, 1);
+      return lines
+        .filter((l) => l.message === 'route')
+        .map((l) => `${String(l.fields?.['method'])} ${String(l.fields?.['path'])}`);
+    };
+    const shown = await routesOf('development');
+    assert.ok(shown.length > 0);
+    assert.ok(shown.every((r) => r.includes(' /orders-api/')));
+    testMatch.same(await routesOf('production'), []);
+  });
+
   test('[server-t502] a listen that outlasts close is cleaned up when it eventually opens', async () => {
     vi.useFakeTimers();
     const memory = memoryServer([]);
