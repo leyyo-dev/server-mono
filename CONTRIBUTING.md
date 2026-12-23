@@ -156,6 +156,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`LEYYO_REAL_RUNS=1 npm test`), never with a filter (`-t`, one file): the line counts the tests
   that ran. Without the switch nothing is written.
 
+- `npm run test:dist` runs the same tests against the built packages (`leyyo publish` runs it
+  after the build). A test of an internal module (one the package does not export) reads the
+  source copy, which under `dist` is not the one the built server uses: such a test is
+  `test.skipIf(IS_DIST)` (`process.env['LEYYO_TEST_MODE'] === 'dist'`) and loads the module with
+  `await import(...)`, never with a static import beside the package (`server-t641`).
+
 ## Before committing
 
 `npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change. `leyyo publish` publishes to Verdaccio.

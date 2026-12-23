@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { afterEach, describe, test, vi } from 'vitest';
+import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import {
   asl,
   config,
@@ -26,7 +26,17 @@ import {
   UnexpectedUploadError,
 } from '@leyyo/server';
 import { memoryServer } from './fixtures.ts';
-import { loopWatch } from '../src/server/loop-watch.ts';
+import type { LoopWatch } from '../src/server/loop-watch.ts';
+
+/** Under `dist` the package is the built copy, and a source module beside it is another one. */
+const IS_DIST = process.env['LEYYO_TEST_MODE'] === 'dist';
+/** The loop watch of the server under test: an internal module, read from the source only. */
+let loopWatch: LoopWatch;
+beforeAll(async () => {
+  if (!IS_DIST) {
+    ({ loopWatch } = await import('../src/server/loop-watch.ts'));
+  }
+});
 
 @Controller({ path: '/orders' })
 class OrderController {
@@ -305,22 +315,26 @@ describe('the watch of the event loop', () => {
     assert.ok((held()?.fields['heldMs'] as number) >= 200);
   });
 
-  test('[server-t641] a route is running in the watch while its call runs and leaves it after an answer or an error (server-532)', async () => {
-    seenRunning.length = 0;
-    const memory = server();
-    await httpServer.listen();
-    const ok = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/ok' });
-    const failed = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/fail' });
-    testMatch.like(await ok, { status: 200, body: 3 });
-    testMatch.like(await failed, { status: 409 });
-    // Each handler saw its own route running; the order of the two calls is not fixed.
-    assert.equal(seenRunning.length, 2);
-    assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/ok') === 1));
-    assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/fail') === 1));
-    assert.equal(loopWatch.running.size, 0);
-    testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/nothing' }), {
-      status: 404,
-    });
-    assert.equal(loopWatch.running.size, 0);
-  });
+  // The watch is not part of the package's API, so the built package is not asked for it.
+  test.skipIf(IS_DIST)(
+    '[server-t641] a route is running in the watch while its call runs and leaves it after an answer or an error (server-532)',
+    async () => {
+      seenRunning.length = 0;
+      const memory = server();
+      await httpServer.listen();
+      const ok = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/ok' });
+      const failed = memory.inject({ method: 'GET', path: '/orders-api/orders/watched/fail' });
+      testMatch.like(await ok, { status: 200, body: 3 });
+      testMatch.like(await failed, { status: 409 });
+      // Each handler saw its own route running; the order of the two calls is not fixed.
+      assert.equal(seenRunning.length, 2);
+      assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/ok') === 1));
+      assert.ok(seenRunning.some((r) => r.get('GET /orders-api/orders/watched/fail') === 1));
+      assert.equal(loopWatch.running.size, 0);
+      testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/nothing' }), {
+        status: 404,
+      });
+      assert.equal(loopWatch.running.size, 0);
+    },
+  );
 });

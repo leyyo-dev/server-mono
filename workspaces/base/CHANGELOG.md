@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.139 (2026-12-23)
+
+tests: the loop watch test reads the source only; test:dist passes
+
 ## 2.0.138 (2026-12-23)
 
 a hub attached late reads the endpoints again from the package's own registry (prd.11)
