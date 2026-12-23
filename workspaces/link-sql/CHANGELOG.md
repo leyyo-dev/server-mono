@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.19 (2026-12-23)
+
+tests: real-run records in the remaining suites, a describe per server, targets that name the sandbox (site-33)
+
 ## 0.1.18 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

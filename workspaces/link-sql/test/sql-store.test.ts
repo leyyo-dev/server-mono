@@ -103,6 +103,8 @@ describe('the SQL store', () => {
 /** A database of the container catalog: its driver, its env prefix and its default port. */
 interface ServerCase {
   readonly name: string;
+  /** What a real run is recorded against. */
+  readonly target: string;
   readonly prefix: string;
   readonly port: number;
   readonly database: string;
@@ -114,6 +116,7 @@ interface ServerCase {
 const SERVERS: readonly ServerCase[] = [
   {
     name: 'postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
     prefix: 'SQL_POSTGRES',
     port: 5432,
     database: 'leyyo_test',
@@ -121,6 +124,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'mysql',
+    target: 'MySQL 8.4 (mysql:8.4)',
     prefix: 'SQL_MYSQL',
     port: 3306,
     database: 'leyyo_test',
@@ -128,6 +132,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'mssql',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
     prefix: 'SQL_MSSQL',
     port: 1433,
     database: 'master', // The container's certificate is self-signed.
@@ -139,6 +144,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
     prefix: 'SQL_ORACLE',
     port: 1521,
     database: 'FREEPDB1',
@@ -146,6 +152,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'cockroachdb',
+    target: 'CockroachDB (cockroachdb/cockroach:latest)',
     prefix: 'NEWSQL_COCKROACHDB',
     port: 26257,
     database: 'defaultdb',
@@ -153,6 +160,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'yugabytedb',
+    target: 'YugabyteDB (yugabytedb/yugabyte:latest)',
     prefix: 'NEWSQL_YUGABYTEDB',
     port: 5433,
     database: 'yugabyte',
@@ -160,6 +168,7 @@ const SERVERS: readonly ServerCase[] = [
   },
   {
     name: 'tidb',
+    target: 'TiDB (pingcap/tidb:latest)',
     prefix: 'NEWSQL_TIDB',
     port: 4000,
     database: 'test',
@@ -170,27 +179,31 @@ const SERVERS: readonly ServerCase[] = [
 for (const server of SERVERS) {
   const env = testTool.envOf(server.prefix);
   const host = env['host'];
-  if (host === undefined) {
-    continue;
-  }
-  signedLinkStoreSuite(server.name, async () => {
-    count++;
-    const db = server.attach(`link-${server.name}-${String(count)}`, {
-      host,
-      port: Number(env['port'] ?? server.port),
-      database: env['database'] ?? server.database,
-      user: env['user'] ?? '',
-      ...(env['password'] === undefined ? {} : { password: env['password'] }),
+  describe.skipIf(host === undefined)(`signed links on ${server.name}`, () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/server-link-sql',
+      target: server.target,
+      kind: 'container',
     });
-    await db.connect();
-    try {
-      await db.execute('DROP TABLE signed_link_uses');
-    } catch {
-      // Not there yet.
-    }
-    const store = sqlSignedLinkStore(db, { shouldCreateTables: true });
-    await store.open();
-    return store;
+    signedLinkStoreSuite(server.name, async () => {
+      count++;
+      const db = server.attach(`link-${server.name}-${String(count)}`, {
+        host: host ?? '',
+        port: Number(env['port'] ?? server.port),
+        database: env['database'] ?? server.database,
+        user: env['user'] ?? '',
+        ...(env['password'] === undefined ? {} : { password: env['password'] }),
+      });
+      await db.connect();
+      try {
+        await db.execute('DROP TABLE signed_link_uses');
+      } catch {
+        // Not there yet.
+      }
+      const store = sqlSignedLinkStore(db, { shouldCreateTables: true });
+      await store.open();
+      return store;
+    });
   });
 }
 
