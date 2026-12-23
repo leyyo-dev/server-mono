@@ -53,6 +53,7 @@ import {
   InputConfig,
   appGraph,
   ValidationError,
+  type HandlerContext,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
@@ -2039,66 +2040,70 @@ class HttpServerImpl implements HttpServer {
         refused === undefined && hasFiles(request)
           ? await uploadContent.refusalOf(mounted.sources, request)
           : undefined;
-      const result = await mounted.plan.invoke(raw, (ctx) => {
-        inScope = asl.capture();
-        // A malformed id is replaced, and said at debug by `correlation` itself (one line).
-        const given = correlation.fromHeaders(request.headers);
-        if (given !== undefined) {
-          asl.setCorrelationId(given);
-        }
-        correlation.toHeaders(correlationHeaders);
-        // The caller's trace context, and the fields another service propagated (W3C baggage)
-        // only from a trusted network (`isBaggageTrusted` of the server when set, else
-        // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core); otherwise they are held until
-        // `@Authenticate` verifies a machine token (`propagation.trustCaller`), and dropped for a
-        // user's token or none.
-        propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
-        // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
-        // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
-        callDeadline.fromInbound(request.headers);
-        viaHeader.fromInbound(request.headers);
-        httpPrefer.fromInbound(request.headers);
-        httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
-        // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
-        callHandler.set(
-          'source',
-          request.method === 'GET' ? mounted.fullPath : `${request.method} ${mounted.fullPath}`,
-        );
-        if (request.faas !== undefined) {
-          faasCall.setAll(request.faas);
-        }
-        // The client's abort reaches `ctx.signal` (server-27); `follow` comes with the next
-        // @leyyo/core, an older one leaves the signal on the request only.
-        if (request.signal !== undefined) {
-          (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
-        }
-        // The deadline of the caller ends the call's signal too; a call that came too late fails.
-        const deadline = callDeadline.signal;
-        if (deadline !== undefined) {
-          if (deadline.aborted) {
-            throw BaseError.cast(deadline.reason as unknown);
+      const result = await mounted.plan.invoke(
+        raw,
+        (ctx) => {
+          inScope = asl.capture();
+          // A malformed id is replaced, and said at debug by `correlation` itself (one line).
+          const given = correlation.fromHeaders(request.headers);
+          if (given !== undefined) {
+            asl.setCorrelationId(given);
           }
-          (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(deadline);
-        }
-        // The request and the answer stay in the handler context, never in the call scope.
-        ctx.setLocal(HTTP_REQUEST, request);
-        ctx.setLocal(CALL_REQUEST, request);
-        ctx.setLocal(HTTP_RESPONSE, control);
-        if (mediaType !== undefined) {
-          ctx.$leyyo.setInputMediaType(mediaType);
-        }
-        if (isPrecognition) {
-          ctx.$leyyo.validateOnly();
-        }
-        if (refused !== undefined) {
-          throw refused;
-        }
-        checkMaintenance(mounted, headers);
-        checkUploads(mounted.sources, request);
-        if (contentRefusal !== undefined) {
-          throw contentRefusal;
-        }
-      });
+          correlation.toHeaders(correlationHeaders);
+          // The caller's trace context, and the fields another service propagated (W3C baggage)
+          // only from a trusted network (`isBaggageTrusted` of the server when set, else
+          // `PROPAGATION_TRUSTED_KINDS` of @leyyo/core); otherwise they are held until
+          // `@Authenticate` verifies a machine token (`propagation.trustCaller`), and dropped for a
+          // user's token or none.
+          propagation.fromInbound(request.headers, { trusted: settings.isBaggageTrusted });
+          // The time the caller still waits (`Request-Timeout`), the hops it came through (`Via`) and
+          // its preferences (`Prefer`); outgoing calls of the handler carry the first two on.
+          callDeadline.fromInbound(request.headers);
+          viaHeader.fromInbound(request.headers);
+          httpPrefer.fromInbound(request.headers);
+          httpCall.setAll({ method: request.method, route: mounted.fullPath, path: request.path });
+          // The route pattern names the call, its method in front unless it is GET (`PUT /users`).
+          callHandler.set(
+            'source',
+            request.method === 'GET' ? mounted.fullPath : `${request.method} ${mounted.fullPath}`,
+          );
+          if (request.faas !== undefined) {
+            faasCall.setAll(request.faas);
+          }
+          // The client's abort reaches `ctx.signal` (server-27); `follow` comes with the next
+          // @leyyo/core, an older one leaves the signal on the request only.
+          if (request.signal !== undefined) {
+            (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(request.signal);
+          }
+          // The deadline of the caller ends the call's signal too; a call that came too late fails.
+          const deadline = callDeadline.signal;
+          if (deadline !== undefined) {
+            if (deadline.aborted) {
+              throw BaseError.cast(deadline.reason as unknown);
+            }
+            (ctx.$leyyo as { follow?: (source: AbortSignal) => void }).follow?.(deadline);
+          }
+          // The request and the answer stay in the handler context, never in the call scope.
+          ctx.setLocal(HTTP_REQUEST, request);
+          ctx.setLocal(CALL_REQUEST, request);
+          ctx.setLocal(HTTP_RESPONSE, control);
+          if (mediaType !== undefined) {
+            ctx.$leyyo.setInputMediaType(mediaType);
+          }
+          if (isPrecognition) {
+            ctx.$leyyo.validateOnly();
+          }
+          if (refused !== undefined) {
+            throw refused;
+          }
+          checkMaintenance(mounted, headers);
+          checkUploads(mounted.sources, request);
+          if (contentRefusal !== undefined) {
+            throw contentRefusal;
+          }
+        },
+        readCallAfter,
+      );
       // What the handler set, read once the call ended.
       const { status, contentType, cookies } = control;
       Object.assign(headers, correlationHeaders);
@@ -2134,9 +2139,11 @@ class HttpServerImpl implements HttpServer {
           break;
         }
       }
-      // What the call left in its context, read in one run once it has run (server-532): the
-      // locale a middleware set (`callLanguage.set`) and the `return` preference of `Prefer`.
-      const after = inScope === RUN_DIRECT ? NO_CALL_AFTER : inScope(callAfter);
+      // What the call left in its context (server-532): the locale a middleware set
+      // (`callLanguage.set`) and the `return` preference of `Prefer`. The core read it in the
+      // call's context when the call ended (`after` of `invoke`), so the answer enters no context
+      // for it; `NO_CALL_AFTER` when the call never came that far.
+      const after = control.after;
       const locale = isLanguageSet ? undefined : after.locale;
       const answerHeaders =
         locale === undefined
@@ -2351,6 +2358,8 @@ class AnswerControl implements HttpResponseControl {
   status: number | undefined;
   contentType: string | undefined;
   cookies: Map<string, string> | undefined;
+  /** What the call left in its context, read when it ended (`readCallAfter`). */
+  after: CallAfter = NO_CALL_AFTER;
 
   get setStatus(): HttpResponseControl['setStatus'] {
     return (value) => {
@@ -2429,6 +2438,18 @@ function callAfter(): CallAfter {
     returns: httpPrefer.valueOf('return'),
     hasApplied: httpPrefer.applied !== undefined,
   };
+}
+
+/**
+ * `after` of `invoke`: keeps what the call left in its context on its `AnswerControl`, in that
+ * context. One function for every request, no closure; a call refused before `prepare` gave it
+ * its control keeps `NO_CALL_AFTER`.
+ */
+function readCallAfter(ctx: HandlerContext): void {
+  const control = ctx.find(HTTP_RESPONSE);
+  if (control instanceof AnswerControl) {
+    control.after = callAfter();
+  }
 }
 
 /** Applies the `return` preference and gives the applied ones, in the call's context. */

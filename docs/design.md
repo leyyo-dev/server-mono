@@ -151,6 +151,51 @@ the first call; caching the trust settings of a call (they are read from config 
 purpose); a lazy abort signal; a string body in `writeReply` (decided the other way in server-t530).
 After the cuts no line of this repo is above 0.4 % of a `node:http` request.
 
+### One run of the context a request (`@leyyo/core` 2.0.276, later on 2026-12-23)
+
+Decided by the session that worked the todo (server-532), not by the user.
+
+What a call leaves in its context for its answer (the language a middleware set, the `return`
+preference of `Prefer`, whether the call applied a preference) was read in a second run of the
+call's context once `invoke` had answered (`inScope(callAfter)`). `HandlerPlan.invoke` of
+`@leyyo/core` 2.0.276 takes a third argument, `after(ctx)`, which the core calls in the call's
+context when the call ended (of a stream: before it is read). `_answerRoute` passes
+`readCallAfter`, one function for every request (no closure): it finds the call's `AnswerControl`
+through `ctx.find(HTTP_RESPONSE)` and keeps the read on it (`AnswerControl.after`); the answer
+takes it from there. So `@leyyo/server` needs `@leyyo/core` `^2.0.276`.
+
+- A call that failed in `prepare` before it got its control (a deadline that passed) keeps
+  `NO_CALL_AFTER`; nothing reads it there, an error answer never did.
+- `asl.capture()` stays: the error answers (`errorIn`), the work of a stream (`runnerIn`) and
+  `Preference-Applied` of an honored `return` (`applyReturn` writes to the context) still run in
+  the call's context, each only on its path. A plain answer without `Prefer` enters no context
+  after `invoke`.
+- The read is made for every call, also one that ends in an error (three reads of the context,
+  one small object); before, an error answer skipped it.
+- `_answerRoute` is the only caller of `plan.invoke` in this repository; the function providers
+  and the frameworks go through it.
+- server-t704 to server-t707: the plain answer (two calls at once keep their own), a stream, an
+  error of the handler, an error in `prepare` and a refused call.
+
+Measured as above (Apple M3 Max, Node.js v26.12.1, three runs each, load average 10 to 13 for the
+built rows and the pairs, 16 to 20 for the first two bench rows; an upper bound). "built" is the
+`tsc` output bundled without `keepNames` in a plain Node.js process, the median of 3 processes,
+each the median of 3 × 200,000 requests, the three versions run in turn; "bench" is
+`request.bench.ts`, the mean, the last two columns three `git stash` pairs back to back (the first
+column three runs before `npm update`, not interleaved with the others). µs a request:
+
+| Request     | built, core 2.0.271 | built, core 2.0.276 | built, with `after` | bench, core 2.0.271 | bench, core 2.0.276 | bench, with `after` |
+| ----------- | ------------------- | ------------------- | ------------------- | ------------------- | ------------------- | ------------------- |
+| GET one     | 4.77                | 4.57 (−4 %)         | 4.27 (−7 %)         | 4.68                | 4.40                | 4.23 (−4 %)         |
+| GET list    | 5.87                | 5.64 (−4 %)         | 5.42 (−4 %)         | 5.69                | 5.37                | 5.20 (−3 %)         |
+| POST create | 6.96                | 6.64 (−5 %)         | 6.56 (−1 %)         | 6.75                | 6.45                | 6.30 (−2 %)         |
+
+The percentages of a "with `after`" column are against the core 2.0.276 column beside it. So the new
+core alone gives 0.2 to 0.3 µs a request (4 to 6 %) and the read through `after` another 0.1 to
+0.3 µs (2 to 7 % built; the runs of one row spread by up to 0.5 µs, so the POST row is inside the
+noise). Through `node:http` (one run with `after`, load 10: mean 33 µs GET one, 36 µs GET list,
+41 µs POST) the gain is far below the spread and was not compared.
+
 ### What is left, and where
 
 In `@leyyo/core` (leyyo/common-mono; nothing of it was changed from here):
@@ -159,8 +204,8 @@ In `@leyyo/core` (leyyo/common-mono; nothing of it was changed from here):
    (`defineAslRules`: the check of a field reads the frame two or three times, then `set` reads
    it again; `httpCall.setAll` writes three fields, each on its own): 5.5 to 5.9 % plus 3.2 to
    3.7 % in `set`.
-2. Two `als.run` a request (`asl.run` and the captured scope the server runs `callAfter` in), four
-   `enterWith`: 4 to 6 %.
+2. ~~Two `als.run` a request~~: one since `@leyyo/core` 2.0.276 (below, "One run of the context a
+   request").
 3. `headerAliases.find` lowers and scans every header when the plain name is absent, though the
    server gave the names in lowercase already: 1.4 to 2.4 %.
 4. `randomUUID` for the correlation id: 1.5 % a request, and 0.5 to 0.6 ms at its first call.
