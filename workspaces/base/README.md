@@ -1229,8 +1229,31 @@ signedRoutes.url('velo.notification.NewsletterController.unsubscribe', { ... });
   before the path to make the link absolute, with the prefix a gateway strips.
 - `@Signed()` (on a route or a controller) refuses before the input is read, all with 403:
   `UrlSignatureMissingError`, `UrlSignatureInvalidError` (changed, foreign, its key unknown or
-  revoked) and `UrlSignatureExpiredError` (`expiredAt` in its params). It carries the `security`
-  tag: a signed route needs no other security and no `@Public`.
+  revoked) and `UrlSignatureExpiredError` (`expiredAt` in its params).
+- It is the route's security (tags `security` and `secures-itself`): the signature is the
+  credential of the call, and the route has no user. Alone it needs no `@Authenticate` and no
+  `@Public()`: the HTTP server counts the route as secured, and an application whose only closed
+  routes are signed links gets no `leyyo.core.security.none`.
+- With `@leyyo/security`: the route starts as it is, with or without `@Public()` (a
+  `@leyyo/security` later than 2.0.48; up to 2.0.48 the start stopped with
+  `leyyo.security.auth.no-authentication` unless `@Authenticate` was in the chain, which a link
+  from an email cannot pass). On an application that authenticates every route
+  (`pipeline.use(registry.get(Authenticate))`, or `@Authenticate()` on the controller), put
+  `@Public()` of `@leyyo/security` next to it: it drops the `@Authenticate` of the application and
+  the controller, never `@Signed` of the same level, so the signature is still checked. Without
+  `@Public()` there, the route asks for a user too, and the link answers 401.
+
+  ```ts
+  @Get('/:list/unsubscribe')
+  @Public()
+  @Signed()
+  @Input(UnsubscribeDto)
+  unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
+  ```
+
+  With `@Signed()` on the controller, `@Public()` goes on the controller too: on a method it drops
+  the controller's security, `@Signed` included, and that route is open.
+
 - Without `@leyyo/protect` set up, making a link and calling a signed route are the developer
   error `leyyo.http.signed-url.no-protection`. A path parameter holding `/` (`%2F`) is checked
   only on providers that keep the path encoded (not on API Gateway REST APIs or Azure).

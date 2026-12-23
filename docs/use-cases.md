@@ -695,7 +695,7 @@ key ring of `@leyyo/protect` (`Protector.sign`), so its keys rotate and a leaked
 @Controller({ path: '/newsletters' })
 class NewsletterController {
   @Get('/:list/unsubscribe')
-  @Signed() // the signature is the route's security: no token, no @Public
+  @Signed() // the signature is the route's security: no token, no user
   @Input(UnsubscribeDto)
   unsubscribe(input: UnsubscribeDto): Promise<void> { ... }
 }
@@ -715,14 +715,23 @@ const link = signedRoutes.url(
   foreign, or its key unknown or revoked) and `UrlSignatureExpiredError`, which a page can answer
   with "send me a new link".
 - The host is not signed: the same link holds behind any gateway that keeps the path.
+- The route has no user: with `@leyyo/security` loaded it starts without `@Authenticate` (a
+  `@leyyo/security` later than 2.0.48), and an application whose only closed routes are signed
+  links is not told that a security layer is missing (`leyyo.core.security.none`). Where every
+  route is authenticated (`pipeline.use(registry.get(Authenticate))`, or `@Authenticate()` on the
+  controller), `@Public()` goes next to `@Signed()`: it drops that `@Authenticate`, never the
+  signature check; without it the link from the email answers 401 (server-t708 to server-t711).
 
 **Why it is shaped this way.** A MAC, not an encrypted token: the link must stay readable, and an
 encrypted payload would repeat the path and query inside it. Expired is 403 like the others, not
 410: the resource still exists, only this link's permission ended, and a 410 is cacheable by
 default (RFC 9110 15.1). `@Signed` carries the `security` tag, so a signed route counts as secured
-for the startup check of todo [23].
+for the startup check of todo [23], and `secures-itself`, as `@VerifyWebhook`, `@PaymentWebhook`
+and `@SmsReports` do: the signature is the credential, so no rule asks such a route for a user.
+It does not drop an `@Authenticate` of the whole application by itself: only `@Public()` opens
+what the application closed, so a route never loses a security rule without a line that says so.
 
-**server-u63** server-t263, server-t264, server-t265, server-t266, server-t267
+**server-u63** server-t263, server-t264, server-t265, server-t266, server-t267, server-t708, server-t709, server-t710, server-t711
 
 **server-e308** server-t268, server-t270
 

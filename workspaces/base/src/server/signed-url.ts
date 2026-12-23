@@ -440,10 +440,12 @@ export const signedRoutes: SignedRoutes = new SignedRoutesImpl();
 const signedDef = defineCheck<SignedOptions | undefined>({
   fqn: 'leyyo.http.Signed',
   contexts: ['http'],
-  // The signature is the call's credential: a signed route needs no other security. Only routes
-  // are signed, never the whole application (`ROUTE_ONLY_TAG` of @leyyo/core, written as its
-  // value, which an older core ignores; common-1752).
-  tags: ['security', 'route-only'],
+  // The signature is the call's credential: a signed route needs no other security, and no
+  // security layer either (`secures-itself`: no `leyyo.core.security.none` for it, and
+  // `@leyyo/security` asks for no `@Authenticate` in its chain; common-1378). Only routes are
+  // signed, never the whole application (`ROUTE_ONLY_TAG` of @leyyo/core, written as its value,
+  // which an older core ignores; common-1752).
+  tags: ['security', 'secures-itself', 'route-only'],
   failure: UrlSignatureInvalidError,
   callback: async (ctx: HandlerContext, options: SignedOptions | undefined): Promise<boolean> => {
     const request = ctx.find(HTTP_REQUEST);
@@ -468,7 +470,12 @@ const signedDef = defineCheck<SignedOptions | undefined>({
  * `@Signed()`. A call without `signature` is refused with `UrlSignatureMissingError`, a wrong one
  * with `UrlSignatureInvalidError`, an expired one with `UrlSignatureExpiredError` (all 403),
  * before the input is read. A call that did not come over HTTP is refused. It is the route's
- * security (tag `security`): a signed route needs no `@Public` or other security middleware.
+ * security (tags `security` and `secures-itself`): the signature is the credential of the call,
+ * and the route has no user, so it needs no `@Authenticate` and, alone, no `@Public`. On an
+ * application that authenticates every route (`pipeline.use(registry.get(Authenticate))`, or
+ * `@Authenticate()` on the controller), put `@Public()` of `@leyyo/security` next to it, which
+ * drops that `@Authenticate` and never this check; without it the link is asked for a user too
+ * and answers 401.
  *
  * `@Signed({ once: true })` takes only links made for one use and marks each used in the store of
  * `signedLinks` before the handler runs; a link followed again is refused with

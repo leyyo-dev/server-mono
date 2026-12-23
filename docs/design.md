@@ -219,6 +219,42 @@ In `@leyyo/core` (leyyo/common-mono; nothing of it was changed from here):
 In Node.js: `writev` and the HTTP parser and writer (most of a `node:http` request), the first run
 of every function (the first calls), garbage collection (7.6 %).
 
+## `@Signed` secures its route by itself (2026-12-23)
+
+`@Signed` was tagged `security` and `route-only`, without `secures-itself`, the tag `@leyyo/core`
+and `@leyyo/security` read for a rule that checks the caller without a security layer
+(`@VerifyWebhook`, `@PaymentWebhook`, `@SmsReports`). Two defects followed, both against its own
+JSDoc ("a signed route needs no `@Public` or other security middleware"):
+
+- With `@leyyo/security` loaded, a route with `@Signed` stopped the start with
+  `leyyo.security.auth.no-authentication` unless `@Authenticate` was in its chain (with or
+  without `@Public()`), and with `@Authenticate` the link from an email answers 401.
+- `@leyyo/core` counted a `@Signed`-only route as one a security layer would guard, so an
+  application whose only closed routes are signed links was warned `leyyo.core.security.none`.
+
+`@Signed` now carries `security`, `secures-itself` and `route-only` (server-t708).
+
+- **What reads the tag.** `securityNeeds` of `@leyyo/core` (no `leyyo.core.security.none`,
+  server-t709) and `callerRules()` of `@leyyo/security` (later than 2.0.48: no `@Authenticate`
+  asked for). Nothing in this repository reads it: the server's own count
+  (`routeChecks.securityProblemOf`, `leyyo.server.route.unsecured`) reads `security`, which
+  `@Signed` had and keeps, and neither the route list, the access log, the metrics nor the check
+  of a memory store (`signedLinkProblemOf`, by the FQN) read a tag of it. No other rule of this
+  repository is tagged `security`.
+- **Under an `@Authenticate` of the whole application a signed link needs `@Public()`**, as a
+  webhook does (decided by proposal (2026-12-23), by the session that works the todo, not by the
+  user yet). The other choice, a self-securing route that drops the application's `@Authenticate`
+  by itself, was not taken: in `@leyyo/core` only a decorator tagged `opens-security` drops
+  security middleware of the levels above (`@Skip` is refused for it), so a route never loses a
+  rule without a line that says so; `secures-itself` only says that the rule needs no layer. It
+  would also need a change of the core's plan and of the three siblings. `@Public()` drops the
+  application's and the controller's security middleware and keeps the method's, so `@Signed` on
+  the route stays (server-t710); without `@Public()` the link is asked for a user and answers 401
+  (server-t711).
+- **`@Signed()` on a controller**: `@Public()` belongs on the controller too. On a method it drops
+  the controller's security, `@Signed` included, and the route is open (server-t710); the same
+  holds for every security rule on a class, by the core's design.
+
 ## When a memory store of signed links is checked (2026-12-23)
 
 Rule `prd.12` (a setup leyyo does not prefer runs by a stated reason). A memory store of signed
