@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-23)
+
+the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)
+
 ## 2.0.38 (2026-12-23)
 
 the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)

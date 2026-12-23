@@ -144,12 +144,28 @@ export function replyPayload(reply: HttpReply): HttpReplyPayload | undefined {
  * arrays, so each value goes out as a header of its own.
  */
 export function replyHeaders(reply: HttpReply): Record<string, string | string[]> {
-  return Object.fromEntries(
-    Object.entries(reply.headers).map(([name, value]) => [
-      name,
-      typeof value === 'string' ? value : [...value],
-    ]),
-  );
+  // One loop, no arrays per header: it runs on every answer (server-532).
+  const out: Record<string, string | string[]> = {};
+  const headers = reply.headers;
+  for (const name of Object.keys(headers)) {
+    const value = headers[name];
+    if (value === undefined) {
+      continue;
+    }
+    const copy = typeof value === 'string' ? value : [...value];
+    if (name === '__proto__') {
+      // An own property, as `Object.fromEntries` made it.
+      Object.defineProperty(out, name, {
+        value: copy,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else {
+      out[name] = copy;
+    }
+  }
+  return out;
 }
 
 /** A route as a provider registers it: the full path and how to answer. */

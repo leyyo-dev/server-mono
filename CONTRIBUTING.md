@@ -127,6 +127,18 @@ standard TC39 decorators, `@leyyo/core` imported first.
   - `PlatformEntry.deployFiles` holds the platform's own files in a project folder (data only);
     the table of leyyo/cli-mono (`DEPLOY_FILES` of `local/platform-presets.ts`) can read it.
 
+- Work per request is done only for what somebody reads (prd.11; decided by the session that
+  works the todo, 2026-12-23): the time of a request is taken only when a metrics package, the
+  access log or `serverTiming` reads it (`httpServerMetrics.isOn`, `accessLog.isOn`), the loop
+  watch counts only while it runs, and an object only an error path needs is made on that path.
+  A change of the request path (`HttpServer._handle` to `_answerRoute`, `HttpFunctionProvider.dispatch`,
+  `NodeHttpServerProvider.serveRouted`, `HttpRouter.match`) is measured with `npm run bench` before
+  and after, back to back; the numbers, the method and what is left are in `docs/design.md`.
+- A bench (`bench/*.bench.ts`, `vitest bench --run`, rule `tst.3`) is not a test: it is typed and
+  linted, never part of `npm run check`, and calls no `$test` method. One that needs a fresh
+  state runs the built packages in a worker thread (`bench/fixtures/fresh-start.ts`), with
+  `execArgv: []` so the runner's loader and source maps are not what is measured.
+
 ## Tests
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id

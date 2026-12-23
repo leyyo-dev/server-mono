@@ -1215,3 +1215,29 @@ server that answers half of the application (record-39, decided by proposal 2026
 application of the process (after the shutdown of the first) attaches as before.
 
 server-t677, server-t678, server-t679, server-t680, server-t681, server-t682
+
+## A request pays only for what is read (2026-12-23)
+
+**What it is.** The fixed cost of a request was measured and cut (server-532): a GET of one
+record through the memory server went from 4.5 to 3.7 µs on the built package and from 6.8 to
+5.0 µs in a bundle that keeps function names; `npm run bench` reproduces a later request (memory
+and `node:http`), start to first answer by the number of routes, and the first calls of a process.
+
+**Who needs it.** A service with many small calls (a gateway behind another, the bulk endpoint, a
+function billed by the millisecond), and whoever changes the request path and wants to know what
+the change cost before it ships.
+
+**How it shows.** Nothing changes in what a route answers. Without a metrics package, the access
+log and `serverTiming`, the server takes no time of a request and builds no labels; with
+`SERVER_LOOP_HOLD_WARN_MS=0` or before it listens, the loop watch counts no route. The setters of
+`HTTP_RESPONSE` work when they are taken off the object, as before.
+
+**Why it is shaped this way.** Each cut removes work nobody read (prd.11) or work done twice, never
+a feature behind a switch: the measures come back the moment something reads them. The benches run
+the built packages in a fresh worker, because a number taken through the test runner's loader
+measures the loader. They are not part of `npm run check`: a time depends on the machine.
+
+**What it does not bring.** A lower cost in `@leyyo/core` (about 45 % of a memory request, 20 % of a
+`node:http` one) or in Node.js's HTTP server; `docs/design.md` lists what is left there.
+
+server-t694, server-t695, server-t696, server-t697, server-t698, server-t699, server-t700

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.140 (2026-12-23)
+
+the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)
+
 ## 2.0.139 (2026-12-23)
 
 tests: the loop watch test reads the source only; test:dist passes

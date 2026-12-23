@@ -117,17 +117,16 @@ class RecentCache<V> {
 
   constructor(readonly limit: number) {}
 
-  /** Whether `key` is cached; a cached value may be `null`. */
-  has(key: string): boolean {
-    return this._entries.has(key);
-  }
-
-  /** The cached value of `key`, marked as recently used. */
+  /**
+   * The cached value of `key`, marked as recently used; `undefined` when it is not cached (a
+   * cached value is never `undefined`). While the cache is at most half full nothing is dropped
+   * soon, so the order is left as it is: a hit is one lookup (server-532).
+   */
   get(key: string): V | undefined {
     const value = this._entries.get(key);
-    if (value !== undefined || this._entries.has(key)) {
+    if (value !== undefined && this._entries.size > this.limit >> 1) {
       this._entries.delete(key);
-      this._entries.set(key, value as V);
+      this._entries.set(key, value);
     }
     return value;
   }
@@ -190,6 +189,61 @@ function compareShapes(left: readonly PartKind[], right: readonly PartKind[]): n
   return left.length - right.length;
 }
 
+/** A route as a router matches it, without its place in one router (`CompiledRoute.rank`). */
+type CompiledPath = Omit<CompiledRoute, 'rank'>;
+
+/**
+ * What `compiledOf` made of a route. One route goes into several routers (the server's own, the
+ * provider's and the one of its paths), so its path is split and its pattern is made once, not
+ * once per router (server-533: about 4 of the 50 µs a route costs a mount).
+ */
+const compiledRoutes = new WeakMap<HttpProviderRoute, CompiledPath>();
+
+/** The pattern, the parameter names and the shape of a route's path; kept by the route. */
+function compiledOf(route: HttpProviderRoute): CompiledPath {
+  const known = compiledRoutes.get(route);
+  if (known !== undefined) {
+    return known;
+  }
+  const names: string[] = [];
+  const checks: (RegExp | undefined)[] = [];
+  const parts = route.path.split('/');
+  const source = parts
+    .map((segment) => {
+      const kind = kindOf(segment);
+      if (kind === FIXED) {
+        return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+      names.push(routeParamNameOf(segment));
+      // The pattern of a parameter is run on its decoded value, after the route's own.
+      checks.push(
+        kind === PATTERN_PARAM
+          ? routePath.patternOf({
+              kind: 'param',
+              name: routeParamNameOf(segment),
+              pattern: segment.slice(segment.indexOf('(') + 1, -1),
+            })
+          : undefined,
+      );
+      // A wildcard takes the rest, one part or more; the last slash stays the pattern's.
+      return kind === WILDCARD ? '(.+?)' : '([^/]+)';
+    })
+    .join('/');
+  // A case-insensitive route (server-26) matches its fixed parts in any case; a parameter
+  // keeps the case it came in, as the capture holds the request's own characters.
+  const flags = route.isCaseInsensitive === true ? 'i' : '';
+  const compiled: CompiledPath = {
+    route,
+    pattern: new RegExp(`^${source}/?$`, flags),
+    names,
+    checks: checks.some((i) => i !== undefined) ? checks : undefined,
+    shape: shapeOf(route.path),
+    parts,
+  };
+  compiledRoutes.set(route, compiled);
+  return compiled;
+}
+
 /**
  * Finds the route of a request, for providers without a router of their own (`node:http`,
  * function platforms). Paths have `:param` segments; a trailing slash is ignored. Routes are kept
@@ -216,37 +270,11 @@ export class HttpRouter {
    * since the new route may match them.
    */
   add(route: HttpProviderRoute): void {
-    const names: string[] = [];
-    const checks: (RegExp | undefined)[] = [];
-    const source = route.path
-      .split('/')
-      .map((segment) => {
-        const kind = kindOf(segment);
-        if (kind === FIXED) {
-          return segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        }
-        names.push(routeParamNameOf(segment));
-        // The pattern of a parameter is run on its decoded value, after the route's own.
-        checks.push(
-          kind === PATTERN_PARAM
-            ? routePath.patternOf({
-                kind: 'param',
-                name: routeParamNameOf(segment),
-                pattern: segment.slice(segment.indexOf('(') + 1, -1),
-              })
-            : undefined,
-        );
-        // A wildcard takes the rest, one part or more; the last slash stays the pattern's.
-        return kind === WILDCARD ? '(.+?)' : '([^/]+)';
-      })
-      .join('/');
-    // A case-insensitive route (server-26) matches its fixed parts in any case; a parameter
-    // keeps the case it came in, as the capture holds the request's own characters.
-    const flags = route.isCaseInsensitive === true ? 'i' : '';
-    this._hasCaseInsensitive ||= flags !== '';
+    const compiled = compiledOf(route);
+    this._hasCaseInsensitive ||= route.isCaseInsensitive === true;
+    const shape = compiled.shape;
     // At its place by a binary search, after the routes it ties with: the order a stable sort
     // gave, without sorting every route again on each add (server-533: start grew per route).
-    const shape = shapeOf(route.path);
     let low = 0;
     let high = this._routes.length;
     while (low < high) {
@@ -258,15 +286,7 @@ export class HttpRouter {
         high = middle;
       }
     }
-    this._routes.splice(low, 0, {
-      route,
-      pattern: new RegExp(`^${source}/?$`, flags),
-      names,
-      checks: checks.some((i) => i !== undefined) ? checks : undefined,
-      shape,
-      parts: route.path.split('/'),
-      rank: 0,
-    });
+    this._routes.splice(low, 0, { ...compiled, rank: 0 });
     this._matches.clear();
     this._index = undefined;
   }
@@ -279,8 +299,10 @@ export class HttpRouter {
    */
   match(method: string, path: string): RouteMatch | undefined {
     const key = `${method}:${path}`;
-    if (this._matches.has(key)) {
-      return this._matches.get(key) ?? undefined;
+    // `null` is a cached miss; `undefined` is not cached.
+    const cached = this._matches.get(key);
+    if (cached !== undefined) {
+      return cached ?? undefined;
     }
     const match = this._find(method, path);
     this._matches.set(key, match ?? null);
@@ -567,6 +589,10 @@ const queries = new RecentCache<Query>(CACHE_SIZE);
  * own copy, so a caller that changes it never changes another request's query.
  */
 export function parseQuery(search: string): Query {
+  // Most requests have no query: no lookup and no copy for them (server-532).
+  if (search === '') {
+    return {};
+  }
   let query = queries.get(search);
   if (query === undefined) {
     const parsed: Record<string, string | string[]> = {};

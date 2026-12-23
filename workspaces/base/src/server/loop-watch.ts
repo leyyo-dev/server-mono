@@ -16,7 +16,10 @@ export interface LoopWatch {
   start(thresholdMs: number): void;
   /** Stops watching. */
   stop(): void;
-  /** Marks a call of `route` as running; `leave` marks its end, once per `enter`. */
+  /**
+   * Marks a call of `route` as running; `leave` marks its end, once per `enter`. While the watch
+   * is off nothing is marked.
+   */
   enter(route: string): void;
   /** Marks the end of a call of `route` that `enter` marked. */
   leave(route: string): void;
@@ -24,19 +27,34 @@ export interface LoopWatch {
   readonly running: ReadonlyMap<string, number>;
 }
 
-class LoopWatchImpl implements LoopWatch {
-  private readonly _running = new Map<string, number>();
+/** A route in the watch: its calls running now, and whether one ran since the last tick. */
+interface WatchedRoute {
+  count: number;
   /**
-   * The routes that ran since the last tick: a synchronous hold usually ends with its call
-   * before the late tick runs, so the routes running at the tick alone would miss it.
+   * A synchronous hold usually ends with its call before the late tick runs, so the routes
+   * running at the tick alone would miss it.
    */
-  private _touched = new Set<string>();
+  isTouched: boolean;
+}
+
+class LoopWatchImpl implements LoopWatch {
+  /**
+   * By route, kept once a route was called (their number is the number of routes): a call is two
+   * lookups, never an entry made and dropped again (server-532).
+   */
+  private readonly _routes = new Map<string, WatchedRoute>();
   private _timer: NodeJS.Timeout | undefined;
   private _thresholdMs = 0;
   private _expectedAt = 0;
 
   get running(): ReadonlyMap<string, number> {
-    return this._running;
+    const running = new Map<string, number>();
+    for (const [route, watched] of this._routes) {
+      if (watched.count > 0) {
+        running.set(route, watched.count);
+      }
+    }
+    return running;
   }
 
   start(thresholdMs: number): void {
@@ -61,20 +79,30 @@ class LoopWatchImpl implements LoopWatch {
       clearInterval(this._timer);
       this._timer = undefined;
     }
+    // Nothing is counted while it is off (`enter`), so what was counted is dropped with it.
+    this._routes.clear();
   }
 
   enter(route: string): void {
-    this._running.set(route, (this._running.get(route) ?? 0) + 1);
-    this._touched.add(route);
+    // Off (`SERVER_LOOP_HOLD_WARN_MS=0`, or a server that does not listen yet): nobody reads the
+    // routes, so none is counted (prd.11, server-532).
+    if (this._timer === undefined) {
+      return;
+    }
+    const watched = this._routes.get(route);
+    if (watched === undefined) {
+      this._routes.set(route, { count: 1, isTouched: true });
+    } else {
+      watched.count++;
+      watched.isTouched = true;
+    }
   }
 
-  // A pair of calls instead of a closure a call (server-532).
   leave(route: string): void {
-    const left = (this._running.get(route) ?? 1) - 1;
-    if (left > 0) {
-      this._running.set(route, left);
-    } else {
-      this._running.delete(route);
+    const watched = this._timer === undefined ? undefined : this._routes.get(route);
+    // A call that entered while the watch was off, or before it was stopped, left nothing here.
+    if (watched !== undefined && watched.count > 0) {
+      watched.count--;
     }
   }
 
@@ -82,8 +110,14 @@ class LoopWatchImpl implements LoopWatch {
     const now = performance.now();
     const heldMs = Math.round(now - this._expectedAt);
     this._expectedAt = now + TICK_MS;
-    const routes = [...new Set([...this._touched, ...this._running.keys()])];
-    this._touched = new Set(this._running.keys());
+    // The routes that ran since the tick before; a route still running counts for the next one too.
+    const routes: string[] = [];
+    for (const [route, watched] of this._routes) {
+      if (watched.isTouched || watched.count > 0) {
+        routes.push(route);
+      }
+      watched.isTouched = watched.count > 0;
+    }
     if (heldMs < this._thresholdMs) {
       return;
     }

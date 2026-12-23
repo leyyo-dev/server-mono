@@ -52,6 +52,7 @@
     "format:fix": "prettier --write .",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench --run",
     "test:dist": "vitest run --mode dist",
     "check": "npm run x:type && npm run lint && npm run format && npm run knip && npm run test",
     "fix": "npm run format:fix && npm run lint:fix",

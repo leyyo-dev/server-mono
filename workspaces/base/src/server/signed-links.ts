@@ -77,13 +77,15 @@ export interface SignedLinks {
   attachMemory(name?: string, options?: SignedLinkAttachOptions): SignedLinkStore;
   /**
    * The store of a name (`main` by default). Without an attached `main`, a memory one is made for
-   * it, checked at once.
+   * it. A memory store is checked against the environment here, by its first use, once per store:
+   * a process that never starts a server has no start to fail at. Before the config stage the
+   * check waits (the variable cannot be read yet) for the start or for the next use.
    * @throws {DeveloperError} `leyyo.http.signed-link.unknown` for another name never attached;
-   * `leyyo.http.signed-link.memory-refused` for a memory `main` outside `development` and `test`
+   * `leyyo.http.signed-link.memory-refused` for a memory store outside `development` and `test`
    * without a reason.
    */
   get(name?: string): SignedLinkStore;
-  /** The store of a name, or `undefined`; makes none. */
+  /** The store of a name, or `undefined`; makes none and checks none. */
   find(name?: string): SignedLinkStore | undefined;
   /**
    * What a route of links made for one use needs at the start: the store `main`, a memory one
@@ -120,6 +122,8 @@ const NAME = /^[a-z][a-z0-9-]{0,62}$/;
 class SignedLinksImpl implements SignedLinks {
   private readonly _stores = new Map<string, Attached>();
   private _prunedAt = 0;
+  /** The memory stores that passed the check: each is checked, and logged, once. */
+  private readonly _memoryChecked = new WeakSet<Attached>();
 
   get isConfigured(): boolean {
     return this._stores.has(SIGNED_LINK_DEFAULT_NAME);
@@ -147,6 +151,13 @@ class SignedLinksImpl implements SignedLinks {
   get(name = SIGNED_LINK_DEFAULT_NAME): SignedLinkStore {
     const found = this._stores.get(name);
     if (found !== undefined) {
+      if (found.isMemory && !this._memoryChecked.has(found)) {
+        // A process that never starts a server has no start to fail at: the first use checks.
+        const refusal = this._refusalOf(name, found);
+        if (refusal !== undefined) {
+          throw refusal;
+        }
+      }
       return found.store;
     }
     if (name !== SIGNED_LINK_DEFAULT_NAME) {
@@ -255,9 +266,13 @@ class SignedLinksImpl implements SignedLinks {
 
   /**
    * `docs/stores.md` of leyyo/common-mono: a memory store is a warning in `development` and
-   * `test`; elsewhere it needs a reason, else its refusal is answered.
+   * `test`; elsewhere it needs a reason, else its refusal is answered. A store that passed is
+   * marked, so it is checked and logged once; a refused one is asked again by the next use.
    */
   private _refusalOf(name: string, attached: Attached): DeveloperError | undefined {
+    if (this._memoryChecked.has(attached)) {
+      return undefined;
+    }
     const environment = deployment.environment;
     if (environment === 'development' || environment === 'test') {
       developerWarnings.warn(
@@ -269,10 +284,20 @@ class SignedLinksImpl implements SignedLinks {
           fix: `Attach a store: SignedLinkSql.create('${name}').configure({ sql: 'main' }).attach() of @leyyo/server-link-sql, or SignedLinkDocument of @leyyo/server-link-document.`,
         },
       );
+      this._memoryChecked.add(attached);
       return undefined;
     }
-    const reason = attached.options.memory?.reason ?? config.get(SignedLinkMemoryConfig).reason;
-    if (reason === undefined || reason.trim() === '') {
+    if (!config.isLoaded) {
+      // A use before the config stage: the variable cannot be read yet, so the check waits for
+      // the start or for the first use after it.
+      return undefined;
+    }
+    // The option first, the variable second; an empty text of one never hides the other.
+    const reason = [
+      attached.options.memory?.reason,
+      config.get(SignedLinkMemoryConfig).reason,
+    ].find((i) => typeof i === 'string' && i.trim() !== '');
+    if (reason === undefined) {
       return new DeveloperError(
         'leyyo.http.signed-link.memory-refused',
         `The store ${name} of signed links would keep its marks in memory in ${environment}`,
@@ -287,8 +312,14 @@ class SignedLinksImpl implements SignedLinks {
     developerWarnings.warn(
       'leyyo.http.signed.link.memory.exception',
       `The store ${name} of signed links keeps its marks in memory in ${environment}`,
-      { name, environment, reason },
+      {
+        name,
+        environment,
+        reason,
+        hint: 'The reason is taken as given and cannot be checked. A memory store keeps the marks in the process: a restart or a second pod would take a used link again.',
+      },
     );
+    this._memoryChecked.add(attached);
     return undefined;
   }
 

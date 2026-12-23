@@ -16,6 +16,8 @@ export interface AccessLogRequest {
 
 /** Writes the access log of the HTTP server: one `info` line of `leyyo.http.Access` per request. */
 export interface AccessLog {
+  /** Whether the access log is written (`SERVER_SHOULD_LOG_ACCESS`); off until the config is loaded. */
+  readonly isOn: boolean;
   /**
    * Writes the line of an answered request when `SERVER_SHOULD_LOG_ACCESS` is on: the method, the
    * route template (none for a request no route took: 404, 405), the path without its query, the
@@ -33,13 +35,17 @@ export interface AccessLog {
 const log = logger.named('leyyo.http.Access');
 
 class AccessLogImpl implements AccessLog {
+  get isOn(): boolean {
+    return config.isLoaded && config.get(ServerConfig).shouldLogAccess;
+  }
+
   write(
     request: AccessLogRequest,
     route: string | undefined,
     reply: HttpReply,
     durationMs: number,
   ): void {
-    if (!config.isLoaded || !config.get(ServerConfig).shouldLogAccess) {
+    if (!this.isOn) {
       return;
     }
     const name = correlation.header;

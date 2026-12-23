@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-23)
+
+the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)
+
 ## 2.0.27 (2026-12-23)
 
 tests: the entry test of each function provider carries its id in its own file

@@ -3277,6 +3277,63 @@ export function serverSuite(
       );
       assert.equal(cut.length, 1);
     });
+
+    test(`[server-t703] headers that do not arrive in time are answered in the context the server was told to listen in: its correlation id in the body and the warning, no services`, async () => {
+      if (send !== undefined || options.nodeServer?.(server) === undefined) {
+        return;
+      }
+      // Listens again, in a context of the application.
+      await httpServer.close();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      server = attach({ port: 0, host: '127.0.0.1', contextPath: 'suite', headersTimeoutMs: 400 });
+      httpServer.mount({ controllers: [SuiteSlowController] });
+      const address = await asl.run('app', () => server.listen(), {
+        correlationId: 'app-context-703',
+      });
+      const lines: unknown[][] = [];
+      const proto = Logger.prototype as unknown as { readonly warn: unknown };
+      const logged = vi.spyOn(proto, 'warn', 'get').mockReturnValue((...args: unknown[]) => {
+        lines.push([...args, asl.kind, asl.correlationId]);
+      });
+      onTestFinished(() => {
+        logged.mockRestore();
+      });
+      const answer = await new Promise<string>((resolve, reject) => {
+        const socket = connect(address.port, '127.0.0.1', () => {
+          // The headers never end: no empty line.
+          socket.write(`GET /suite/orders/7/slow HTTP/1.1\r\nHost: 127.0.0.1\r\n`);
+        });
+        let text = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        socket.on('error', reject);
+        socket.on('close', () => {
+          resolve(text);
+        });
+      });
+      const [head = '', text = ''] = answer.split('\r\n\r\n');
+      assert.match(head, /^HTTP\/1\.1 408 /);
+      const body = JSON.parse(text) as Record<string, unknown>;
+      testMatch.like(body, {
+        name: 'leyyo.http.RequestTooSlowError',
+        correlation: 'app-context-703',
+      });
+      // An outside caller never gets the services of an error (nvl-t483).
+      assert.equal('services' in body, false);
+      const cut = lines.filter(
+        (l) => l[0] === 'a request did not arrive within its limit; answered 408 and closed',
+      );
+      assert.equal(cut.length, 1);
+      testMatch.like(cut[0]?.[1], { part: 'headers' });
+      assert.deepEqual(cut[0]?.slice(2), ['app', 'app-context-703']);
+      // A request still starts outside that context: it gets an id of its own.
+      const reply = await fetch(`http://127.0.0.1:${String(address.port)}/suite/nothing-here`);
+      const missing = (await reply.json()) as Record<string, unknown>;
+      assert.notEqual(missing['correlation'], 'app-context-703');
+    });
   });
 }
 

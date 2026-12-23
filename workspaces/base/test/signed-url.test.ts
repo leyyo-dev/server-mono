@@ -13,7 +13,7 @@ import {
   type ErrorResponse,
   Output,
 } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { Get, Path, Query } from '@leyyo/common-http';
 import { dataProtection, keyRing } from '@leyyo/protect';
 import { veloPeople } from '@leyyo/test-velo';
@@ -364,6 +364,84 @@ describe('links made for one use', () => {
     signedLinks.attachMemory('main', { memory: { reason: 'one pod, a demo' } });
     assert.equal(signedLinks.refusalOfMain(), undefined);
     assert.equal(await signedLinks.consume('a', new Date(START + 60_000)), true);
+  });
+
+  test('[server-t701] the reason is the first text that is not blank, the option then the variable: a blank option never hides the variable', async () => {
+    vi.stubEnv('DEPLOY_ENV', 'production');
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+      vi.unstubAllEnvs();
+    });
+    const exceptions = (): Record<string, unknown>[] =>
+      warned.mock.calls
+        .filter((c) => c[0] === 'leyyo.http.signed.link.memory.exception')
+        .map((c) => c[2] ?? {});
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ SERVER_SIGNED_LINK_MEMORY_REASON: 'a preview deploy' })],
+    });
+    signedLinks.attachMemory('main', { memory: { reason: ' ' } });
+    assert.equal(signedLinks.refusalOfMain(), undefined);
+    assert.equal(await signedLinks.consume('a', new Date(START + 60_000)), true);
+    const [byVariable, ...more] = exceptions();
+    assert.equal(more.length, 0, 'logged once');
+    assert.ok(byVariable !== undefined);
+    assert.equal(byVariable['reason'], 'a preview deploy');
+    assert.match(String(byVariable['hint']), /taken as given/);
+
+    // The option comes first when it says something.
+    signedLinks.attachMemory('audit', { memory: { reason: 'one pod' } });
+    signedLinks.get('audit');
+    assert.equal(exceptions()[1]?.['reason'], 'one pod');
+
+    // Both blank: refused, and the fix leads with the one line that states a reason.
+    signedLinks.$testReset();
+    config.$testReset();
+    config.load({ sources: [testTool.source({ SERVER_SIGNED_LINK_MEMORY_REASON: '  ' })] });
+    signedLinks.attachMemory('main', { memory: { reason: '' } });
+    const refusal = signedLinks.refusalOfMain();
+    assert.ok(refusal !== undefined);
+    assert.equal(refusal.code, 'leyyo.http.signed-link.memory-refused');
+    const fix = String((refusal.params as { fix?: string }).fix);
+    assert.equal(fix.split('\n')[1], "SERVER_SIGNED_LINK_MEMORY_REASON='one pod'");
+  });
+
+  test('[server-t702] in a process that never starts a server the first use of a memory store is checked: refused without a reason, logged once with one', async () => {
+    vi.stubEnv('DEPLOY_ENV', 'production');
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+      vi.unstubAllEnvs();
+    });
+    const end = new Date(START + 60_000);
+    config.$testReset();
+    signedLinks.attachMemory();
+    // Before the config stage the variable cannot be read: nothing is decided yet.
+    assert.equal(await signedLinks.consume('early', end), true);
+    config.load({ sources: [testTool.source({})] });
+    await assert.rejects(
+      signedLinks.consume('a', end),
+      testMatch.error({ code: 'leyyo.http.signed-link.memory-refused' }),
+    );
+    // Asked again by the next use, and by a store of another name too.
+    const refused = testMatch.error({ code: 'leyyo.http.signed-link.memory-refused' });
+    assert.throws(() => signedLinks.get(), refused);
+    signedLinks.attachMemory('audit');
+    assert.throws(() => signedLinks.get('audit'), refused);
+    assert.equal(signedLinks.find('audit')?.name, 'memory', 'find checks none');
+
+    signedLinks.$testReset();
+    signedLinks.attachMemory('main', { memory: { reason: 'one pod' } });
+    assert.equal(await signedLinks.consume('a', end), true);
+    assert.equal(await signedLinks.consume('a', end), false);
+    assert.equal(await signedLinks.consume('b', end), true);
+    signedLinks.get();
+    const logged = warned.mock.calls.filter(
+      (c) => c[0] === 'leyyo.http.signed.link.memory.exception',
+    );
+    assert.equal(logged.length, 1, 'logged once over several uses');
+    assert.equal(logged[0]?.[2]?.['reason'], 'one pod');
   });
 
   test('[server-t469] the marks of ended links are pruned on a use, at most once an hour', async () => {

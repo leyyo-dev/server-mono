@@ -127,16 +127,9 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
    */
   async dispatch(request: FunctionRequest | UnreadFunctionRequest): Promise<HttpReply> {
     const started = performance.now();
-    // Answers outside a route, each in a call context of its own (server-410).
-    const outside = {
-      method: request.method,
-      path: request.path,
-      headers: request.headers,
-      ...(request.ip === undefined ? {} : { ip: request.ip }),
-    };
     const preflight = this.preflight(request.method, request.headers);
     if (preflight !== undefined) {
-      return this.replyInCall(outside, () => preflight, started);
+      return this.replyInCall(outsideOf(request), () => preflight, started);
     }
     let found: RouteMatch | undefined;
     try {
@@ -144,7 +137,7 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       found = this._router.match(request.method, request.path);
     } catch (e) {
       return this.replyInCall(
-        outside,
+        outsideOf(request),
         () => this.finish(errorReply(e), request.headers['origin']),
         started,
       );
@@ -173,43 +166,40 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     }
     let read: FunctionRequest;
     try {
-      read = await this._readOf(request, found.route);
+      // A request whose body is read already goes on at once: no `await` for it (server-532).
+      read = 'bodySource' in request ? await this._readOf(request, found.route) : request;
     } catch (e) {
       return withoutBody(
         request.method,
         this.replyInCall(
-          outside,
+          outsideOf(request),
           () => this.finish(errorReply(BaseError.cast(e)), request.headers['origin']),
           started,
         ),
       );
     }
-    const reply = await found.route
-      .handle({
-        ...read,
-        method: found.route.method,
-        params: found.params,
-        ...(faas === undefined ? {} : { faas }),
-      })
-      .then((r) =>
-        // A HEAD request never reads the stream of its GET route: the head alone.
-        request.method === 'HEAD'
-          ? withoutStream(r)
-          : this.shouldBufferStreams
-            ? bufferReply(r, { timeoutMs: this.requestTimeoutMs })
-            : r,
-      );
+    const answered = await found.route.handle({
+      ...read,
+      method: found.route.method,
+      params: found.params,
+      ...(faas === undefined ? {} : { faas }),
+    });
+    // A HEAD request never reads the stream of its GET route: the head alone. An answer without
+    // a stream has nothing to read to its end: no `await` for it (server-532).
+    const reply =
+      request.method === 'HEAD'
+        ? withoutStream(answered)
+        : this.shouldBufferStreams && answered.stream !== undefined
+          ? await bufferReply(answered, { timeoutMs: this.requestTimeoutMs })
+          : answered;
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }
 
   /** The request with its body read within the limits of `route`, when it is not read yet. */
   private async _readOf(
-    request: FunctionRequest | UnreadFunctionRequest,
+    request: UnreadFunctionRequest,
     route: HttpProviderRoute,
   ): Promise<FunctionRequest> {
-    if (!('bodySource' in request)) {
-      return request;
-    }
     const { bodySource, isBodyDecoded, ...rest } = request;
     const read = await readBody(bodySource, rest.headers, {
       ...this.bodyLimitsOf(route),
@@ -223,6 +213,24 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
       files: read.files,
     };
   }
+}
+
+/**
+ * What an answer outside a route reads of its request, in a call context of its own (server-410);
+ * made only for such an answer, never for a request a route takes (server-532).
+ */
+function outsideOf(request: FunctionRequest | UnreadFunctionRequest): {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly ip?: string;
+} {
+  return {
+    method: request.method,
+    path: request.path,
+    headers: request.headers,
+    ...(request.ip === undefined ? {} : { ip: request.ip }),
+  };
 }
 
 /**

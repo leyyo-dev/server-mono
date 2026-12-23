@@ -213,6 +213,11 @@ interface InputReading {
   /** How the handler's raw input is built (`inputShapes`). */
   readonly inputKind: InputShape['kind'];
   readonly defaultSource: HttpSource;
+  /**
+   * The fields taken from another source than the default one, which never take a value from the
+   * default source's object; worked out once, at the mount (`elsewhereOf`, server-532).
+   */
+  readonly elsewhere: ReadonlySet<string>;
 }
 
 /** A route ready to answer, with what was worked out at startup. */
@@ -1461,6 +1466,7 @@ class HttpServerImpl implements HttpServer {
           sources: other.sources,
           inputKind: other.kind,
           defaultSource,
+          elsewhere: elsewhereOf(other.sources, defaultSource),
         });
       } catch (e) {
         if (!(e instanceof DeveloperError && e.code === 'leyyo.http.unknown-path-param')) {
@@ -1484,6 +1490,7 @@ class HttpServerImpl implements HttpServer {
       sources,
       inputKind: shape.kind,
       defaultSource,
+      elsewhere: elsewhereOf(sources, defaultSource),
       inputsFor,
       plan,
       writer,
@@ -1554,17 +1561,33 @@ class HttpServerImpl implements HttpServer {
    * Answers a request with the version of the route it names (`mediaVersion.pick`); a version the
    * route does not have is answered by its first version's call, with its error (415, 406).
    */
-  private async _handle(
+  private _handle(
     versions: readonly [RouteVersion, ...RouteVersion[]],
     given: HttpRequest,
   ): Promise<HttpReply> {
-    // Leyyo's own headers under an alias (`X-Idempotency-Key`, a provider's rename) are read by
-    // their plain names from here on, by the middleware and the handler alike (RFC 6648).
-    const headers = headerAliases.normalize(given.headers);
-    const request = headers === given.headers ? given : { ...given, headers };
-    if (Object.keys(request.files).length === 0) {
-      return this._handleCall(versions, request);
+    let request: HttpRequest;
+    try {
+      // Leyyo's own headers under an alias (`X-Idempotency-Key`, a provider's rename) are read by
+      // their plain names from here on, by the middleware and the handler alike (RFC 6648).
+      const headers = headerAliases.normalize(given.headers);
+      request = headers === given.headers ? given : { ...given, headers };
+    } catch (e) {
+      // Rejected, never thrown: a provider reads the failure of a call from its promise.
+      return Promise.reject(BaseError.cast(e));
     }
+    // A call without files is the promise of `_handleCall` itself: an `async` function around it
+    // would cost every request three more turns of the microtask queue (server-532). Without the
+    // array of `Object.keys` too.
+    return hasFiles(request)
+      ? this._handleFiles(versions, request)
+      : this._handleCall(versions, request);
+  }
+
+  /** `_handle` of a call with files of a form. */
+  private async _handleFiles(
+    versions: readonly [RouteVersion, ...RouteVersion[]],
+    request: HttpRequest,
+  ): Promise<HttpReply> {
     // The files of the form end with the call (server-375): its temp files are removed once its
     // answer is sent, also after an error, unless the handler moved them.
     let placed = request;
@@ -1601,7 +1624,12 @@ class HttpServerImpl implements HttpServer {
     versions: readonly [RouteVersion, ...RouteVersion[]],
     request: HttpRequest,
   ): Promise<HttpReply> {
-    const started = performance.now();
+    const server = this._provider;
+    // The time of the answer is taken only for who reads it: the metrics, the access log or
+    // `Server-Timing`; without them a request reads no clock here (prd.11, server-532).
+    const isTimed =
+      httpServerMetrics.isOn || accessLog.isOn || server?.finishSettings.isServerTiming === true;
+    const started = isTimed ? performance.now() : 0;
     const [first] = versions;
     let picked = first;
     let refused: BaseError | undefined;
@@ -1682,14 +1710,15 @@ class HttpServerImpl implements HttpServer {
         },
       };
     }
-    const server = this._provider;
-    const durationMs = performance.now() - started;
-    // The label is the path without its patterns: `/orders/:id`, not `/orders/:id(\\d+)`.
-    const label = picked.fullPath.includes('(')
-      ? routePath.plain(picked.fullPath)
-      : picked.fullPath;
-    httpServerMetrics.measured(request.method, label, reply.status, durationMs / 1000);
-    accessLog.write(request, label, reply, durationMs);
+    const durationMs = isTimed ? performance.now() - started : 0;
+    if (isTimed) {
+      // The label is the path without its patterns: `/orders/:id`, not `/orders/:id(\\d+)`.
+      const label = picked.fullPath.includes('(')
+        ? routePath.plain(picked.fullPath)
+        : picked.fullPath;
+      httpServerMetrics.measured(request.method, label, reply.status, durationMs / 1000);
+      accessLog.write(request, label, reply, durationMs);
+    }
     if (server === undefined) {
       return reply;
     }
@@ -1967,24 +1996,9 @@ class HttpServerImpl implements HttpServer {
           ? asl.run('http', answer)
           : asl.run('http', answer, { correlationId: given }));
       }
-      const headers: Record<string, string> = {};
-      let status: number | undefined;
-      let contentType: string | undefined;
-      let cookies: Map<string, string> | undefined;
-      const control: HttpResponseControl = {
-        setStatus: (value) => {
-          status = value;
-        },
-        setHeader: (name, value) => {
-          headers[name] = value;
-        },
-        setContentType: (type) => {
-          contentType = type;
-        },
-        setCookie: (name, value, options) => {
-          (cookies ??= new Map()).set(name, stringifySetCookie({ ...options, name, value }));
-        },
-      };
+      // What the handler sets of its answer; one object a call, no closure (server-532).
+      const control = new AnswerControl();
+      const headers = control.headers;
       const correlationHeaders: Record<string, string> = {};
       // The call's context, taken once in it (server-560): every piece of work of the answer that
       // reads the context runs through it. One capture instead of a `bind` per callback, about a
@@ -2085,6 +2099,8 @@ class HttpServerImpl implements HttpServer {
           throw contentRefusal;
         }
       });
+      // What the handler set, read once the call ended.
+      const { status, contentType, cookies } = control;
       Object.assign(headers, correlationHeaders);
       const replyHeaders: Record<string, string | readonly string[]> =
         cookies === undefined ? headers : { ...headers, 'Set-Cookie': [...cookies.values()] };
@@ -2324,6 +2340,43 @@ class HttpServerImpl implements HttpServer {
   }
 }
 
+/**
+ * The `HTTP_RESPONSE` of a call: what its handler sets of the answer, kept for `_answerRoute`.
+ * Its setters are made when they are read, so a call that sets nothing makes none (four closures
+ * a call before, each named again by a bundle's `keepNames`: about a tenth of a small request,
+ * server-532); a setter taken off the object (`const { setHeader } = response`) still works.
+ */
+class AnswerControl implements HttpResponseControl {
+  readonly headers: Record<string, string> = {};
+  status: number | undefined;
+  contentType: string | undefined;
+  cookies: Map<string, string> | undefined;
+
+  get setStatus(): HttpResponseControl['setStatus'] {
+    return (value) => {
+      this.status = value;
+    };
+  }
+
+  get setHeader(): HttpResponseControl['setHeader'] {
+    return (name, value) => {
+      this.headers[name] = value;
+    };
+  }
+
+  get setContentType(): HttpResponseControl['setContentType'] {
+    return (type) => {
+      this.contentType = type;
+    };
+  }
+
+  get setCookie(): HttpResponseControl['setCookie'] {
+    return (name, value, options) => {
+      (this.cookies ??= new Map()).set(name, stringifySetCookie({ ...options, name, value }));
+    };
+  }
+}
+
 /** Runs work in a call's context; `RUN_DIRECT` before the call ran. */
 type ScopeRun = <R>(work: () => R) => R;
 
@@ -2452,6 +2505,20 @@ function precognitionErrorOf(error: unknown, only: string | undefined): unknown 
   return kept.length === 0 ? undefined : ValidationError.of(kept);
 }
 
+/** The fields of `sources` that another source than `defaultSource` fills (`InputReading.elsewhere`). */
+function elsewhereOf(
+  sources: readonly FieldSource[],
+  defaultSource: HttpSource,
+): ReadonlySet<string> {
+  const fields = new Set<string>();
+  for (const source of sources) {
+    if (source.source !== defaultSource) {
+      fields.add(source.field);
+    }
+  }
+  return fields;
+}
+
 function inputOf(mounted: InputReading, request: HttpRequest): unknown {
   if (mounted.inputKind === 'request') {
     return request;
@@ -2492,9 +2559,7 @@ function inputOf(mounted: InputReading, request: HttpRequest): unknown {
     return defaults;
   }
   // A field of another source never takes a value from the default source's object.
-  const elsewhere = new Set(
-    mounted.sources.filter((s) => s.source !== mounted.defaultSource).map((s) => s.field),
-  );
+  const elsewhere = mounted.elsewhere;
   const own: Record<string, unknown> = isRecord(defaults) ? defaults : {};
   // Every field from the default source: its object is the input as it is, never a copy, so a
   // body of many keys is listed once, by the input pipeline, which refuses it at `$` past
@@ -2622,6 +2687,10 @@ function cookiesOf(request: HttpRequest): Cookies {
 const MINIMAL_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function checkMaintenance(mounted: MountedRoute, headers: Record<string, string>): void {
+  // No command holds a route: nothing to ask, and no object to ask with (prd.11, server-532).
+  if (httpMaintenance.commands.length === 0) {
+    return;
+  }
   const held = httpMaintenance.find({
     method: mounted.route.method,
     path: mounted.fullPath,

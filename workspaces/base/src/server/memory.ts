@@ -57,14 +57,26 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
 
   /** Answers a request without a network. */
   inject(request: InjectedRequest): Promise<HttpReply> {
-    const [path = '/', search = ''] = request.path.split('?', 2);
+    const queryAt = request.path.indexOf('?');
+    const path = queryAt < 0 ? request.path : request.path.slice(0, queryAt);
+    // As `split('?', 2)` cut it: the search ends at a second `?`.
+    const rest = queryAt < 0 ? '' : request.path.slice(queryAt + 1);
+    const searchEnd = rest.indexOf('?');
+    const query = parseQuery(searchEnd < 0 ? rest : rest.slice(0, searchEnd));
+    // Header names in lowercase, as a server gives them; one loop, no arrays (server-532).
+    const headers: Record<string, string> = {};
+    if (request.headers !== undefined) {
+      const given = request.headers;
+      for (const key of Object.keys(given)) {
+        // A value a caller left `undefined` stays so, as the copy by entries kept it.
+        setOwn(headers, key.toLowerCase(), given[key]);
+      }
+    }
     return this.dispatch({
       method: request.method,
       path,
-      query: { ...parseQuery(search), ...request.query },
-      headers: Object.fromEntries(
-        Object.entries(request.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]),
-      ),
+      query: request.query === undefined ? query : { ...query, ...request.query },
+      headers,
       body: request.body === undefined ? this._bodyOf(request) : request.body,
       files: request.files ?? {},
       ...(request.ip === undefined ? {} : { ip: request.ip, peer: request.ip }),
@@ -105,5 +117,23 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
     } catch {
       return text;
     }
+  }
+}
+
+/** Sets an own property, also for `__proto__`, as `Object.fromEntries` does. */
+function setOwn(
+  target: Record<string, string | undefined>,
+  key: string,
+  value: string | undefined,
+): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = value;
   }
 }

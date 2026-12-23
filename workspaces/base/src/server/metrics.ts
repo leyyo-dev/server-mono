@@ -10,6 +10,12 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
  * use; nothing is measured until the application plugs a metrics package into the core.
  */
 export interface HttpServerMetrics {
+  /**
+   * Whether a metrics package is plugged into the core (`metricFactory.isOn`): without one nothing
+   * reads a measure, so the server takes none (no clock, no labels; prd.11). Asking creates the
+   * metrics, as a measure does.
+   */
+  readonly isOn: boolean;
   /** Counts an answered request by its status and records how long it took. */
   measured(method: string, route: string, status: number, seconds: number): void;
   /** Only for tests: forgets the metrics; they are created again at their first use. */
@@ -25,8 +31,17 @@ interface HttpServerMetricSet {
 class HttpServerMetricsImpl implements HttpServerMetrics {
   private _metrics: HttpServerMetricSet | undefined;
 
+  get isOn(): boolean {
+    // Created at their first use, as before: a metrics package plugged in later finds them.
+    this._create();
+    return metricFactory.isOn;
+  }
+
   measured(method: string, route: string, status: number, seconds: number): void {
     const metrics = this._create();
+    if (!metricFactory.isOn) {
+      return;
+    }
     metrics.requests.inc({ method, route, status: String(status) });
     metrics.duration.observe({ method, route }, seconds);
   }

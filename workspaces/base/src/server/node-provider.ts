@@ -104,6 +104,11 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _stalls = new Map<ServerResponse, ReturnType<typeof setTimeout>>();
   /** Whether `drain` runs: an answer then closes its keep-alive connection. */
   private _isDraining = false;
+  /**
+   * The context the server was told to listen in (the application's), taken by `listenOutside`:
+   * the 408 of headers that never arrived, which has no request, is answered in it.
+   */
+  private _listenContext: (<R>(work: () => R) => R) | undefined;
 
   /**
    * Takes what every HTTP server takes, and the timeouts of `node:http`.
@@ -326,9 +331,25 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     };
     if (hasHeaders) {
       this._inCallOf(response)(answer);
-    } else {
+    } else if (this._listenContext === undefined) {
       answer();
+    } else {
+      // No request yet, and the server listens outside every context (`listenOutside`): the
+      // answer is made in the application's, so it carries its correlation id and never what
+      // only a caller inside the platform gets (the services of an error).
+      this._listenContext(answer);
     }
+  }
+
+  /**
+   * Starts a server listening outside every async context, so its connections and requests carry
+   * none of the code that started it (common-1892), and keeps the context of this call (the
+   * application's) for the answers made before a request exists. `listenOn` uses it; a provider
+   * whose framework listens itself (Fastify) wraps that listen in it.
+   */
+  protected listenOutside<R>(listen: () => R): R {
+    this._listenContext = AsyncLocalStorage.snapshot();
+    return outsideContexts(listen);
   }
 
   /**
@@ -521,7 +542,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private async _listen(server: Server, port: number): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      outsideContexts(() =>
+      this.listenOutside(() =>
         server.listen(port, this.host, () => {
           server.off('error', reject);
           resolve();
@@ -770,19 +791,20 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     const url = requestTarget.split(request.url ?? '/');
     const method = request.method ?? 'GET';
     const ip = request.socket.remoteAddress;
-    // Answers outside a route, each in a call context of its own (server-410).
-    const outside = {
+    // Answers outside a route, each in a call context of its own (server-410); what they read of
+    // the request is made only for them, never for a request a route takes (server-532).
+    const outside = (): Parameters<typeof this.replyInCall>[0] => ({
       method,
       path: url.path,
       headers: request.headers,
       ...(ip === undefined ? {} : { ip }),
-    };
+    });
     const preflight = this.preflight(method, request.headers);
     if (preflight !== undefined) {
       request.resume();
       this.writeReply(
         response,
-        this.replyInCall(outside, () => preflight),
+        this.replyInCall(outside(), () => preflight),
       );
       return;
     }
@@ -793,7 +815,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       // a static file or a 405 of the main port's routes.
       const reply =
         router === this._internalRouter
-          ? this.replyInCall(outside, () =>
+          ? this.replyInCall(outside(), () =>
               this.finish(
                 errorReply(new RouteNotFoundError({ method, path: url.path })),
                 request.headers.origin,
@@ -810,7 +832,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     } catch (e) {
       this.writeReply(
         response,
-        this.replyInCall(outside, () =>
+        this.replyInCall(outside(), () =>
           this.finish(errorReply(BaseError.cast(e)), request.headers.origin),
         ),
       );
@@ -934,13 +956,11 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     // finding of 2026-12-10, server-t530).
     const content =
       typeof payload.content === 'string' ? Buffer.from(payload.content, 'utf8') : payload.content;
-    response
-      .writeHead(reply.status, {
-        ...replyHeaders(reply),
-        'Content-Type': payload.contentType,
-        'Content-Length': String(content.byteLength),
-      })
-      .end(content);
+    // One object for the head: the reply's headers are copied once (server-532).
+    const headers = replyHeaders(reply);
+    headers['Content-Type'] = payload.contentType;
+    headers['Content-Length'] = String(content.byteLength);
+    response.writeHead(reply.status, headers).end(content);
   }
 
   /**

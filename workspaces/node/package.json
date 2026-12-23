@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-node",
-  "version": "2.0.40",
+  "version": "2.0.41",
   "description": "The node:http server of the Leyyo platform: the lightest HTTP server, without a framework, for containers",
   "keywords": [
     "leyyo",
@@ -51,6 +51,7 @@
     "test:fix": "vitest run --update",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench --run",
     "check": "npm run x:type && npm run lint && npm run format && npm run test",
     "fix": "npm run format:fix && npm run lint:fix",
     "clean": "rimraf dist",
