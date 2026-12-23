@@ -2,7 +2,13 @@
 // package (a dev dependency); the fakes that need no Vitest stay in `@leyyo/server/testing`.
 import './guard.ts';
 
-export { entrySuite, type EntryBuildOptions, type EntrySuiteOptions } from './entry-suite.ts';
+export {
+  ENTRY_TIMEOUT_MS,
+  entryRun,
+  type EntryBuildOptions,
+  type EntryRun,
+  type EntryRunOptions,
+} from './entry-suite.ts';
 export { guardSuite } from './guard-suite.ts';
 export { inputSuite } from './input-suite.ts';
 export { platformSuite } from './platform-suite.ts';

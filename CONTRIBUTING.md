@@ -137,7 +137,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Every provider runs the shared provider tests: `serverSuite` of `@leyyo/server-testing`, and
   `platformSuite` (the start check of the platform catalog through the package).
-- Every provider with a `handler()` (a function) runs `entrySuite` of `@leyyo/server-testing` on
+- Every provider with a `handler()` (a function) runs `entryRun` of `@leyyo/server-testing` on
   a function of its `test/entry` folder, and its `handler()` calls `functionEntry.useAssets()`
   (`@leyyo/server-cloudflare` calls it without the test: workerd reads a bundle, which it leaves).
 - Every package runs `guardSuite` of `@leyyo/server-testing`; the handler tests of the function

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-23)
+
+tests: the entry test of each function provider carries its id in its own file
+
 ## 2.0.36 (2026-12-23)
 
 the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)

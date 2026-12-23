@@ -1,4 +1,4 @@
-// The function of the entry test (server-644): bundled by `entrySuite` and called by a main
+// The function of the entry test (server-644): bundled by `entryRun` and called by a main
 // script of another folder, as the platform's runtime calls it.
 import type { AddressInfo } from 'node:net';
 import { packageAssets } from '@leyyo/core';

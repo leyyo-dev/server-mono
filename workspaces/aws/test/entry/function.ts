@@ -1,4 +1,4 @@
-// The function of the entry test (server-644): bundled by `entrySuite` and called by a main
+// The function of the entry test (server-644): bundled by `entryRun` and called by a main
 // script of another folder, as Lambda's runtime calls it.
 import { packageAssets } from '@leyyo/core';
 import { httpStatic } from '@leyyo/server';
