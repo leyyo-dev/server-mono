@@ -110,6 +110,7 @@ import {
   type HttpProviderRoute,
   type HttpReply,
   originCheck,
+  RouteNotFoundError,
 } from '@leyyo/server';
 import { guardStall, pipeStream } from '@leyyo/server/node';
 import { OrderIdDto, memoryServer } from './fixtures.ts';
@@ -801,6 +802,11 @@ describe('dispatch', () => {
     });
     assert.equal(missing.status, 404);
     testMatch.like(missing.body, { name: 'leyyo.http.RouteNotFoundError' });
+  });
+
+  test('[server-t717] a path without a route makes an error without frames, which would only show the server itself', () => {
+    const missing = new RouteNotFoundError({ method: 'GET', path: '/orders-api/nothing' });
+    assert.equal(missing.stack, 'RouteNotFoundError: No route for GET /orders-api/nothing');
   });
 
   test('[server-t164] answers a route added with addRoute, through the provider and dispatch alike', async () => {

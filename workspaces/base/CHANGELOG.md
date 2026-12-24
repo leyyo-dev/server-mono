@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.147 (2026-12-24)
+
+A path without a route makes an error without frames
+
 ## 2.0.146 (2026-12-24)
 
 server: a request body a handler leaves half read is drained, so its connection is free again
