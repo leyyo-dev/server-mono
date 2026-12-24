@@ -548,7 +548,9 @@ maxPendingHeadersPerAddress were closed", with `refused`); a connection whose he
 longer counts (server-564, server-t571). Set it only where clients connect directly: behind an
 ingress, a gateway or a load balancer every connection comes from its address, and slow headers
 are stopped at that edge (nginx's `client_header_timeout`, HAProxy's `timeout http-request`).
-`headersTimeoutMs` (60 seconds, Node's default) still frees each of them.
+`headersTimeoutMs` (60 seconds, Node's default) still frees each of them. These two
+warnings, a failure of the server and an upgrade whose handler threw are logged in the
+application's context, as the 408 of slow headers is (server-t714, server-t715).
 
 `drainTimeoutMs` (10 seconds by default) bounds a shutdown: `close` waits that long for the running
 requests, then stops the streams still open (`return()` of the handler's iterator) and closes every

@@ -302,3 +302,13 @@ listens outside; the 408 without headers runs in that snapshot. Requests still s
 (server-t638 holds). Fastify listens itself and wraps its listen in the same method, so both
 kinds share one fix. A slow body is unchanged: a context of its request (server-t556). Test:
 server-t703, in the shared suite, so every Node provider runs it.
+
+Changed 2026-12-24: the same for every line the server writes about an event of its own.
+`'drop'` (connections past `maxConnections`), `'connection'` (past `maxPendingHeadersPerAddress`),
+`'error'` of the server and an upgrade whose handler threw fire outside every context too, so
+their lines had lost the application's context and correlation id since common-1892. They run
+through `inListenContext`, as the 408 does. One line stays outside: Koa's debug line "koa reported
+an error after the answer", which is about a request, not the server; the Koa package would also
+need a newer `@leyyo/server` for it (decided by the session, not by the user). Tests: server-t714
+and server-t715, in the shared suite; both fail on the code before on Node, Express, Fastify, Koa,
+Hono and Elysia.

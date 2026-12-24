@@ -106,7 +106,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private _isDraining = false;
   /**
    * The context the server was told to listen in (the application's), taken by `listenOutside`:
-   * the 408 of headers that never arrived, which has no request, is answered in it.
+   * what the server says without a request (`inListenContext`) is said in it.
    */
   private _listenContext: (<R>(work: () => R) => R) | undefined;
 
@@ -239,14 +239,13 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         refused++;
         const now = Date.now();
         if (warnedAt === undefined || now - warnedAt >= DROP_WARN_EVERY_MS) {
-          log.warn(
-            'connections still sending headers past maxPendingHeadersPerAddress were closed',
-            {
-              provider: this.label,
-              maxPendingHeadersPerAddress: max,
-              refused,
-            },
-          );
+          const fields = { provider: this.label, maxPendingHeadersPerAddress: max, refused };
+          this.inListenContext(() => {
+            log.warn(
+              'connections still sending headers past maxPendingHeadersPerAddress were closed',
+              fields,
+            );
+          });
           warnedAt = now;
           refused = 0;
         }
@@ -284,10 +283,9 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       if (warnedAt !== undefined && now - warnedAt < DROP_WARN_EVERY_MS) {
         return;
       }
-      log.warn('connections past maxConnections were closed', {
-        provider: this.label,
-        maxConnections,
-        dropped,
+      const fields = { provider: this.label, maxConnections, dropped };
+      this.inListenContext(() => {
+        log.warn('connections past maxConnections were closed', fields);
       });
       warnedAt = now;
       dropped = 0;
@@ -331,25 +329,37 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     };
     if (hasHeaders) {
       this._inCallOf(response)(answer);
-    } else if (this._listenContext === undefined) {
-      answer();
     } else {
       // No request yet, and the server listens outside every context (`listenOutside`): the
       // answer is made in the application's, so it carries its correlation id and never what
       // only a caller inside the platform gets (the services of an error).
-      this._listenContext(answer);
+      this.inListenContext(answer);
     }
   }
 
   /**
    * Starts a server listening outside every async context, so its connections and requests carry
    * none of the code that started it (common-1892), and keeps the context of this call (the
-   * application's) for the answers made before a request exists. `listenOn` uses it; a provider
-   * whose framework listens itself (Fastify) wraps that listen in it.
+   * application's) for what the server says without a request (`inListenContext`). `listenOn`
+   * uses it; a provider whose framework listens itself (Fastify) wraps that listen in it.
    */
   protected listenOutside<R>(listen: () => R): R {
     this._listenContext = AsyncLocalStorage.snapshot();
     return outsideContexts(listen);
+  }
+
+  /**
+   * Runs `work` of an event of the server itself (a connection dropped, a failure, an upgrade that
+   * failed) in the context the server was told to listen in: its log line carries the
+   * application's context and correlation id, as the event itself fires outside every context
+   * (`listenOutside`). A server that never listened through it runs `work` as it is.
+   */
+  protected inListenContext(work: () => void): void {
+    if (this._listenContext === undefined) {
+      work();
+    } else {
+      this._listenContext(work);
+    }
   }
 
   /**
@@ -561,8 +571,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     }
     this._watched.add(server);
     server.on('error', (e: unknown) => {
-      log.error('the http server failed', e, {
-        provider: this.label,
+      this.inListenContext(() => {
+        log.error('the http server failed', e, { provider: this.label });
       });
     });
   }
@@ -744,7 +754,9 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     try {
       found.handle(request, socket, head);
     } catch (e) {
-      log.error('an upgrade failed', e, { path });
+      this.inListenContext(() => {
+        log.error('an upgrade failed', e, { path });
+      });
       if (!socket.destroyed) {
         socket.end(
           'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',

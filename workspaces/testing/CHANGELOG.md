@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-24)
+
+the server's own log lines carry the context it was told to listen in (server-t714, server-t715); server-t456 waits for the worker's handler
+
 ## 2.0.28 (2026-12-23)
 
 the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)

@@ -63,6 +63,7 @@ export class IsolatedReportController {
         log.info('wait aborted');
         resolve();
       });
+      log.info('wait listens');
     });
     return 'aborted';
   }

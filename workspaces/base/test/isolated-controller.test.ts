@@ -106,7 +106,11 @@ describe('a controller of @Lazy() @Isolated()', { timeout: 60_000 }, () => {
         signal: controller.signal,
       }),
     );
-    await testTool.until(() => isolated.running === 1, { timeoutMs: 20_000 });
+    // The worker runs before its handler listens: an earlier abort would reach nobody.
+    await testTool.until(() => lines.some((l) => l.message === 'wait listens'), {
+      timeoutMs: 20_000,
+    });
+    assert.equal(isolated.running, 1);
     controller.abort();
     const reply = await replied;
     // The client is gone; the answer is a hidden 500 nobody reads.

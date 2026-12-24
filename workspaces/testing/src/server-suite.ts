@@ -3334,6 +3334,105 @@ export function serverSuite(
       const missing = (await reply.json()) as Record<string, unknown>;
       assert.notEqual(missing['correlation'], 'app-context-703');
     });
+
+    /**
+     * Listens again in a context of the application, with `limits`, and notes the lines of
+     * `level` with the context they were written in.
+     */
+    async function listenInApp(
+      correlationId: string,
+      limits: { readonly maxConnections?: number; readonly maxPendingHeadersPerAddress?: number },
+      levels: readonly ('warn' | 'error')[],
+    ): Promise<{ readonly port: number; readonly linesOf: (message: string) => unknown[][] }> {
+      await httpServer.close();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      server = attach({ port: 0, host: '127.0.0.1', contextPath: 'suite', ...limits });
+      httpServer.mount({ controllers: [SuiteSlowController] });
+      const { port } = await asl.run('app', () => server.listen(), { correlationId });
+      const lines: unknown[][] = [];
+      const proto = Logger.prototype as unknown as {
+        readonly warn: unknown;
+        readonly error: unknown;
+      };
+      for (const level of levels) {
+        const logged = vi.spyOn(proto, level, 'get').mockReturnValue((message: unknown) => {
+          lines.push([message, asl.kind, asl.correlationId]);
+        });
+        onTestFinished(() => {
+          logged.mockRestore();
+        });
+      }
+      return { port, linesOf: (message) => lines.filter((l) => l[0] === message) };
+    }
+
+    /** Opens a connection that sends nothing and is closed with the test. */
+    function openIdle(port: number): Promise<void> {
+      return new Promise((resolve) => {
+        const socket = connect(port, '127.0.0.1', () => {
+          resolve();
+        });
+        socket.on('error', () => undefined);
+        onTestFinished(() => {
+          socket.destroy();
+        });
+      });
+    }
+
+    test(`[server-t714] the warning of connections past maxConnections is written in the context the server was told to listen in`, async () => {
+      if (send !== undefined || options.nodeServer?.(server) === undefined) {
+        return;
+      }
+      const { port, linesOf } = await listenInApp('app-context-714', { maxConnections: 1 }, [
+        'warn',
+      ]);
+      const message = 'connections past maxConnections were closed';
+      await openIdle(port);
+      await openIdle(port);
+      await vi.waitFor(() => {
+        assert.equal(linesOf(message).length, 1);
+      });
+      assert.deepEqual(linesOf(message)[0], [message, 'app', 'app-context-714']);
+    });
+
+    test(`[server-t715] the other lines of a server event, connections past maxPendingHeadersPerAddress, a failure of the server and of an upgrade, are written in that context too`, async () => {
+      if (send !== undefined || options.nodeServer?.(server) === undefined) {
+        return;
+      }
+      const { port, linesOf } = await listenInApp(
+        'app-context-715',
+        { maxPendingHeadersPerAddress: 1 },
+        ['warn', 'error'],
+      );
+      server.addUpgrade({
+        path: '/suite/broken-upgrade',
+        handle: () => {
+          throw new BaseError('broken upgrade');
+        },
+      });
+      const status = await new Promise<string>((resolve, reject) => {
+        const socket = connect(port, '127.0.0.1', () => {
+          socket.write(
+            'GET /suite/broken-upgrade HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+          );
+        });
+        socket.setEncoding('utf8');
+        socket.on('data', resolve);
+        socket.on('error', reject);
+      });
+      assert.match(status, /^HTTP\/1\.1 500 /);
+      options.nodeServer(server)?.emit('error', new BaseError('no more files'));
+      const refused =
+        'connections still sending headers past maxPendingHeadersPerAddress were closed';
+      await openIdle(port);
+      await openIdle(port);
+      await vi.waitFor(() => {
+        assert.equal(linesOf(refused).length, 1);
+      });
+      for (const message of [refused, 'the http server failed', 'an upgrade failed']) {
+        assert.deepEqual(linesOf(message), [[message, 'app', 'app-context-715']]);
+      }
+    });
   });
 }
 

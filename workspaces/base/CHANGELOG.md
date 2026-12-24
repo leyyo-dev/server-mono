@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.145 (2026-12-24)
+
+the server's own log lines carry the context it was told to listen in (server-t714, server-t715); server-t456 waits for the worker's handler
+
 ## 2.0.144 (2026-12-24)
 
 eslint: the key of a developer warning is checked while writing (leyyo/developer-warning-key)
