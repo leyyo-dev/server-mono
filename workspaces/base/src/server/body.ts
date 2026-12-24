@@ -514,9 +514,22 @@ export class MultipartForm {
     return new UploadTooLargeError({ field, maxSizeBytes: uploadLimitBytes });
   }
 
-  /** Adds a file read in full. */
+  /**
+   * Adds a file read in full; always under an own property, so a field named `__proto__`,
+   * `constructor` or `toString` is a field like any other.
+   */
   addFile(field: string, file: HttpFile): void {
-    (this.files[field] ??= []).push(file);
+    const known = Object.hasOwn(this.files, field) ? this.files[field] : undefined;
+    if (known !== undefined) {
+      known.push(file);
+      return;
+    }
+    Object.defineProperty(this.files, field, {
+      value: [file],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   /** The declared field of a file; refuses one the route does not declare. */
@@ -692,10 +705,16 @@ function readMultipart(
           if (isDone) {
             return;
           }
+          try {
+            files.forEach((file, index) => {
+              form.addFile(finishing[index]?.field ?? '', file);
+            });
+          } catch (e) {
+            // Thrown here it would be an unhandled rejection, which ends the process.
+            fail(BaseError.cast(e), true);
+            return;
+          }
           isDone = true;
-          files.forEach((file, index) => {
-            form.addFile(finishing[index]?.field ?? '', file);
-          });
           resolve(form.read);
         },
         (e: unknown) => {

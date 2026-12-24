@@ -2834,6 +2834,47 @@ describe('form fields', () => {
     assert.equal(Object.getOwnPropertyDescriptor(body, 'toString')?.value, 'x');
   });
 
+  test('[server-t726] a file in a field named after a member of Object.prototype is read like any other', async () => {
+    for (const name of ['__proto__', 'constructor', 'toString', 'photo']) {
+      const part = (file: string): string =>
+        `--b\r\nContent-Disposition: form-data; name="${name}"; filename="${file}"\r\n` +
+        'Content-Type: image/png\r\n\r\npng\r\n';
+      const read = await readBody(
+        new TextEncoder().encode(`${part('a.png')}${part('b.png')}--b--\r\n`),
+        { 'content-type': 'multipart/form-data; boundary=b' },
+        { bodyLimitBytes: 200, uploadLimitBytes: 1000 },
+      );
+      assert.equal(Object.getPrototypeOf(read.files), Object.prototype, name);
+      testMatch.same(Object.keys(read.files), [name]);
+      const files = Object.getOwnPropertyDescriptor(read.files, name)?.value as { name: string }[];
+      testMatch.same(
+        files.map((f) => f.name),
+        ['a.png', 'b.png'],
+      );
+    }
+  });
+
+  test('[server-t727] a form that fails once its files are read rejects the read, never the process', async () => {
+    const spy = vi.spyOn(MultipartForm.prototype, 'addFile').mockImplementation(() => {
+      throw new Error('broken');
+    });
+    try {
+      await assert.rejects(
+        readBody(
+          new TextEncoder().encode(
+            '--b\r\nContent-Disposition: form-data; name="photo"; filename="a.png"\r\n' +
+              'Content-Type: image/png\r\n\r\npng\r\n--b--\r\n',
+          ),
+          { 'content-type': 'multipart/form-data; boundary=b' },
+          { bodyLimitBytes: 200, uploadLimitBytes: 1000 },
+        ),
+        /broken/,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('[server-t227] MultipartForm counts fields and files against their limits', () => {
     const form = new MultipartForm({ bodyLimitBytes: 20, uploadLimitBytes: 50 });
     form.addField('a', 'x', 'x');

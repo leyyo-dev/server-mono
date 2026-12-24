@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.153 (2026-12-24)
+
+server: a form that fails once its files are read rejects the read, never the process; fields named after Object.prototype (server-t726, server-t727)
+
 ## 2.0.149 (2026-12-24)
 
 A close no longer waits for a connection that never sent a byte (server-722; server-t723)
