@@ -1,7 +1,7 @@
 import { type AnyClass, builtin, registry } from '@leyyo/core';
 
 const streamBodyDef = builtin('leyyo.http.StreamBody', () =>
-  registry.define<true>({
+  registry.define<true, 'class' | 'method'>({
     fqn: 'leyyo.http.StreamBody',
     targets: ['class', 'method'],
     contexts: ['http'],

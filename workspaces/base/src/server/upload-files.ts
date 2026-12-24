@@ -549,7 +549,7 @@ class UploadFilesImpl implements UploadFiles {
 export const uploadFiles: UploadFiles = new UploadFilesImpl();
 
 const uploadStorageDef = builtin('leyyo.http.UploadStorage', () =>
-  registry.define<UploadStorageMode>({
+  registry.define<UploadStorageMode, 'class' | 'method'>({
     fqn: 'leyyo.http.UploadStorage',
     targets: ['class', 'method'],
     contexts: ['http'],

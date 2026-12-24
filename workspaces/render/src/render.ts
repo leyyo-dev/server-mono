@@ -116,7 +116,7 @@ class HttpRenderImpl implements HttpRender {
 export const httpRender: HttpRender = new HttpRenderImpl();
 
 const renderDef = builtin('leyyo.http.Render', () =>
-  registry.define<RenderEntry>({
+  registry.define<RenderEntry, 'method'>({
     fqn: 'leyyo.http.Render',
     targets: ['method'],
     contexts: ['http'],
