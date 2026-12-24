@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-24)
+
+server: a request body a handler leaves half read is drained, so its connection is free again
+
 ## 2.0.41 (2026-12-23)
 
 the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)

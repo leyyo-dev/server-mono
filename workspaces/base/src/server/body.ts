@@ -252,8 +252,10 @@ async function readBytes(
 
 /**
  * The bytes of a streamed body as they arrive (`BodyLimits.isStreamed`), within `limitBytes`:
- * past it `BodyTooLargeError`, the rest drained as a refused body is. A Node request is read
- * without destroying it when the reader stops early: `node:http` drops the rest after the answer.
+ * past it `BodyTooLargeError`. A Node request is read without destroying it when the reader stops
+ * early or the limit is passed, and its rest is drained as that of a refused body is: `node:http`
+ * drops only a body nobody began to read, so one left half read would keep the connection busy, and
+ * the client's next request on it and a close of the server would wait.
  * A client that goes or a request that is cut fails the stream where it stopped; the bytes before
  * it were handed on.
  * @throws {BodyTooLargeError} 413.
@@ -273,20 +275,29 @@ async function* streamBytes(source: BodySource, limitBytes: number): AsyncGenera
   const chunksOf = isRequest ? source.iterator({ destroyOnReturn: false }) : source;
   let size = 0;
   let isOver = false;
-  for await (const chunk of chunksOf) {
-    const bytes = chunk as Uint8Array;
-    size += bytes.length;
-    if (size > limitBytes) {
-      isOver = true;
-      break;
+  let isLeftEarly = true;
+  try {
+    for await (const chunk of chunksOf) {
+      const bytes = chunk as Uint8Array;
+      size += bytes.length;
+      if (size > limitBytes) {
+        isOver = true;
+        break;
+      }
+      yield bytes;
     }
-    yield bytes;
-  }
-  if (isOver) {
-    if (isRequest) {
+    isLeftEarly = isOver;
+  } catch (e) {
+    // The request failed: nothing of it is left to read.
+    isLeftEarly = false;
+    throw e;
+  } finally {
+    if (isLeftEarly && isRequest) {
       // After the loop: leaving it pauses the request, which a resume inside would not undo.
       drain(source, true, () => undefined);
     }
+  }
+  if (isOver) {
     throw new BodyTooLargeError({ limitBytes });
   }
 }

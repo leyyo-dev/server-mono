@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.146 (2026-12-24)
+
+server: a request body a handler leaves half read is drained, so its connection is free again
+
 ## 2.0.145 (2026-12-24)
 
 the server's own log lines carry the context it was told to listen in (server-t714, server-t715); server-t456 waits for the worker's handler

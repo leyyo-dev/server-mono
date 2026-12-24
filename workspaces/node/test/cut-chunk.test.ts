@@ -52,6 +52,19 @@ class StreamController {
     }
     return undefined;
   }
+
+  /** Reads the first piece of the body and answers. */
+  @Patch('/:id/head')
+  @StreamBody()
+  @NoInput()
+  @Output('undefined')
+  async head(_input: unknown, ctx?: HandlerContext): Promise<undefined> {
+    for await (const piece of ctx?.find(HTTP_REQUEST)?.bodyStream ?? []) {
+      streamed.push({ pieces: [[piece.length]], body: undefined, hasRaw: false, ended: 'left' });
+      break;
+    }
+    return undefined;
+  }
 }
 
 afterEach(async () => {
@@ -144,5 +157,36 @@ describe('a streamed body (@StreamBody)', () => {
     });
     assert.equal(large.status, 413);
     assert.equal(streamed[1]?.ended, 'BodyTooLargeError');
+  });
+
+  test('[server-t716] a body its route leaves half read is drained: the next request on the connection is answered and the server closes', async () => {
+    const size = 3 * 1024 * 1024;
+    const server = NodeHttpProvider.create()
+      .http({ port: 0, host: '127.0.0.1', bodyLimitBytes: size })
+      .attach();
+    httpServer.mount({ controllers: [StreamController] });
+    const { port } = await server.listen();
+    let answers = '';
+    const statuses = (): number => answers.split('HTTP/1.1 204').length - 1;
+    const request =
+      'PATCH /streams/a/head HTTP/1.1\r\nHost: x\r\n' +
+      `Content-Type: application/offset+octet-stream\r\nContent-Length: ${String(size)}\r\n\r\n`;
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    socket.on('data', (data: Buffer) => {
+      answers += data.toString('latin1');
+    });
+    try {
+      for (const sent of [1, 2]) {
+        socket.write(request);
+        socket.write(Buffer.alloc(size, 1));
+        await vi.waitFor(() => {
+          assert.equal(statuses(), sent);
+        });
+      }
+      assert.equal(streamed.length, 2);
+    } finally {
+      socket.destroy();
+    }
   });
 });
