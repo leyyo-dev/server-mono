@@ -1196,10 +1196,12 @@ only while the watch runs: with `0`, and before the server listens, a call leave
 (server-t700).
 
 A controller and what it injects are made at the first call of its route, and the types of a
-handler's record in `types.json` are read then too. `SERVER_SHOULD_WARM_UP=true` makes them once
-the server listens, one route per turn of the event loop (`HandlerPlan.warm` of `@leyyo/core`), so
-the first calls find them made, as NestJS makes its providers at bootstrap (server-537). It is off
-by default: a function platform, whose first request is the one that wakes it, would wait for it.
+handler's record in `types.json` are read then too. The warm-up makes them once the server
+listens, one route per turn of the event loop (`HandlerPlan.warm` of `@leyyo/core`), so the first
+calls find them made, as NestJS makes its providers at bootstrap (server-537). It is on outside
+`development` and `test` when `SERVER_SHOULD_WARM_UP` is not set (since `@leyyo/server` 2.0.150,
+server-t724): a developer machine keeps the faster start, a function platform never listens, so
+its first request makes them either way; `true` or `false` decides everywhere.
 A route that fails to warm up is left for its first call; the routes of a `@Lazy()` controller not
 loaded yet are left alone. `httpServer.isWarm` is `false` while it runs; the startup probe of
 `@leyyo/app-infra` answers 503 until it is done, so on Kubernetes no request competes with it.

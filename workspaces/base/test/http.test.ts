@@ -3673,6 +3673,28 @@ describe('warming the routes up (server-537)', () => {
     assert.equal(warm.made(), 1);
   });
 
+  test('[server-t724] without SERVER_SHOULD_WARM_UP production warms up, development and test do not, false turns it off', async () => {
+    const made: Record<string, number> = {};
+    for (const [name, values] of [
+      ['production', { DEPLOY_ENV: 'production' }],
+      ['staging', { DEPLOY_ENV: 'staging' }],
+      ['development', { DEPLOY_ENV: 'development' }],
+      ['test', { DEPLOY_ENV: 'test' }],
+      ['off', { DEPLOY_ENV: 'production', SERVER_SHOULD_WARM_UP: 'false' }],
+    ] as const) {
+      config.load({ sources: [testTool.source(values, 'env')] });
+      const warm = warmController();
+      memoryServer([warm.cls]);
+      await httpServer.listen();
+      await testTool.settle(20);
+      made[name] = warm.made();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      config.$testReset();
+    }
+    testMatch.same(made, { production: 1, staging: 1, development: 0, test: 0, off: 0 });
+  });
+
   test('[server-t587] without SERVER_SHOULD_WARM_UP the first call makes the controller', async () => {
     const warm = warmController();
     const memory = memoryServer([warm.cls]);

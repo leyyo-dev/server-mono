@@ -18,7 +18,9 @@ import {
   closing,
   correlation,
   defineHost,
+  deployment,
   DeveloperError,
+  type Environment,
   getFqn,
   headerAliases,
   type HookCall,
@@ -126,6 +128,9 @@ import {
 } from './stream.ts';
 
 const log = logger.named('leyyo.http.HttpServer');
+
+/** The environments of a developer machine and of tests, where the routes are not warmed up. */
+const LOCAL_ENVIRONMENTS: readonly Environment[] = ['development', 'test'];
 
 /**
  * The request of the running HTTP call, for middleware (e.g. the `Authorization` header), and the
@@ -1303,7 +1308,7 @@ class HttpServerImpl implements HttpServer {
           }
         }
         loopWatch.start(config.isLoaded ? config.get(ServerConfig).loopHoldWarnMs : 1000);
-        if (config.isLoaded && config.get(ServerConfig).shouldWarmUp) {
+        if (config.isLoaded && this._shouldWarmUp(config.get(ServerConfig).shouldWarmUp)) {
           this._warmUp(server);
         }
       },
@@ -1316,6 +1321,11 @@ class HttpServerImpl implements HttpServer {
     );
     this._listening = listening;
     return listening;
+  }
+
+  /** `SERVER_SHOULD_WARM_UP` as given, else on outside `development` and `test` (nvl-1055). */
+  private _shouldWarmUp(given: boolean | undefined): boolean {
+    return given ?? !LOCAL_ENVIRONMENTS.includes(deployment.environment);
   }
 
   /**
