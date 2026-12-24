@@ -54,14 +54,16 @@ export class ServerConfig {
   @Field('boolean | undefined')
   isBaggageTrusted: boolean | undefined;
   /**
-   * `SERVER_SHOULD_LOG_ACCESS`: whether the server writes an access log line per answered request;
-   * off by default, as what stands in front of the service (an Ingress, a gateway, a load
-   * balancer) often writes one already. The older key `HTTP_SHOULD_LOG_ACCESS` is still read when
-   * the new one is not set.
+   * `SERVER_SHOULD_LOG_ACCESS`: whether the server writes an access log line per answered request.
+   * When not set, on in `development` (`deployment.environment` of leyyo/core, nvl-1051), where a
+   * developer reads the status of every call, and off elsewhere, as what stands in front of the
+   * service (an Ingress, a gateway, a load balancer) often writes one already; off in `test` too,
+   * so the logs of the tests stay as they are. The older key `HTTP_SHOULD_LOG_ACCESS` is still read
+   * when the new one is not set.
    */
-  @Field('boolean')
+  @Field('boolean | undefined')
   @Alias('HTTP_SHOULD_LOG_ACCESS')
-  shouldLogAccess = false;
+  shouldLogAccess: boolean | undefined = undefined;
   /**
    * `SERVER_STREAM_WRITE_STALL_MS`: the longest time a streamed answer (server-sent events,
    * NDJSON, a multipart answer, a file, gRPC-Web) may wait for its client to take more bytes, its

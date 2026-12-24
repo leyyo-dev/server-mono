@@ -199,6 +199,27 @@ describe('access log', () => {
     await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
     assert.equal(lines(out).length, 1);
   });
+
+  test('[server-t725] without SERVER_SHOULD_LOG_ACCESS the line is written in development only; false turns it off there', async () => {
+    const counts: Record<string, number> = {};
+    for (const [name, values] of [
+      ['development', { DEPLOY_ENV: 'development' }],
+      ['test', { DEPLOY_ENV: 'test' }],
+      ['production', { DEPLOY_ENV: 'production' }],
+      ['off', { DEPLOY_ENV: 'development', SERVER_SHOULD_LOG_ACCESS: 'false' }],
+    ] as const) {
+      const out: string[] = [];
+      ArrayWriterProvider.create(out).attach();
+      config.load({ sources: [testTool.source({ LOG_FORMAT: 'json', ...values }, 'env')] });
+      await server().inject({ method: 'GET', path: '/orders-api/orders/7' });
+      counts[name] = lines(out).length;
+      config.$testReset();
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      provider.$testClear('log-writer');
+    }
+    testMatch.same(counts, { development: 1, test: 0, production: 0, off: 0 });
+  });
 });
 
 describe('a request no route takes', () => {

@@ -1,4 +1,4 @@
-import { config, correlation, logger } from '@leyyo/core';
+import { config, correlation, deployment, logger } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import type { HttpReply } from './provider.ts';
 
@@ -36,7 +36,10 @@ const log = logger.named('leyyo.http.Access');
 
 class AccessLogImpl implements AccessLog {
   get isOn(): boolean {
-    return config.isLoaded && config.get(ServerConfig).shouldLogAccess;
+    return (
+      config.isLoaded &&
+      (config.get(ServerConfig).shouldLogAccess ?? deployment.environment === 'development')
+    );
   }
 
   write(
