@@ -504,6 +504,7 @@ class RouteChecksImpl implements RouteChecks {
     // One mistake, two keys (a warning's are dot case, an error's kebab case): each names the
     // other, so the log, the answer and .TODO.md lead to the same case.
     const warning = developerWarnings.warn(
+      // eslint-disable-next-line leyyo/developer-warning-key -- forwarded; the problem objects write it as a literal
       problem.key,
       problem.message,
       {

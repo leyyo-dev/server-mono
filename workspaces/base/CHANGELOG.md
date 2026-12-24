@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.144 (2026-12-24)
+
+eslint: the key of a developer warning is checked while writing (leyyo/developer-warning-key)
+
 ## 2.0.143 (2026-12-24)
 
 a self-securing rule on a controller stays under a method's @Public (core 2.0.277)
