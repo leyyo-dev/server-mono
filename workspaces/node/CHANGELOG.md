@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-24)
+
+server: a JSON body past the key limit of its route is refused before it is parsed (nvl-1018; server-t718 to t721)
+
 ## 2.0.42 (2026-12-24)
 
 server: a request body a handler leaves half read is drained, so its connection is free again

@@ -312,3 +312,41 @@ an error after the answer", which is about a request, not the server; the Koa pa
 need a newer `@leyyo/server` for it (decided by the session, not by the user). Tests: server-t714
 and server-t715, in the shared suite; both fail on the code before on Node, Express, Fastify, Koa,
 Hono and Elysia.
+
+## A JSON body of too many keys is refused before it is parsed (2026-12-24, nvl-1018)
+
+Decided by the session that works the `per` items of leyyo/common-mono's `docs/todo.md`, not by
+the user.
+
+- **The case.** The comparison with NestJS (nest-vs-leyyo-mono, input, nvl-t221) sends an order
+  with 100,000 more keys (0.95 MB, under the 1 MiB body limit). Leyyo answered 422 (`more than 1000
+keys` at `$`) after blocking its event loop for about 25 ms warm (67.5 ms in a fresh process):
+  `JSON.parse` 14 ms, then `Object.keys` of the object the input pipeline lists 9 ms. NestJS on
+  Express answers 413 in 2 ms before parsing, because body-parser's limit is 100 KB. Counting the
+  keys another way (`for...in` with a break) costs the same 9 ms: V8 builds the list either way.
+- **The cut.** A route tells the most keys the root object of its JSON body may have before every
+  version surely refuses it (`HttpProviderRoute.rootKeyLimit`: `INPUT_MAX_KEYS` and the most fields
+  a version takes from another source, the bound `inputOf` already refused past without a copy).
+  `readBody` scans a large JSON body (`jsonRootKeys`, `src/server/json-root-keys.ts`) for its
+  distinct root keys and stops at the first past the limit; such a body is not parsed, and the
+  input gets a stand-in of `limit + 1` keys, each `null`, which the pipeline refuses at `$` with
+  the same answer as the whole body (server-t721 compares the two). The bytes stay in `rawBody`.
+- **What it cost and saves** (Apple M3 Max, Node.js 24.22.1, a load average of 26 from other work,
+  so upper bounds): the request of 100,000 keys through `@leyyo/server-node`, median of 25,
+  24.3 ms before, 1.9 to 2.2 ms after. The scan itself takes 75 µs for that body and about 1 ns a
+  byte for one it reads to its end (33 µs for 30 KB, against 100 µs of `JSON.parse`).
+- **Who pays.** A JSON body of 4 KiB or less pays one comparison. Up to 64 bytes per key of the
+  limit (64,000 bytes on the defaults) it pays a read of the route's limit and nothing else: below
+  that size the worst body of keys parses in about 2 ms. Only a body larger than that is scanned,
+  and an honest one is scanned to its end: about a third more than its parse.
+- **When it does not apply** (every body is parsed, as before): the config is not loaded, a version
+  of the route takes the request or a value as it is (`@RawInput`, `unknown`), takes the body whole
+  (`@Body({ whole: true })`), has an input of a media type of its own (`@InputFor`), runs in a
+  worker, or is a lazy controller not loaded yet; the root is no object; a key has an escape the
+  scan cannot read.
+- **Accepted differences.** Keys are told apart by their bytes, escapes decoded, so a repeat
+  counts once as in `JSON.parse`. A body that is broken after the key past the limit is refused as
+  too many keys (422), not as broken JSON (400). Middleware that reads `request.body` before the
+  input pipeline sees the stand-in; the call is refused at the input either way.
+- Arrays and nested objects past `INPUT_MAX_ITEMS` or `INPUT_MAX_KEYS` are still parsed first: their
+  limits belong to the fields of the type, which the bytes do not tell.

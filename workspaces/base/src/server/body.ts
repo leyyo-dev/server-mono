@@ -10,6 +10,7 @@ import { UploadCountError } from './errors/upload-count.error.ts';
 import { TooManyPartsError } from './errors/too-many-parts.error.ts';
 import { UnexpectedUploadError } from './errors/unexpected-upload.error.ts';
 import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
+import { jsonRootKeys } from './json-root-keys.ts';
 import { LazyModule } from './lazy-module.ts';
 import { type UploadedFile, type UploadPlacement, UploadSpool } from './upload-files.ts';
 
@@ -39,6 +40,9 @@ export interface UploadField {
   readonly maxCount?: number;
 }
 
+/** Below this a JSON body is parsed without asking for the key limit of its route (nvl-1018). */
+const ROOT_SCAN_MIN_BYTES = 4096;
+
 /** Limits of `readBody`. */
 export interface BodyLimits {
   /** The largest JSON (or other) body; also the fields of a multipart form together. */
@@ -64,6 +68,15 @@ export interface BodyLimits {
    * whole. Unset: every body is read whole.
    */
   readonly isStreamed?: boolean;
+  /**
+   * The most keys the root object of a JSON body may have before the route surely refuses it at
+   * `$` (`INPUT_MAX_KEYS` and its fields of other sources; nvl-1018). A larger body is scanned
+   * before it is parsed, and one past the limit is never parsed: the input gets a stand-in of the
+   * same refusal (`jsonRootKeys`). Unset: every body is parsed (a route whose input is no type of
+   * fields, a lazy controller not loaded yet, before the config is loaded). Read only for a JSON
+   * body of more than 4 KiB.
+   */
+  readonly rootKeyLimit?: number | undefined;
   /**
    * Whether the platform already decompressed the body (the Functions Framework of GCP does, and
    * leaves `Content-Encoding` on the request): it is then read as it is. Unset: a `gzip`,
@@ -755,6 +768,15 @@ export async function readBody(
   }
   if (!type.includes('json')) {
     return { body: text, files: {}, raw };
+  }
+  if (bytes.length > ROOT_SCAN_MIN_BYTES) {
+    const limit = limits.rootKeyLimit;
+    if (limit !== undefined && bytes.length > limit * jsonRootKeys.bytesPerKey) {
+      const standIn = jsonRootKeys.standInOf(raw, limit);
+      if (standIn !== undefined) {
+        return { body: standIn, files: {}, raw };
+      }
+    }
   }
   try {
     return { body: JSON.parse(text) as unknown, files: {}, raw };

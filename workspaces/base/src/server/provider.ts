@@ -193,6 +193,11 @@ export interface HttpProviderRoute {
    */
   readonly uploadFields?: ReadonlyMap<string, UploadField> | undefined;
   /**
+   * The most keys the root object of a JSON body may have before the route surely refuses it
+   * (`BodyLimits.rootKeyLimit`, nvl-1018). Unset: every body is parsed.
+   */
+  readonly rootKeyLimit?: number | undefined;
+  /**
    * Whether the route answers server-sent events (`@EventStream`): a platform that cannot send an
    * answer in parts warns of it at mount. Unset: no.
    */
@@ -777,6 +782,10 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
       // Read per request too: the versions of a route stream their body or not (file-234).
       get isStreamed(): boolean {
         return route?.isBodyStreamed === true;
+      },
+      // Read only for a large JSON body: the versions tell once their lazy class is loaded.
+      get rootKeyLimit(): number | undefined {
+        return route?.rootKeyLimit;
       },
     };
   }

@@ -425,6 +425,35 @@ function bodyLimitOf(versions: readonly RouteVersion[]): number | undefined {
 }
 
 /**
+ * The most keys the root object of a JSON body may have before every version of the route surely
+ * refuses it at `$` (nvl-1018): `INPUT_MAX_KEYS` and the most fields a version takes from another
+ * source than the body, the bound `inputOf` refuses past without a copy. `undefined`, so every body
+ * is parsed, when one version could take more: its input is no type of fields or takes the body
+ * whole, it reads a body of a media type of its own (`@InputFor`), it runs in a worker, or its lazy
+ * controller is not loaded yet; and before the config is loaded.
+ */
+function rootKeyLimitOf(versions: readonly RouteVersion[]): number | undefined {
+  if (!config.isLoaded) {
+    return undefined;
+  }
+  let others = 0;
+  for (const version of versions) {
+    const mounted = version.mounted;
+    if (
+      version.isolated !== undefined ||
+      mounted?.inputKind !== 'fields' ||
+      mounted.defaultSource !== 'body' ||
+      mounted.inputsFor.size > 0 ||
+      mounted.sources.some((s) => s.isWhole === true)
+    ) {
+      return undefined;
+    }
+    others = Math.max(others, mounted.elsewhere.size);
+  }
+  return config.get(InputConfig).maxKeys + others;
+}
+
+/**
  * The file fields of a route's versions, by form field (server-490): a field several versions
  * take has the largest of their `maxSizeBytes` and `maxCount`, none when one of them has none. `undefined` (any
  * field) while a lazy controller of a method with a body is not loaded, as its fields are not
@@ -943,6 +972,9 @@ class HttpServerImpl implements HttpServer {
       // its class loads (server-633): the body is read before a version is picked.
       get bodyLimitBytes(): number | undefined {
         return bodyLimitOf(versions);
+      },
+      get rootKeyLimit(): number | undefined {
+        return rootKeyLimitOf(versions);
       },
       ...(route.isCaseInsensitive ? { isCaseInsensitive: true } : {}),
       ...(route.isInternal === true ? { isInternal: true } : {}),
