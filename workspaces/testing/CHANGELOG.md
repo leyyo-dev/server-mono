@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-24)
+
+A close no longer waits for a connection that never sent a byte (server-722; server-t723)
+
 ## 2.0.29 (2026-12-24)
 
 the server's own log lines carry the context it was told to listen in (server-t714, server-t715); server-t456 waits for the worker's handler

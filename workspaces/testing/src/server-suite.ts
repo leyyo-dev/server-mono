@@ -3068,6 +3068,55 @@ export function serverSuite(
       assert.ok(closedAfterMs < drainTimeoutMs / 2, String(closedAfterMs));
     });
 
+    test(`[server-t723] close ends a connection that never sent a byte at once, and still answers a half-sent request`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      slow.delayMs = 0;
+      const { port, pathname } = new URL(drained);
+      const open = async (): Promise<{
+        readonly closed: Promise<string>;
+        write(text: string): void;
+      }> => {
+        const socket = connect(Number(port), '127.0.0.1');
+        let text = '';
+        socket.on('data', (chunk: Buffer) => {
+          text += chunk.toString();
+        });
+        socket.on('error', () => undefined);
+        const closed = new Promise<string>((resolve) => {
+          socket.once('close', () => {
+            resolve(text);
+          });
+        });
+        await new Promise<void>((resolve) => {
+          socket.once('connect', () => {
+            resolve();
+          });
+        });
+        return {
+          closed,
+          write: (part) => {
+            socket.write(part);
+          },
+        };
+      };
+      const unused = await open();
+      const half = await open();
+      half.write(`GET ${pathname}/orders/7/slow HTTP/1.1\r\nHost: x\r\n`);
+      await testTool.settle(50);
+      const startedAt = Date.now();
+      const closing = httpServer.close();
+      assert.equal(await unused.closed, '');
+      assert.ok(Date.now() - startedAt < 500, String(Date.now() - startedAt));
+      half.write('\r\n');
+      // Answered, never cut; Fastify answers what completes during its close with its own 503.
+      assert.match(await half.closed, /^HTTP\/1\.1 (200|503) /);
+      await closing;
+      const closedAfterMs = Date.now() - startedAt;
+      assert.ok(closedAfterMs < drainTimeoutMs / 2, String(closedAfterMs));
+    });
+
     test(`[server-t373] close given less time than drainTimeoutMs (a drain hook's limit) cuts the running requests within that time`, async () => {
       if (send !== undefined) {
         return;

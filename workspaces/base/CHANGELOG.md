@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.149 (2026-12-24)
+
+A close no longer waits for a connection that never sent a byte (server-722; server-t723)
+
 ## 2.0.148 (2026-12-24)
 
 server: a JSON body past the key limit of its route is refused before it is parsed (nvl-1018; server-t718 to t721)

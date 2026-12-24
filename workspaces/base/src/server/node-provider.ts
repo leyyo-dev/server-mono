@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { Readable, type Duplex } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { STATUS_CODES } from 'node:http';
+import type { Socket } from 'node:net';
+import { Server as TlsServer } from 'node:tls';
 import { asl, BaseError, config, correlation, DeveloperError, logger } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import { readBody, type ReadBody } from './body.ts';
@@ -100,6 +102,11 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   private readonly _clientErrors = new WeakSet<Server>();
   /** The answers being written on a `node:http` server (`watchAnswers`), for `drain`. */
   private readonly _answers = new Set<ServerResponse>();
+  /**
+   * The open connections of the servers `watchAnswers` follows, with the bytes each had read when
+   * it came (over TLS those of its handshake): `drain` closes the ones that sent nothing since.
+   */
+  private readonly _connections = new Map<Socket, number>();
   /** The stall timers of the answers whose bytes wait in their socket (`_armStall`). */
   private readonly _stalls = new Map<ServerResponse, ReturnType<typeof setTimeout>>();
   /** Whether `drain` runs: an answer then closes its keep-alive connection. */
@@ -582,7 +589,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    * (`drain`) closes each keep-alive connection as soon as its answer is sent: an answer not yet
    * started gets `Connection: close`, and a connection that goes idle when its answer ends is
    * closed. Without it a client keeping its connection open would hold the close for the whole
-   * `drainTimeoutMs`. While the server runs, keep-alive is untouched. `listenOn` calls it; a
+   * `drainTimeoutMs`. It also keeps the open connections, for the ones that never sent a byte
+   * (`_closeUnused`). While the server runs, keep-alive is untouched. `listenOn` calls it; a
    * provider whose framework listens itself (Fastify) calls it after the listen.
    */
   protected watchAnswers(server: Server): void {
@@ -614,6 +622,15 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     function ended(this: ServerResponse): void {
       onPrefinish(this);
     }
+    server.on(
+      server instanceof TlsServer ? 'secureConnection' : 'connection',
+      (socket: Socket): void => {
+        this._connections.set(socket, socket.bytesRead);
+        socket.once('close', () => {
+          this._connections.delete(socket);
+        });
+      },
+    );
     // Before the framework's listener, so the header is set before any answer starts.
     server.prependListener('request', (_request: IncomingMessage, response: ServerResponse) => {
       if (this._isDraining) {
@@ -992,7 +1009,8 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
   /**
    * Waits for `closing` (the server's close, which waits for the running requests and the
    * upgraded sockets); meanwhile each keep-alive connection closes once its answer is sent
-   * (`watchAnswers`). After `drainMsOf(options)` it stops the open streams, calls `closeAll` (to
+   * (`watchAnswers`), and one that never sent a byte closes at once (`_closeUnused`). After
+   * `drainMsOf(options)` it stops the open streams, calls `closeAll` (to
    * close every connection), cuts the upgraded sockets still open (a WebSocket server that has
    * not closed them yet) and waits for `closing` again. A provider's `close` runs through it.
    */
@@ -1007,10 +1025,25 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         answer.setHeader('Connection', 'close');
       }
     }
+    this._closeUnused();
     try {
       await this._drainWithin(closing, closeAll, this.drainMsOf(options));
     } finally {
       this._isDraining = false;
+    }
+  }
+
+  /**
+   * Closes the connections that sent nothing since they came (a browser's preconnect, the pool of
+   * a client, a port check): no request is lost with them. Before Node.js 26
+   * `closeIdleConnections` does not count them as idle, and each would hold the close for the
+   * whole `drainTimeoutMs`. A connection with a half-sent request keeps its time.
+   */
+  private _closeUnused(): void {
+    for (const [socket, bytesAtStart] of this._connections) {
+      if (socket.bytesRead === bytesAtStart) {
+        socket.destroy();
+      }
     }
   }
 

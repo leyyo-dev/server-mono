@@ -558,6 +558,8 @@ connection, upgraded sockets (WebSocket) included that their server has not clos
 endless stream (server-sent events) or a WebSocket server that drains later never keeps the
 process from stopping (server-t124). While it drains, a keep-alive connection closes as soon as its answer is
 sent (the answer carries `Connection: close`), so the shutdown ends with the last running request.
+A connection that never sent a byte (a browser's preconnect, a client's pool) closes at once, on
+every Node.js version (server-t723).
 The drain hook of the application gives `close` its time limit; the drain ends a tenth of it (at
 most a second) before that limit, also when `drainTimeoutMs` is longer, so the hook never fails
 because the drain used all its time (server-t373).
