@@ -8,7 +8,6 @@ import {
   type Environment,
   type ErrorParams,
   findByFqn,
-  getFqn,
   type HandlerPlan,
   registry,
   settings,
@@ -19,7 +18,6 @@ import {
 } from '@leyyo/core';
 import type { FieldSource, HttpRoute } from '@leyyo/common-http';
 import { ServerConfig } from '../config/server.config.ts';
-import { classOrigin } from './class-origin.ts';
 
 /** A problem of a route found while the route table is built. */
 interface RouteProblem {
@@ -34,8 +32,6 @@ interface RouteProblem {
   readonly message: string;
   /** The data of the case, with `hint` (why) and `fix` (how). */
   readonly params: ErrorParams;
-  /** Only a warning: it never closes the route. */
-  readonly isAdvice?: boolean;
 }
 
 /** What `routeChecks.problemsOf` looks at: a controller's route as it is mounted. */
@@ -100,9 +96,8 @@ export interface RouteChecks {
    * The problem of a route with neither security nor `@Public` (todo [23],
    * `leyyo.server.route.unsecured`): no middleware of its chain (the app's, the class's, the
    * method's) carries the `security` tag, and no decorator tagged `opens-security` (`@Public` of
-   * `@leyyo/security`) stands on the method or the class. The routes of Leyyo's own controllers
-   * (`classOrigin`) are not checked: each of their packages decides how they are opened. A class
-   * that only its name calls Leyyo's is told of once (`leyyo.server.route.origin`) and stays open.
+   * `@leyyo/security`) stands on the method or the class. A controller of
+   * `ControllerOptions.hasOwnSecurity` is never asked about.
    * @param checked - The route.
    * @param cls - Its controller.
    * @param plan - The compiled handler, whose middleware is the chain of the route.
@@ -182,9 +177,6 @@ export interface ConflictingRoute {
 }
 
 class RouteChecksImpl implements RouteChecks {
-  /** The classes told of with `leyyo.server.route.origin`. */
-  private readonly _told = new WeakSet<AnyClass>();
-
   problemsOf(checked: CheckedRoute): RouteProblem[] {
     const problems: RouteProblem[] = [];
     const { route, fullPath, where, sources, sourceError, inputName } = checked;
@@ -420,26 +412,6 @@ class RouteChecksImpl implements RouteChecks {
     const opens = registry.decoratorsOf(cls, { tags: ['opens-security'] });
     if (opens.some((e) => e.member === undefined || e.member === member)) {
       return undefined;
-    }
-    // Read only for a route without security: a missing FQN read is fixed as missing.
-    const origin = classOrigin.originOf(cls);
-    if (origin === 'leyyo' || (origin === 'unknown' && this._told.has(cls))) {
-      return undefined;
-    }
-    if (origin === 'unknown') {
-      this._told.add(cls);
-      const name = getFqn(cls);
-      return {
-        key: 'leyyo.server.route.origin',
-        code: 'leyyo.http.unknown-origin',
-        message: `${name ?? checked.where} is taken for a controller of Leyyo by its name alone; its routes without security are open`,
-        params: {
-          target: name ?? checked.where,
-          hint: 'A controller of a package of Leyyo decides itself how its routes are opened, so they are not checked. The application is bundled, or the file of the class is not known or not of a package of Leyyo, so only the FQN that starts with leyyo. says whose it is.',
-          fix: 'Give the class an FQN in the namespace of the application; its routes are then checked like any other. For a class of Leyyo, silence it with suppress of WarningSettings.',
-        },
-        isAdvice: true,
-      };
     }
     const shown = `${checked.route.method} ${checked.fullPath}`;
     return {

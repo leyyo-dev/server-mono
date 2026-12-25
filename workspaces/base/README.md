@@ -236,19 +236,19 @@ without them), so a forgotten `@Authenticate` never ships an open route; a close
 with its developer error (500) (server-t262). In a stated development or test environment, and before the config
 is loaded, it is the warning only; `npm run dev` of `leyyo new` states `development`. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
 staging too, with the warning, for a service that is open on purpose and has not marked its routes
-yet. The controllers of Leyyo's packages (health, metrics, bulk) are not checked: their packages do
-not depend on `@leyyo/security`, and each decides how its endpoints are opened. A controller says so
-with `@Controller({ hasOwnSecurity: true })` (2026-12-25, server-t765): its routes are neither told
-of nor closed, in a bundle too. It opens nothing, so an app-wide security still applies
-(server-t766); in an application use `@Public()`. **Behaviour change
-(2026-12-25):** such a controller is told by the package.json above the file that writes `@Controller` (a name
-`@leyyo/...`), no longer by its name alone: a controller of the application, or of a workspace of it,
-whose FQN starts with `leyyo.` is checked as any other, so it is closed in production without
-security or `@Public` (server-t738, server-t750). In an application bundled into one file, or where
-the file is not known, the name still decides, so the health and metrics routes stay open; a class of
-such a name that Leyyo does not ship is open there too and is told once with the warning
-`leyyo.server.route.origin` (server-t751). So is a class with the name of a controller Leyyo ships whose
-file is of another package: it may be a bundle that cannot be told (server-t755). Give your own classes an FQN of your own namespace. `@Suppress(key, reason)` of
+yet. A controller that decides itself who may call it says so with `@Controller({ hasOwnSecurity: true })`: its
+routes are neither told of nor closed (server-t765). Leyyo's own controllers state it (health, metrics,
+bulk, cqrs, scheduler), as their packages do not depend on `@leyyo/security`. It opens nothing, so an
+app-wide security still applies (server-t766); in an application use `@Public()`.
+
+**Behaviour change (2026-12-25):** only that option leaves a controller out of the check, no longer its
+name (`leyyo.*`) or its file (server-t738), so the check is the same in a bundle. Update
+`@leyyo/app-infra` to 2.0.42, `@leyyo/app-bulk` to 2.0.24, `@leyyo/cqrs-http` to 2.0.18 and
+`@leyyo/scheduler-http` to 2.0.30 or later together with this version: in production the health, metrics
+and bulk routes of older ones are closed (500), so the probes fail. A class of yours that replaces one of these
+(`@Overrider`) states the option itself. The warning `leyyo.server.route.origin` is gone.
+
+`@Suppress(key, reason)` of
 `@leyyo/core` on the controller or the handler, or `suppress` of `WarningSettings`, silences a
 warning and keeps its route open: `@Suppress('leyyo.server.route.body.unsent', 'the old mobile
 app sends a body with GET')`. A route added with `httpServer.addRoute` (a GraphQL endpoint) is

@@ -29,8 +29,6 @@ import {
   MemoryHttpProvider,
   type HttpProviderRoute,
 } from '@leyyo/server';
-import { ProbeController } from './fixtures-app/probe.controller.ts';
-import { PackageProbeController } from './fixtures-package/probe.controller.ts';
 
 afterEach(() => {
   config.$testReset();
@@ -602,10 +600,21 @@ describe('routes without security', () => {
     }
   }
 
+  /** A class of the application that has a name of Leyyo. */
+  @Controller({ path: '/leyyo/probe' })
+  @Fqn('leyyo.probe.ProbeController')
+  class ProbeController {
+    @Get()
+    @Output('string')
+    probe(): string {
+      return 'ok';
+    }
+  }
+
   const mount = (): MemoryHttpProvider => {
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({
-      controllers: [ShopController, StockController, ProbeController, PackageProbeController],
+      controllers: [ShopController, StockController, ProbeController],
     });
     return memory;
   };
@@ -635,7 +644,7 @@ describe('routes without security', () => {
     }
   });
 
-  test('[server-t738] a class of the application named leyyo.* is checked too; one of a package is not', async () => {
+  test('[server-t738] a class named leyyo.* is checked as any other: its name opens nothing', async () => {
     const warned = warnings();
     mount();
     const targets = warned()
@@ -650,50 +659,6 @@ describe('routes without security', () => {
     const statusOf = async (path: string): Promise<number> =>
       (await server.inject({ method: 'GET', path })).status;
     assert.equal(await statusOf('/leyyo/probe'), 500);
-    assert.equal(await statusOf('/leyyo/package-probe'), 200);
-  });
-
-  test('[server-t751] while no file is known, as in a bundle, the name decides: a shipped controller stays open, another class named leyyo.* is open and told once', async () => {
-    const stacks = vi.spyOn(Error, 'captureStackTrace').mockImplementation((holder) => {
-      Object.assign(holder, { stack: 'Error\n    at index.js:1:2' });
-    });
-    @Controller({ path: '/leyyo/shipped' })
-    @Fqn('leyyo.infra.InfraController')
-    class ShippedController {
-      @Get()
-      @Output('string')
-      health(): string {
-        return 'up';
-      }
-    }
-    @Controller({ path: '/leyyo/named' })
-    @Fqn('leyyo.shop.NamedController')
-    class NamedController {
-      @Get()
-      @Output('string')
-      first(): string {
-        return 'first';
-      }
-
-      @Get('/second')
-      @Output('string')
-      second(): string {
-        return 'second';
-      }
-    }
-    stacks.mockRestore();
-    config.$testReset();
-    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'production' })] });
-    const warned = warnings();
-    const server = MemoryHttpProvider.create().attach();
-    httpServer.mount({ controllers: [ShippedController, NamedController] });
-    for (const path of ['/leyyo/shipped', '/leyyo/named', '/leyyo/named/second']) {
-      assert.equal((await server.inject({ method: 'GET', path })).status, 200, path);
-    }
-    const keys = warned().filter((w) => /unsecured|origin/.test(w.key));
-    testMatch.like(keys, [
-      { key: 'leyyo.server.route.origin', params: { target: 'leyyo.shop.NamedController' } },
-    ]);
   });
 
   test('[server-t765] a controller that states hasOwnSecurity is neither told of nor closed, wherever its file is; one that does not is', async () => {
@@ -784,7 +749,6 @@ describe('routes without security', () => {
         ['/shop/secured', 'secured'] as const,
         ['/shop/public', 'public'],
         ['/stock', 'stock'],
-        ['/leyyo/package-probe', 'ok'],
       ]) {
         testMatch.like(await server.inject({ method: 'GET', path }), { status: 200, body });
       }

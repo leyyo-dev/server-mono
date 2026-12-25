@@ -58,7 +58,6 @@ import {
   type HandlerContext,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
-import { classOrigin } from './class-origin.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
   httpPrefer,
@@ -199,16 +198,9 @@ const controllerDef = builtin('leyyo.http.Controller', () =>
  * A class that serves HTTP routes: it extends its contract (`@HttpApi`) or gives its own base
  * path, `@Controller({ path: '/orders' })`. Controllers are injectable.
  */
-export const Controller = controllerDef.factory((options?: ControllerOptions) => {
-  const decorate = controllerDef.decorate(options);
-  const decorateFrom: typeof decorate = (value, context) => {
-    if (typeof value === 'function') {
-      classOrigin.record(value, decorateFrom);
-    }
-    decorate(value, context);
-  };
-  return decorateFrom;
-});
+export const Controller = controllerDef.factory((options?: ControllerOptions) =>
+  controllerDef.decorate(options),
+);
 
 /** The headers of a route's deprecation, or `undefined` when there are none. */
 function deprecationOf(
@@ -1614,7 +1606,7 @@ class HttpServerImpl implements HttpServer {
       const error = routeChecks.report(
         unsecured,
         target,
-        closed === undefined && unsecured.isAdvice !== true && routeChecks.shouldCloseUnsecured,
+        closed === undefined && routeChecks.shouldCloseUnsecured,
         this._reportPlace,
       );
       closed ??= error;

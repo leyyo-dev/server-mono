@@ -364,26 +364,15 @@ reads the request stream within the route's limits.
   made are marked (`bodyParsers.own`); any other function, also one that calls `invoke` itself,
   keeps the framework's parsers and the reading of `rawBody`.
 
-## Whose controller it is (2026-12-25)
+## Controllers that open their routes themselves (2026-12-25)
 
-The check of unsecured routes left out every class named `leyyo.*`. `classOrigin` now asks which
-file decorates the class: `@Controller` keeps the stack of its call (its text is made only when it
-is read, for an unsecured route named `leyyo.*`), and the nearest package.json above that file says
-whose it is (`namespaceTool.packageOf`, a name `@leyyo/...`). An overrider (`@Overrider`) has the
-name of the class it replaces and counts as that class.
+The check of unsecured routes left out every class named `leyyo.*`, then every class whose file is below
+a package.json of Leyyo. Neither holds in a bundle, where every file is the bundle's, so a fixed list of
+shipped names stood in for it. Now the controller states it: `@Controller({ hasOwnSecurity: true })`.
 
-- **Not the guards** (`packageGuard`): `leyyo generate` registers one for the workspaces of the
-  application too, and a class of theirs named `leyyo.*` passed unchecked (server-t750).
-- **Without a known file, or in a bundle, the name decides**: every file is the bundle's there, and
-  the health and metrics routes that Leyyo ships must not be closed in production. A bundle is known
-  by `@leyyo/server` running from a file of another package, or by the guard of a Leyyo package in
-  the folder of the file. A class of such a name that Leyyo does not ship (`SHIPPED`) stays open and
-  is told once, `leyyo.server.route.origin` (server-t751). A new controller of a Leyyo package goes
-  into that list. A name of the list is never taken for the application's (server-t755): below another
-  package it stays open and is told, as two guards in one bundle can hide that it is one.
-- **Stated by the controller** (2026-12-25): `@Controller({ hasOwnSecurity: true })` leaves its routes
-  out of the check without asking whose file it is. The controllers Leyyo ships (bulk, cqrs, i18n
-  webhook, infra, playbook hook, scheduler) take it over once this version is published; then
-  `SHIPPED` goes. Until then the list stays as the fallback for their published versions.
+- **An option, not a decorator**: it is a fact of the controller, read where its other options are, and
+  needs nothing new in `@leyyo/core`. `opens-security` would not do, as it also drops the app-wide security.
+- **No fallback for older packages**: guessing by name is what let a class of the application pass
+  unchecked. The versions that state it are in the README of the base.
 - **Left by the name on purpose**: paths under `/leyyo/` (`reservedPath`) and maintenance. The
   playbook's hook server serves `/leyyo/hooks` from controllers of its own with such a name.

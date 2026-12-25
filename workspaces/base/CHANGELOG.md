@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.157 (2026-12-25)
+
+only @Controller({ hasOwnSecurity }) leaves a controller out of the check of unsecured routes, no longer its name or its file
+
 ## 2.0.156 (2026-12-25)
 
 @Controller({ hasOwnSecurity }): a ready-made controller states that it decides itself who may call it
