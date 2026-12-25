@@ -10,7 +10,11 @@ export interface InjectedRequest {
   /** The path with an optional query string: `/orders?limit=5`. */
   readonly path: string;
   readonly query?: Readonly<Record<string, string | readonly string[]>>;
-  /** Header names in any case. */
+  /**
+   * Header names in any case. Without a `content-type`, a `body` that is neither a string nor bytes
+   * is sent as `application/json`, as a client sends it, so it is read as strictly as over the
+   * network (`"100"` is no number); name another type to test another kind of body.
+   */
   readonly headers?: Readonly<Record<string, string>>;
   /**
    * The parsed body. Without `rawBody`, its bytes are made from it as a client would send them:
@@ -75,6 +79,9 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
         setOwn(headers, key.toLowerCase(), given[key]);
       }
     }
+    if (headers['content-type'] === undefined && isJsonBody(request)) {
+      headers['content-type'] = 'application/json';
+    }
     return this.dispatch({
       method: request.method,
       path,
@@ -121,6 +128,18 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
       return text;
     }
   }
+}
+
+/** Whether the injected body goes out as JSON: a value given parsed, not text, bytes or a form. */
+function isJsonBody(request: InjectedRequest): boolean {
+  const { body } = request;
+  return (
+    body !== undefined &&
+    typeof body !== 'string' &&
+    !(body instanceof Uint8Array) &&
+    request.rawBody === undefined &&
+    request.files === undefined
+  );
 }
 
 /** Sets an own property, also for `__proto__`, as `Object.fromEntries` does. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.159 (2026-12-26)
+
+inject() sends an object body as application/json, read as strictly as over the network (test-186)
+
 ## 2.0.158 (2026-12-25)
 
 a platform with one entry answers 404 for the internal routes while an internal port is set, and tells the developer once

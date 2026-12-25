@@ -835,7 +835,10 @@ sent them, on every provider, for checks that sign the body (`@VerifyWebhook` of
 has none: its parts are streamed. `MemoryHttpProvider.inject` sets it too: from `rawBody` of the
 injected request (a string or bytes, parsed as the body when no `body` is given: JSON when the
 `content-type` names JSON, else the text), or else made from `body` (a string as it is, another
-value as JSON), so a test signs those bytes and injects them.
+value as JSON), so a test signs those bytes and injects them. An injected `body` that is neither
+text nor bytes goes out as `application/json` unless `headers` names a `content-type`, so it is
+read as strictly as over the network: `{ priceCents: '100' }` is refused in the test too
+(server-t770). **Behaviour change (2026-12-26):** without the header it was read leniently.
 
 `/leyyo/` is reserved for the endpoints Leyyo defines (`/leyyo/scheduler/...`,
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,

@@ -54,6 +54,34 @@ describe('MemoryHttpProvider.inject and the raw body (common-1377)', () => {
     assert.deepEqual(text.body, { body: 'plain', raw: 'plain' });
   });
 
+  test('[server-t770] an object body goes out as application/json, text and a named type as they are', async () => {
+    const memory = MemoryHttpProvider.create().attach();
+    httpServer.addRoute({
+      method: 'POST',
+      path: '/type',
+      handle: (request: HttpRequest) =>
+        Promise.resolve({
+          status: 200,
+          headers: {},
+          body: { type: request.headers['content-type'] ?? null },
+        }),
+    });
+    const typeOf = async (parts: { body?: unknown; headers?: Record<string, string> }) =>
+      (await memory.inject({ method: 'POST', path: '/type', ...parts })).body;
+    assert.deepEqual(await typeOf({ body: { price: '100' } }), { type: 'application/json' });
+    assert.deepEqual(await typeOf({ body: [1] }), { type: 'application/json' });
+    assert.deepEqual(await typeOf({ body: 'plain' }), { type: null });
+    assert.deepEqual(await typeOf({ body: new Uint8Array([1]) }), { type: null });
+    assert.deepEqual(await typeOf({}), { type: null });
+    assert.deepEqual(
+      await typeOf({
+        body: { a: '1' },
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      }),
+      { type: 'application/x-www-form-urlencoded' },
+    );
+  });
+
   test('[server-t351] a given body wins over rawBody; no body and no rawBody gives no bytes', async () => {
     const memory = echo();
     const both = await memory.inject({
