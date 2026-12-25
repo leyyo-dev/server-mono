@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.156 (2026-12-25)
+
+@Controller({ hasOwnSecurity }): a ready-made controller states that it decides itself who may call it
+
 ## 2.0.155 (2026-12-25)
 
 server: a forced close at the end of the drain no longer ends the outgoing calls of the running requests

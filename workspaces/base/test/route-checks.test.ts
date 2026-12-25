@@ -12,9 +12,11 @@ import {
   Fqn,
   Input,
   Output,
+  pipeline,
   provider,
   registry,
   Suppress,
+  UnauthorizedError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Body, Get, HttpList, Path, Post, Query, Status } from '@leyyo/common-http';
@@ -692,6 +694,65 @@ describe('routes without security', () => {
     testMatch.like(keys, [
       { key: 'leyyo.server.route.origin', params: { target: 'leyyo.shop.NamedController' } },
     ]);
+  });
+
+  test('[server-t765] a controller that states hasOwnSecurity is neither told of nor closed, wherever its file is; one that does not is', async () => {
+    @Controller({ path: '/hooks', hasOwnSecurity: true })
+    @Fqn('acme.hooks.HookController')
+    class HookController {
+      @Get()
+      @Output('string')
+      hook(): string {
+        return 'hook';
+      }
+    }
+    @Controller({ path: '/plain', hasOwnSecurity: false })
+    @Fqn('acme.hooks.PlainController')
+    class PlainController {
+      @Get()
+      @Output('string')
+      plain(): string {
+        return 'plain';
+      }
+    }
+    config.$testReset();
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'production' })] });
+    const warned = warnings();
+    const server = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [HookController, PlainController] });
+    assert.equal((await server.inject({ method: 'GET', path: '/hooks' })).status, 200);
+    assert.equal((await server.inject({ method: 'GET', path: '/plain' })).status, 500);
+    testMatch.same(
+      warned()
+        .filter((w) => /unsecured|origin/.test(w.key))
+        .map((w) => w.params['target']),
+      ['PlainController.plain'],
+    );
+  });
+
+  test('[server-t766] hasOwnSecurity opens nothing: the app-wide security still refuses the call', async () => {
+    @Controller({ path: '/hooks', hasOwnSecurity: true })
+    class GuardedController {
+      @Get()
+      @Output('string')
+      hook(): string {
+        return 'hook';
+      }
+    }
+    const guard = defineCheck({
+      fqn: 'server-t766.Guard',
+      contexts: ['http'],
+      tags: ['security'],
+      failure: UnauthorizedError,
+      callback: () => false,
+    });
+    pipeline.use(guard);
+    onTestFinished(() => {
+      pipeline.$testReset();
+    });
+    const server = MemoryHttpProvider.create().attach();
+    httpServer.mount({ controllers: [GuardedController] });
+    assert.equal((await server.inject({ method: 'GET', path: '/hooks' })).status, 401);
   });
 
   test('[server-t485] a closed route answers in a context of its own: each call has its correlation id', async () => {

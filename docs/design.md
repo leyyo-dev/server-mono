@@ -381,5 +381,9 @@ name of the class it replaces and counts as that class.
   is told once, `leyyo.server.route.origin` (server-t751). A new controller of a Leyyo package goes
   into that list. A name of the list is never taken for the application's (server-t755): below another
   package it stays open and is told, as two guards in one bundle can hide that it is one.
+- **Stated by the controller** (2026-12-25): `@Controller({ hasOwnSecurity: true })` leaves its routes
+  out of the check without asking whose file it is. The controllers Leyyo ships (bulk, cqrs, i18n
+  webhook, infra, playbook hook, scheduler) take it over once this version is published; then
+  `SHIPPED` goes. Until then the list stays as the fallback for their published versions.
 - **Left by the name on purpose**: paths under `/leyyo/` (`reservedPath`) and maintenance. The
   playbook's hook server serves `/leyyo/hooks` from controllers of its own with such a name.

@@ -237,7 +237,10 @@ with its developer error (500) (server-t262). In a stated development or test en
 is loaded, it is the warning only; `npm run dev` of `leyyo new` states `development`. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
 staging too, with the warning, for a service that is open on purpose and has not marked its routes
 yet. The controllers of Leyyo's packages (health, metrics, bulk) are not checked: their packages do
-not depend on `@leyyo/security`, and each decides how its endpoints are opened. **Behaviour change
+not depend on `@leyyo/security`, and each decides how its endpoints are opened. A controller says so
+with `@Controller({ hasOwnSecurity: true })` (2026-12-25, server-t765): its routes are neither told
+of nor closed, in a bundle too. It opens nothing, so an app-wide security still applies
+(server-t766); in an application use `@Public()`. **Behaviour change
 (2026-12-25):** such a controller is told by the package.json above the file that writes `@Controller` (a name
 `@leyyo/...`), no longer by its name alone: a controller of the application, or of a workspace of it,
 whose FQN starts with `leyyo.` is checked as any other, so it is closed in production without

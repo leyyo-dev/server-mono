@@ -161,6 +161,15 @@ export interface ControllerOptions {
    * pod; without one they are served on the main port like any other. Off by default (app-2).
    */
   readonly isInternal?: boolean;
+  /**
+   * The controller decides itself who may call its routes, without a security decorator of
+   * `@leyyo/security`: it checks the caller in its own code, or its routes are open by their
+   * nature (a health probe). Its routes are then not told of nor closed as unsecured
+   * (`leyyo.server.route.unsecured`), whatever file or bundle the class is in. For the ready-made
+   * controllers of a package that cannot depend on `@leyyo/security`; a controller of an
+   * application says `@Public()` instead. It opens nothing: the app-wide security still applies.
+   */
+  readonly hasOwnSecurity?: boolean;
 }
 
 declare module '@leyyo/core' {
@@ -1597,7 +1606,10 @@ class HttpServerImpl implements HttpServer {
     if (linkProblem !== undefined) {
       closed ??= routeChecks.report(linkProblem, target, true, this._reportPlace);
     }
-    const unsecured = routeChecks.securityProblemOf(checked, cls, plan);
+    const unsecured =
+      this._optionsOf(cls)?.hasOwnSecurity === true
+        ? undefined
+        : routeChecks.securityProblemOf(checked, cls, plan);
     if (unsecured !== undefined) {
       const error = routeChecks.report(
         unsecured,
