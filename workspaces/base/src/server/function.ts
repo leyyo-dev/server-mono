@@ -1,5 +1,6 @@
 import { BaseError, backgroundWork, developerWarnings, lifecycle, logger } from '@leyyo/core';
 import { type BodySource, readBody } from './body.ts';
+import { DeferredWork } from './deferred-work.ts';
 import { errorReply } from './errors.ts';
 import { nodeRuntime } from './node-runtime.ts';
 import {
@@ -97,12 +98,20 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   }
 
   /**
-   * Waits for the work deferred so far (`asl.defer`, `backgroundWork.defer` of `@leyyo/core`), at
-   * most `limitMs`, before the platform gets the answer. For a platform with no `waitUntil` (AWS
-   * Lambda, Azure Functions, Cloud Run functions), which freezes or throttles the instance once
-   * the function returned, so that work would stop half done (Lambda resumes it at the next call
-   * of the instance, if there is one). The answer waits as long. Work still running at the limit
-   * is logged as a warning (`pending`) and left; `0` waits for nothing.
+   * Collects the work one call defers (`asl.defer`, `backgroundWork.defer` of `@leyyo/core`), so
+   * its answer waits for it before the platform gets it: `run` answers the call, then `settle`
+   * waits. For a platform with no `waitUntil` (AWS Lambda, Azure Functions, Cloud Run functions),
+   * which freezes or throttles the instance once the function returned, so that work would stop
+   * half done (Lambda resumes it at the next call of the instance, if there is one).
+   */
+  protected deferredWork(): DeferredWork {
+    return new DeferredWork(this.tech);
+  }
+
+  /**
+   * Waits for all the deferred work of the process, at most `limitMs`; `0` waits for nothing. One
+   * long work holds every call that waits here, so a provider waits with `deferredWork` instead;
+   * this stays for the providers built on it.
    */
   protected async settleDeferred(limitMs: number): Promise<void> {
     if (limitMs <= 0) {

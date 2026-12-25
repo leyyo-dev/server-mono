@@ -350,3 +350,36 @@ keys` at `$`) after blocking its event loop for about 25 ms warm (67.5 ms in a f
   input pipeline sees the stand-in; the call is refused at the input either way.
 - Arrays and nested objects past `INPUT_MAX_ITEMS` or `INPUT_MAX_KEYS` are still parsed first: their
   limits belong to the fields of the type, which the bytes do not tell.
+
+## The body of a Cloud Run function is read by Leyyo only (2026-12-25, server-mono-gcp-1)
+
+The Functions Framework puts five parsers of `body-parser` before every function, each with a limit
+of 1024 MB on the decompressed body, so the limit of a route counted only after the whole body was
+in memory. `bodyParsers` already replaced them while the framework builds its server; for a function
+of Leyyo (`GoogleFunctionsProvider.handler()`, `register()`) they now read nothing, and `readBody`
+reads the request stream within the route's limits.
+
+- **Told by the function, not by the process.** One source may hold several functions, and each
+  deployment picks one: a function of the application needs `req.body`. So only the handlers Leyyo
+  made are marked (`bodyParsers.own`); any other function, also one that calls `invoke` itself,
+  keeps the framework's parsers and the reading of `rawBody`.
+
+## Whose controller it is (2026-12-25)
+
+The check of unsecured routes left out every class named `leyyo.*`. `classOrigin` now asks which
+file decorates the class: `@Controller` keeps the stack of its call (its text is made only when it
+is read, for an unsecured route named `leyyo.*`), and the nearest package.json above that file says
+whose it is (`namespaceTool.packageOf`, a name `@leyyo/...`). An overrider (`@Overrider`) has the
+name of the class it replaces and counts as that class.
+
+- **Not the guards** (`packageGuard`): `leyyo generate` registers one for the workspaces of the
+  application too, and a class of theirs named `leyyo.*` passed unchecked (server-t750).
+- **Without a known file, or in a bundle, the name decides**: every file is the bundle's there, and
+  the health and metrics routes that Leyyo ships must not be closed in production. A bundle is known
+  by `@leyyo/server` running from a file of another package, or by the guard of a Leyyo package in
+  the folder of the file. A class of such a name that Leyyo does not ship (`SHIPPED`) stays open and
+  is told once, `leyyo.server.route.origin` (server-t751). A new controller of a Leyyo package goes
+  into that list. A name of the list is never taken for the application's (server-t755): below another
+  package it stays open and is told, as two guards in one bundle can hide that it is one.
+- **Left by the name on purpose**: paths under `/leyyo/` (`reservedPath`) and maintenance. The
+  playbook's hook server serves `/leyyo/hooks` from controllers of its own with such a name.

@@ -82,7 +82,8 @@ const server = Bun.serve({ port: 7200, fetch: (request) => handler(request) });
   third argument of the handler, `{ waitUntil }`), it goes to the platform and the answer does
   not wait (server-t474). Without one the answer waits for it at most `settleMs` (`0` by default:
   a server that keeps running finishes it on its own; give a limit on a platform that freezes the
-  process after the answer, server-t475).
+  process after the answer, server-t475). **Behaviour change (2026-12-24):** it waits only for the
+  work this call deferred, no longer for all the deferred work of the process (server-t730).
 - **Streamed answers go out as they come** (`@EventStream`, a file a route streams): the body of
   the `Response` is a `ReadableStream` that reads the next chunk when the platform asks for it,
   so a slow client holds the handler's items back. A client that leaves cancels the body: the

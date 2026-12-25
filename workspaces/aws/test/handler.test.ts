@@ -121,4 +121,18 @@ describe('the Lambda handler', () => {
     dispatch.mockRestore();
     assert.deepEqual(peers, ['203.0.113.9', '198.51.100.7']);
   });
+
+  test('[server-t761] a header named like a property of every object keeps its own value; __proto__ never arrives', async () => {
+    const proto = AwsLambdaProvider.prototype as unknown as {
+      dispatch(request: HttpRequest): Promise<HttpReply>;
+    };
+    const dispatch = vi.spyOn(proto, 'dispatch');
+    const query = { queryStringParameters: { word: 'a' } };
+    const headers = JSON.parse('{"constructor":"x","__proto__":"y"}') as Record<string, string>;
+    await handler(rest({ ...query, headers }));
+    await handler(rest({ ...query, multiValueHeaders: { constructor: ['x', 'z'] } }));
+    const seen = dispatch.mock.calls.map(([request]) => Object.entries(request.headers));
+    dispatch.mockRestore();
+    testMatch.same(seen, [[['constructor', 'x']], [['constructor', 'x, z']]]);
+  });
 });

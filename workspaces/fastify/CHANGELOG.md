@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.40 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.39 (2026-12-23)
 
 the per-request cost cut (server-532), the 408 of slow headers answered in the application's context, the signed-link memory reason at first use (prd.12)

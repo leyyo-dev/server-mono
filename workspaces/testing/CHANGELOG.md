@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.30 (2026-12-24)
 
 A close no longer waits for a connection that never sent a byte (server-722; server-t723)

@@ -42,6 +42,7 @@ export {
 } from './server/router.ts';
 export { nodeRuntime, type NodeRuntime } from './server/node-runtime.ts';
 export {
+  abandonStream,
   bufferReply,
   byteStream,
   encodeStream,

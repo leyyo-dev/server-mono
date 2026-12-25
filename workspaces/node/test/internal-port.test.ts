@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { NoInput, Output, provider } from '@leyyo/core';
+import { lazyRecords, NoInput, Output, provider } from '@leyyo/core';
 import { Get } from '@leyyo/common-http';
 import { Controller, httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
@@ -62,5 +62,51 @@ describe('the internal port', () => {
     assert.equal(server.internalAddress, undefined);
     assert.equal(await statusOf(port, '/infra/live'), 200);
     assert.equal(await statusOf(port, '/orders/count'), 200);
+  });
+
+  test('[server-t739] a route run inside the process (a bulk call) never reaches an internal route the main port hides', async () => {
+    const server = NodeHttpProvider.create()
+      .http({ port: 0, internalPort: 0, host: '127.0.0.1' })
+      .attach();
+    httpServer.mount({ controllers: [ProbeController, OrderController] });
+    await server.listen();
+    const call = async (path: string): Promise<number> =>
+      (
+        await httpServer.dispatch({
+          method: 'GET',
+          path,
+          query: {},
+          headers: {},
+          body: undefined,
+          files: {},
+        })
+      ).status;
+    assert.equal(await call('/infra/live'), 404);
+    assert.equal(await call('/orders/count'), 200);
+  });
+
+  test('[server-t741] an internal controller of @Lazy() is served only on the internal port too', async () => {
+    const data = {
+      options: { path: '/ops', isInternal: true },
+      routes: [{ member: 'secrets', method: 'GET', path: '/ops/secrets', version: 1 }],
+    };
+    lazyRecords.register({
+      fqn: 'test.internal-port.OpsController',
+      kind: 'controller',
+      file: 'src/ops.controller.ts',
+      data,
+      hash: lazyRecords.hashOf('controller', data),
+      load: () => Promise.reject(new Error('never loaded on the main port')),
+    });
+    const server = NodeHttpProvider.create()
+      .http({ port: 0, internalPort: 0, host: '127.0.0.1' })
+      .attach();
+    httpServer.mount({ controllers: [OrderController] });
+    const { port } = await server.listen();
+    const internal = server.internalAddress;
+    assert.ok(internal !== undefined);
+    assert.equal(await statusOf(port, '/ops/secrets'), 404);
+    // Reached: the load of its file is what fails.
+    assert.equal(await statusOf(internal.port, '/ops/secrets'), 500);
   });
 });

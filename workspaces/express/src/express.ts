@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { BaseError, type ProviderFactory } from '@leyyo/core';
 import {
+  abandonStream,
   compareRoutePaths,
   errorReply,
   HttpServerSetup,
@@ -59,12 +60,19 @@ export class ExpressSetup extends HttpServerSetup<ExpressProvider, ExpressSetupO
 type RouteMethod = 'get' | 'head' | 'post' | 'put' | 'patch' | 'delete' | 'options';
 
 function write(res: Response, reply: HttpReply): void {
-  res.status(reply.status);
-  if (reply.statusText !== undefined) {
-    res.statusMessage = reply.statusText;
-  }
-  for (const [name, value] of Object.entries(reply.headers)) {
-    res.setHeader(name, value);
+  try {
+    res.status(reply.status);
+    if (reply.statusText !== undefined) {
+      res.statusMessage = reply.statusText;
+    }
+    for (const [name, value] of Object.entries(reply.headers)) {
+      res.setHeader(name, value);
+    }
+  } catch (e) {
+    if (reply.stream !== undefined) {
+      abandonStream(reply.stream);
+    }
+    throw e;
   }
   if (reply.stream !== undefined) {
     res.setHeader('Content-Type', reply.stream.contentType);

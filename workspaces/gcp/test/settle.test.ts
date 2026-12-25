@@ -50,4 +50,17 @@ describe('the work a Cloud Run function call defers', () => {
     assert.equal(backgroundWork.pending, 1);
     await backgroundWork.settle();
   });
+
+  test('[server-t729] never holds the answer of another call that deferred nothing', async () => {
+    const slow = fetch(`${origin}/fn/echo?word=defer-700`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(backgroundWork.pending, 1);
+    const startedAt = Date.now();
+    const quick = await fetch(`${origin}/fn/echo?word=hi`);
+    const tookMs = Date.now() - startedAt;
+    assert.equal(quick.status, 200);
+    assert.ok(tookMs < 150, `took ${String(tookMs)} ms`);
+    assert.equal((await slow).status, 200);
+    await backgroundWork.settle();
+  });
 });

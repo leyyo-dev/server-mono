@@ -1254,6 +1254,13 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
     return controller.signal;
   }
 
+  /**
+   * Whether the server hides a route from its main port (an internal route beside an internal
+   * port). A call run inside the process (`httpServer.dispatch`) never reaches such a route: it
+   * comes from a request of the main port. A server with one port leaves it out.
+   */
+  servesApart?(route: HttpProviderRoute): boolean;
+
   /** Starts listening; the routes are registered by then. */
   abstract listen(): Promise<HttpAddress>;
 

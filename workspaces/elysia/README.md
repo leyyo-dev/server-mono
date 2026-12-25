@@ -112,7 +112,8 @@ elysia.native
 - Elysia's hooks and routes added to `native` before the start run first; at `listen` Leyyo's
   route (`*`) is added after them and answered by Leyyo's router, as on `@leyyo/server-node`. The
   headers a hook set (`set.headers`) go with Leyyo's answer; an error it throws gets Leyyo's error
-  answer (server-t615). `onAfterHandle` comes too late for Leyyo's answers: Leyyo wrote them.
+  answer (server-t615). A body of Elysia's own route that breaks half way cuts its connection only;
+  it ended the process before (server-t743). `onAfterHandle` comes too late for Leyyo's answers: Leyyo wrote them.
 - The target is checked as it came, before Elysia sees it, and the peer is the socket's address.
   The body stays Leyyo's: Elysia's own routes get a request without it.
 

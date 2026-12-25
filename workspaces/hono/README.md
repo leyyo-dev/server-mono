@@ -115,7 +115,8 @@ hono.native.get('/orders-api/health', (c) => c.text('ok'));
   headers a middleware set before `next()` go with Leyyo's answer; an error it throws gets Leyyo's
   error answer (server-t614). Headers set after `next()` come too late: Leyyo wrote the answer.
 - The target is checked as it came, before Hono sees it (dot segments, `//`, backslashes are 400),
-  and the peer is the socket's address. The body stays Leyyo's: Hono's middleware and routes get a
+  and the peer is the socket's address. A body of Hono's own route that breaks half way (a proxied
+  upstream) cuts its connection only; it ended the process before (server-t742). The body stays Leyyo's: Hono's middleware and routes get a
   request without it.
 - Not `@hono/node-server`: it turns the request into a `Request` with its URL normalized, writes
   the answer itself and has no drain on close; eight tests of the shared suite failed on it

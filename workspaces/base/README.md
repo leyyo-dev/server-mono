@@ -236,8 +236,16 @@ without them), so a forgotten `@Authenticate` never ships an open route; a close
 with its developer error (500) (server-t262). In a stated development or test environment, and before the config
 is loaded, it is the warning only; `npm run dev` of `leyyo new` states `development`. `SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false` keeps such routes open in production and
 staging too, with the warning, for a service that is open on purpose and has not marked its routes
-yet. Leyyo's own controllers (an FQN under `leyyo.`: health, metrics, hooks) are not checked:
-their packages do not depend on `@leyyo/security`, and each decides how its endpoints are opened. `@Suppress(key, reason)` of
+yet. The controllers of Leyyo's packages (health, metrics, bulk) are not checked: their packages do
+not depend on `@leyyo/security`, and each decides how its endpoints are opened. **Behaviour change
+(2026-12-25):** such a controller is told by the package.json above the file that writes `@Controller` (a name
+`@leyyo/...`), no longer by its name alone: a controller of the application, or of a workspace of it,
+whose FQN starts with `leyyo.` is checked as any other, so it is closed in production without
+security or `@Public` (server-t738, server-t750). In an application bundled into one file, or where
+the file is not known, the name still decides, so the health and metrics routes stay open; a class of
+such a name that Leyyo does not ship is open there too and is told once with the warning
+`leyyo.server.route.origin` (server-t751). So is a class with the name of a controller Leyyo ships whose
+file is of another package: it may be a bundle that cannot be told (server-t755). Give your own classes an FQN of your own namespace. `@Suppress(key, reason)` of
 `@leyyo/core` on the controller or the handler, or `suppress` of `WarningSettings`, silences a
 warning and keeps its route open: `@Suppress('leyyo.server.route.body.unsent', 'the old mobile
 app sends a body with GET')`. A route added with `httpServer.addRoute` (a GraphQL endpoint) is
@@ -685,6 +693,7 @@ async export(input: ExportIdDto, ctx: HandlerContext): Promise<AsyncIterable<Uin
   is destroyed) and aborts `ctx.signal` with `StreamStoppedError`; a source waiting on its own I/O
   should take the signal.
 - A HEAD request, answered by the GET route, sends the head only; the chunks are never read (server-t402).
+- A header the platform refuses (a value outside Latin-1, such as a file name written into a header by hand) answers 500 and closes the stream: the call's signal aborts, so a handler that opened a file closes it on `ctx.signal` (server-t740). On the fetch platforms it is the standard error answer too, no longer an error of the platform.
 - The core passes the `Uint8Array` chunks of a route tagged `answers-result` (`@Download`) past the
   output pipeline; any other item of such a route takes it. An item that is neither bytes nor text
   ends the stream with `leyyo.http.byte-stream-item`, and the provider aborts the answer (the
@@ -1181,7 +1190,11 @@ application needs no config class of its own for it (server-t594, server-t595).
 Elysia on Node) open a second listener on that port for the internal routes,
 `@Controller({ isInternal: true })` (the probes and metrics of `@leyyo/app-infra`): those are served
 there only, below the same context path, and the main port answers 404 for them; the internal
-listener answers 404 for everything else (server-t616, server-t617). The Service of the pod then
+listener answers 404 for everything else (server-t616, server-t617). **Behaviour change
+(2026-12-25):** the main port also answers 404 for an internal controller of `@Lazy()`, which it
+served before (server-t741), and `httpServer.dispatch` (a bulk call, a call over a WebSocket)
+answers 404 for an internal route, which a client of the main port could reach through it before
+(server-t739). The Service of the pod then
 opens the main port alone, while the probes and Prometheus call the internal port of the pod, so
 `/infra` is never reached from outside whatever stands in front of the service. The internal
 listener closes after the main server drained, so the readiness probe answers 503 on it meanwhile.

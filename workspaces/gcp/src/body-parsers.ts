@@ -34,6 +34,12 @@ interface ServerModule {
  * Leyyo reads the body itself within its own limits, with the same answers as every other
  * provider: from `rawBody` when the parser kept the bytes, else from the request stream when the
  * parser did not read it; a body the parser read and lost is recorded (`isLost`).
+ *
+ * In front of a function of Leyyo (`own`) no parser reads at all: the framework takes a body of up
+ * to 1 GiB, decompressed, before the function runs, so a small gzip body would fill the memory
+ * whatever the limit of its route. Leyyo reads the stream itself, within the route's limits. Any
+ * other function of the same source (`functionsFramework.http`, a CloudEvent) keeps the bodies the
+ * framework reads for it.
  */
 export interface BodyParsers {
   /**
@@ -43,6 +49,9 @@ export interface BodyParsers {
    */
   install(): void;
 
+  /** Marks a function of Leyyo, which reads the request stream itself. */
+  own(handler: object): void;
+
   /** Whether the framework read the body of `req` and lost it (a broken compressed body). */
   isLost(req: object): boolean;
 }
@@ -51,6 +60,8 @@ class BodyParsersImpl implements BodyParsers {
   private _isInstalled = false;
   /** The requests whose body a parser read and could not keep. */
   private readonly _lost = new WeakSet<object>();
+  /** The functions of Leyyo (`own`). */
+  private readonly _own = new WeakSet();
 
   install(): void {
     if (this._isInstalled) {
@@ -74,21 +85,32 @@ class BodyParsersImpl implements BodyParsers {
         return;
       }
       server.getServer = (...args: unknown[]): unknown =>
-        this._withParsers(parsers as ParserModule, () => getServer(...args));
+        this._withParsers(parsers as ParserModule, this._isOwn(args[0]), () => getServer(...args));
     } catch (e) {
       log.warn('the Functions Framework could not be hooked; its answers stay', e);
     }
+  }
+
+  own(handler: object): void {
+    this._own.add(handler);
+  }
+
+  private _isOwn(handler: unknown): boolean {
+    return typeof handler === 'function' && this._own.has(handler);
   }
 
   isLost(req: object): boolean {
     return this._lost.has(req);
   }
 
-  /** Runs `build` with parsers that never fail, then puts the originals back. */
-  private _withParsers(parsers: ParserModule, build: () => unknown): unknown {
+  /**
+   * Runs `build` with parsers that never read (a function of Leyyo) or never fail (any other),
+   * then puts the originals back.
+   */
+  private _withParsers(parsers: ParserModule, isOwn: boolean, build: () => unknown): unknown {
     const originals = { ...parsers };
     for (const name of PARSERS) {
-      parsers[name] = (options) => this._tolerant(originals[name](options));
+      parsers[name] = (options) => (isOwn ? skipBody : this._tolerant(originals[name](options)));
     }
     try {
       return build();
@@ -109,6 +131,11 @@ class BodyParsersImpl implements BodyParsers {
     };
   }
 }
+
+/** Stands for a parser in front of a function of Leyyo: the body stays unread. */
+const skipBody: Middleware = (_req, _res, next) => {
+  next();
+};
 
 /** Whether a request stream was read to its end. */
 function isEnded(req: object): boolean {

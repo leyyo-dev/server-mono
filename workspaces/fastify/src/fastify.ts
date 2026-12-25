@@ -8,6 +8,7 @@ import Fastify, {
 } from 'fastify';
 import { BaseError, logger, type ProviderFactory } from '@leyyo/core';
 import {
+  abandonStream,
   BodyTooLargeError,
   errorReply,
   HttpServerSetup,
@@ -55,10 +56,7 @@ function write(reply: FastifyReply, answer: HttpReply): FastifyReply {
   }
   if (answer.stream !== undefined && reply.request.method === 'HEAD') {
     // A HEAD request answered by a GET route: the head alone, the stream never read.
-    answer.stream.stop?.();
-    void Promise.resolve(answer.stream.chunks[Symbol.asyncIterator]().return?.()).catch(
-      () => undefined,
-    );
+    abandonStream(answer.stream);
     // An empty stream, not `send()`: Fastify's HEAD route keeps the Content-Length of a stream
     // but writes `0` for no payload.
     return reply.type(answer.stream.contentType).send(Readable.from([]));

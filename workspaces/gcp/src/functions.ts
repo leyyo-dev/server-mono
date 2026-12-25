@@ -75,10 +75,10 @@ const CLOUD_TRACE = /^([\da-f]{32})\//;
  * GoogleFunctionsProvider.register(); // gcloud functions deploy ... --entry-point leyyo-http
  * ```
  *
- * The framework reads the body; Leyyo reads it again from its raw bytes, within its own limits. A
- * body the framework refuses (broken JSON, a top-level value, an unknown charset or encoding)
- * still reaches Leyyo (`bodyParsers`), so it is answered like on every other provider, never with
- * the framework's HTML error page.
+ * Leyyo reads the body itself from the request, within the route's limits; the framework's own
+ * parsers, which take up to 1 GiB decompressed, are left out for this function (`bodyParsers`).
+ * Behind a function of the application that calls `invoke` they still run, and Leyyo reads their
+ * raw bytes.
  * The first call starts the application (its cold start). Work a call defers (`asl.defer`) is
  * waited for before the answer is written (`settleMs`), as the function gets no CPU after it. A
  * Cloud Run service (a container) needs
@@ -102,10 +102,12 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
    */
   static handler(): (req: Request, res: Response) => Promise<void> {
     functionEntry.useAssets();
-    return async (req, res) => {
+    const handler = async (req: Request, res: Response): Promise<void> => {
       await startFunction();
       await provider.get(GoogleFunctionsProvider).invoke(req, res);
     };
+    bodyParsers.own(handler);
+    return handler;
   }
 
   /** Registers the HTTP function with the Functions Framework, under the deployment's target. */
@@ -182,30 +184,33 @@ export class GoogleFunctionsProvider extends HttpFunctionProvider {
     ) {
       headers[header.toLowerCase()] = traceId;
     }
+    const deferred = this.deferredWork();
     let reply: HttpReply;
     try {
       const bodySource = this._bodyOf(req);
       // Before `new URL`, which resolves dot segments and backslashes.
       requestTarget.check(req.originalUrl);
       const url = new URL(req.originalUrl, 'http://localhost');
-      reply = await this.dispatch({
-        method: req.method.toUpperCase(),
-        path: url.pathname,
-        query: parseQuery(url.search),
-        headers,
-        // Read once the route is known, within its limits (server-490).
-        bodySource,
-        // The framework's parser decompressed what it kept; the stream it left is as it came.
-        ...(req.rawBody === undefined ? {} : { isBodyDecoded: true }),
-        ...(req.ip === undefined ? {} : { ip: req.ip }),
-        ...this._peerOf(req, headers),
-        isTls: this._isTlsOf(req, headers),
-        faas: req.executionId === undefined ? {} : { invocationId: req.executionId },
-      });
+      reply = await deferred.run(() =>
+        this.dispatch({
+          method: req.method.toUpperCase(),
+          path: url.pathname,
+          query: parseQuery(url.search),
+          headers,
+          // Read once the route is known, within its limits (server-490).
+          bodySource,
+          // The framework's parser decompressed what it kept; the stream it left is as it came.
+          ...(req.rawBody === undefined ? {} : { isBodyDecoded: true }),
+          ...(req.ip === undefined ? {} : { ip: req.ip }),
+          ...this._peerOf(req, headers),
+          isTls: this._isTlsOf(req, headers),
+          faas: req.executionId === undefined ? {} : { invocationId: req.executionId },
+        }),
+      );
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
-    await this.settleDeferred(this.settleMs);
+    await deferred.settle(this.settleMs);
     try {
       this._write(res, reply);
     } catch (e) {

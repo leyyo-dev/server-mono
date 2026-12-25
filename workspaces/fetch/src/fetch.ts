@@ -1,5 +1,6 @@
 import { asl, BaseError, correlation, provider, type ProviderFactory } from '@leyyo/core';
 import {
+  abandonStream,
   ClientGoneError,
   errorReply,
   functionEntry,
@@ -107,18 +108,35 @@ export abstract class FetchServerProvider<N = undefined> extends HttpFunctionPro
       request.signal.removeEventListener('abort', onAbort);
     };
     request.signal.addEventListener('abort', onAbort, { once: true });
-    const reply =
-      waitUntil === undefined
-        ? await this._answer(request, env, gone.signal)
-        : await asl.run('http', () => this._answer(request, env, gone.signal), { waitUntil });
-    if (waitUntil === undefined) {
-      await this.settleDeferred(this._settleMs);
+    const answer = (): Promise<HttpReply> => this._answer(request, env, gone.signal);
+    let reply: HttpReply;
+    if (waitUntil !== undefined) {
+      reply = await asl.run('http', answer, { waitUntil });
+    } else if (this._settleMs > 0) {
+      const deferred = this.deferredWork();
+      reply = await deferred.run(answer);
+      await deferred.settle(this._settleMs);
+    } else {
+      reply = await answer();
     }
     if (reply.stream === undefined) {
       // A whole answer is written: a client that leaves now leaves nothing unfinished.
       onDone();
     }
-    return this._response(reply, { onGone: onAbort, onDone });
+    try {
+      return this._response(reply, { onGone: onAbort, onDone });
+    } catch (e) {
+      // A header `Headers` refuses (a handler's value outside Latin-1): the standard error answer.
+      onDone();
+      if (reply.stream !== undefined) {
+        abandonStream(reply.stream);
+      }
+      const origin = request.headers.get('origin') ?? undefined;
+      return this._response(this.finish(errorReply(BaseError.cast(e)), origin), {
+        onGone: onAbort,
+        onDone,
+      });
+    }
   }
 
   /**

@@ -42,4 +42,17 @@ describe('the fetch handler', () => {
     assert.equal(backgroundWork.pending, 1);
     await backgroundWork.settle();
   });
+
+  test('[server-t730] never holds the answer of another call that deferred nothing', async () => {
+    const slow = handler(request('defer-700'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(backgroundWork.pending, 1);
+    const startedAt = Date.now();
+    const quick = await handler(request('hi'));
+    const tookMs = Date.now() - startedAt;
+    assert.equal(quick.status, 200);
+    assert.ok(tookMs < 150, `took ${String(tookMs)} ms`);
+    assert.equal((await slow).status, 200);
+    await backgroundWork.settle();
+  });
 });

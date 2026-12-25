@@ -361,6 +361,17 @@ async function nextOrTick<T>(
 }
 
 /**
+ * Closes a stream that is not read: its items stop and its chunks close (a file, an upload's temp
+ * file). A provider calls it when the answer fails before the stream is handed on, e.g. for a
+ * header Node.js refuses to write; otherwise the file stays open.
+ */
+export function abandonStream(stream: HttpReplyStream): void {
+  stream.stop?.();
+  // Never awaited: the chunks close in their own time (a file being read).
+  void Promise.resolve(stream.chunks[Symbol.asyncIterator]().return?.()).catch(() => undefined);
+}
+
+/**
  * Writes a stream to a Node.js writable (a `ServerResponse`) as its items come; a failing NDJSON
  * stream aborts it, and a client that goes away stops the handler's stream (`return()`). A target
  * gone before the first chunk (the client left while the handler ran) is never written: the stream
@@ -373,9 +384,7 @@ async function nextOrTick<T>(
  */
 export function pipeStream(stream: HttpReplyStream, target: Writable): void {
   const abandon = (): void => {
-    stream.stop?.();
-    // Never awaited: the chunks close in their own time (a file being read).
-    void Promise.resolve(stream.chunks[Symbol.asyncIterator]().return?.()).catch(() => undefined);
+    abandonStream(stream);
   };
   if (target.destroyed || target.writableEnded) {
     abandon();
@@ -703,8 +712,7 @@ export function withoutStream(reply: HttpReply): HttpReply {
   if (stream === undefined) {
     return reply;
   }
-  stream.stop?.();
-  void Promise.resolve(stream.chunks[Symbol.asyncIterator]().return?.()).catch(() => undefined);
+  abandonStream(stream);
   return { ...rest, headers: { ...reply.headers, 'Content-Type': stream.contentType } };
 }
 

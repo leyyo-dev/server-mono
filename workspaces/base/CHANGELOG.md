@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.154 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.153 (2026-12-24)
 
 server: a form that fails once its files are read rejects the read, never the process; fields named after Object.prototype (server-t726, server-t727)

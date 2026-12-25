@@ -148,14 +148,17 @@ const isLambdaHttpEvent = (event: unknown): boolean =>
   event !== null &&
   (('version' in event && 'rawPath' in event) || ('httpMethod' in event && 'path' in event));
 
-/** Header names in lower case; several values of one header joined with `, `. */
+/**
+ * Header names in lower case; several values of one header joined with `, `. A map, so a header
+ * named `constructor` is one like any other; `__proto__` never arrives, as on every provider.
+ */
 function headersOf(event: AwsLambdaEvent): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out = new Map<string, string>();
   const add = (name: string, value: string | undefined): void => {
-    if (value !== undefined) {
-      const key = name.toLowerCase();
-      const known = out[key];
-      out[key] = known === undefined ? value : `${known}, ${value}`;
+    const key = name.toLowerCase();
+    if (value !== undefined && key !== '__proto__') {
+      const known = out.get(key);
+      out.set(key, known === undefined ? value : `${known}, ${value}`);
     }
   };
   if (isHttpEvent(event)) {
@@ -163,7 +166,7 @@ function headersOf(event: AwsLambdaEvent): Record<string, string> {
       add(name, value);
     });
     if (event.cookies !== undefined && event.cookies.length > 0) {
-      out['cookie'] = event.cookies.join('; ');
+      out.set('cookie', event.cookies.join('; '));
     }
   } else if (event.multiValueHeaders !== undefined && event.multiValueHeaders !== null) {
     Object.entries(event.multiValueHeaders).forEach(([name, values]) => {
@@ -176,7 +179,7 @@ function headersOf(event: AwsLambdaEvent): Record<string, string> {
       add(name, value);
     });
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /**
@@ -309,6 +312,7 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
     const raw = event.body ?? '';
     const bytes =
       event.isBase64Encoded === true ? Buffer.from(raw, 'base64') : Buffer.from(raw, 'utf8');
+    const deferred = this.deferredWork();
     let reply: HttpReply;
     try {
       const http = isHttpEvent(event) ? event.requestContext.http : undefined;
@@ -322,28 +326,30 @@ export class AwsLambdaProvider extends HttpFunctionProvider {
         (!isHttpEvent(event) && event.requestContext?.elb !== undefined
           ? platformPeer.lastForwarded(headers)
           : undefined);
-      reply = await this.dispatch({
-        method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase(),
-        path: isHttpEvent(event) ? event.rawPath : event.path,
-        query: queryOf(event),
-        headers,
-        // Read once the route is known, within its limits (server-490).
-        bodySource: new Uint8Array(bytes),
-        ...(ip === undefined ? {} : { ip }),
-        ...(peer === undefined ? {} : { peer }),
-        // API Gateway and function URLs take HTTPS only; an Application Load Balancer, which
-        // can listen on plain HTTP, writes the scheme it took to X-Forwarded-Proto itself.
-        isTls:
-          !isHttpEvent(event) && event.requestContext?.elb !== undefined
-            ? headers['x-forwarded-proto']?.split(',').at(-1)?.trim().toLowerCase() === 'https'
-            : true,
-        faas: requestId === undefined ? {} : { invocationId: requestId },
-      });
+      reply = await deferred.run(() =>
+        this.dispatch({
+          method: (http?.method ?? (event as AwsRestEvent).httpMethod).toUpperCase(),
+          path: isHttpEvent(event) ? event.rawPath : event.path,
+          query: queryOf(event),
+          headers,
+          // Read once the route is known, within its limits (server-490).
+          bodySource: new Uint8Array(bytes),
+          ...(ip === undefined ? {} : { ip }),
+          ...(peer === undefined ? {} : { peer }),
+          // API Gateway and function URLs take HTTPS only; an Application Load Balancer, which
+          // can listen on plain HTTP, writes the scheme it took to X-Forwarded-Proto itself.
+          isTls:
+            !isHttpEvent(event) && event.requestContext?.elb !== undefined
+              ? headers['x-forwarded-proto']?.split(',').at(-1)?.trim().toLowerCase() === 'https'
+              : true,
+          faas: requestId === undefined ? {} : { invocationId: requestId },
+        }),
+      );
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
     const remainingMs = context?.getRemainingTimeInMillis?.();
-    await this.settleDeferred(
+    await deferred.settle(
       remainingMs === undefined
         ? this.settleMs
         : Math.min(this.settleMs, remainingMs - ANSWER_RESERVE_MS),

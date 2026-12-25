@@ -9,6 +9,21 @@ import { defineEchoController } from '@leyyo/server/testing';
 
 let origin = '';
 
+/** A body that fails after its first chunk, as a proxied upstream lost half way. */
+const brokenBody = (): ReadableStream<Uint8Array> => {
+  let isStarted = false;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (isStarted) {
+        controller.error(new TypeError('the upstream went away'));
+        return;
+      }
+      isStarted = true;
+      controller.enqueue(new TextEncoder().encode('first'));
+    },
+  });
+};
+
 beforeAll(async () => {
   const hono = HonoNodeProvider.create()
     .http({ port: 0, host: '127.0.0.1', contextPath: 'app' })
@@ -21,6 +36,7 @@ beforeAll(async () => {
     await next();
   });
   hono.native.get('/app/health', (c) => c.text('ok'));
+  hono.native.get('/app/proxy', () => new Response(brokenBody()));
   httpServer.mount({ controllers: [defineEchoController()] });
   const address = await hono.listen();
   origin = `http://127.0.0.1:${String(address.port)}`;
@@ -52,5 +68,27 @@ describe("Hono's middleware on Node.js", () => {
     const missing = await fetch(`${origin}/app/nothing`);
     assert.equal(missing.status, 404);
     assert.equal(missing.headers.get('served-by'), 'hono');
+  });
+
+  test("[server-t742] a body of the framework's own route that breaks half way fails its request only, never the process", async () => {
+    const failures: unknown[] = [];
+    const note = (e: unknown): void => {
+      failures.push(e);
+    };
+    process.on('uncaughtException', note);
+    process.on('unhandledRejection', note);
+    try {
+      await assert.rejects(async () => {
+        const answer = await fetch(`${origin}/app/proxy`);
+        await answer.text();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(failures, []);
+      const after = await fetch(`${origin}/app/echo?word=hi`);
+      assert.equal(after.status, 200);
+    } finally {
+      process.off('uncaughtException', note);
+      process.off('unhandledRejection', note);
+    }
   });
 });

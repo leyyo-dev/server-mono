@@ -698,7 +698,12 @@ const SMALL_FILE = '0123456789';
 const SMALL_ETAG = '"small-1"';
 
 /** Whether the endless download was stopped after its client left, and whether HEAD read one. */
-const downloads = { isEndlessStopped: false, isSignalAborted: false, headReads: 0 };
+const downloads = {
+  isEndlessStopped: false,
+  isSignalAborted: false,
+  headReads: 0,
+  isNamedClosed: false,
+};
 
 /** The conditions of the range route. */
 class RangeQuery {
@@ -785,6 +790,20 @@ class SuiteDownloadController {
     } finally {
       downloads.isEndlessStopped = true;
     }
+  }
+
+  /** A stream beside a header no server can write, as a file name set by hand. */
+  @Get('/named')
+  @NoInput()
+  @Download({ fileName: 'named.bin' })
+  named(_input: undefined, ctx?: HandlerContext): AsyncIterable<Uint8Array> {
+    downloads.isNamedClosed = false;
+    ctx?.find(HTTP_RESPONSE)?.setHeader('File-Name', 'satış-ığşİ.csv');
+    // Aborted when the stream is closed before its end, so the handler can close its file.
+    ctx?.signal.addEventListener('abort', () => {
+      downloads.isNamedClosed = true;
+    });
+    return this._chunks();
   }
 
   /** Counts the reads of its bytes; a HEAD must read none. */
@@ -2170,6 +2189,22 @@ export function serverSuite(
           assert.equal(downloads.isSignalAborted, true);
         },
         { timeout: 2000, interval: 10 },
+      );
+    });
+
+    test(`[server-t740] a stream whose headers cannot be written is closed, not left open`, async () => {
+      if (send !== undefined && options.isStreamed !== true) {
+        // Buffering platforms read the stream before they see the headers.
+        return;
+      }
+      const res = await call('/downloads/named');
+      assert.equal(res.status, 500);
+      testMatch.like(await res.json(), { name: 'leyyo.core.InternalError' });
+      await vi.waitFor(
+        () => {
+          assert.equal(downloads.isNamedClosed, true);
+        },
+        { timeout: 1000, interval: 10 },
       );
     });
 

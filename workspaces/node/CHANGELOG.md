@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.44 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.43 (2026-12-24)
 
 server: a JSON body past the key limit of its route is refused before it is parsed (nvl-1018; server-t718 to t721)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.34 (2026-12-23)
 
 tests: the entry test of each function provider carries its id in its own file

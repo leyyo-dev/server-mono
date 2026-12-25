@@ -58,6 +58,7 @@ import {
   type HandlerContext,
 } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
+import { classOrigin } from './class-origin.ts';
 import { parseCookie, stringifySetCookie, type Cookies } from 'cookie';
 import {
   httpPrefer,
@@ -189,9 +190,16 @@ const controllerDef = builtin('leyyo.http.Controller', () =>
  * A class that serves HTTP routes: it extends its contract (`@HttpApi`) or gives its own base
  * path, `@Controller({ path: '/orders' })`. Controllers are injectable.
  */
-export const Controller = controllerDef.factory((options?: ControllerOptions) =>
-  controllerDef.decorate(options),
-);
+export const Controller = controllerDef.factory((options?: ControllerOptions) => {
+  const decorate = controllerDef.decorate(options);
+  const decorateFrom: typeof decorate = (value, context) => {
+    if (typeof value === 'function') {
+      classOrigin.record(value, decorateFrom);
+    }
+    decorate(value, context);
+  };
+  return decorateFrom;
+});
 
 /** The headers of a route's deprecation, or `undefined` when there are none. */
 function deprecationOf(
@@ -613,7 +621,8 @@ export interface HttpServer {
   listen(): Promise<void>;
   /**
    * Answers a request through the mounted routes without a network, with the same input
-   * pipeline, policies and answers as a request the provider takes; 404 when no route matches.
+   * pipeline, policies and answers as a request the provider takes; 404 when no route matches, and
+   * for an internal route of a server with an internal port.
    * The path is full, context path included; a path parameter that is not valid percent-encoding
    * answers 400. Used to run requests inside a request (bulk). A stream answer is read to its end
    * within the server's `requestTimeoutMs`, and within `limits.maxBytes` when given (past them
@@ -1106,6 +1115,7 @@ class HttpServerImpl implements HttpServer {
       this._addVersion(groups, server, version, {
         isCaseInsensitive,
         isEventStream: r.isEventStream === true,
+        isInternal: data.options?.isInternal === true,
       });
     }
   }
@@ -1384,7 +1394,7 @@ class HttpServerImpl implements HttpServer {
     } catch (e) {
       return Promise.resolve(errorReply(e));
     }
-    if (found === undefined) {
+    if (found === undefined || this._provider?.servesApart?.(found.route) === true) {
       return Promise.resolve(
         errorReply(new RouteNotFoundError({ method: request.method, path: request.path })),
       );
@@ -1592,7 +1602,7 @@ class HttpServerImpl implements HttpServer {
       const error = routeChecks.report(
         unsecured,
         target,
-        closed === undefined && routeChecks.shouldCloseUnsecured,
+        closed === undefined && unsecured.isAdvice !== true && routeChecks.shouldCloseUnsecured,
         this._reportPlace,
       );
       closed ??= error;

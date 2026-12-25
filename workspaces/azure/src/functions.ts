@@ -174,27 +174,30 @@ export class AzureFunctionsProvider extends HttpFunctionProvider {
     ) {
       headers[header.toLowerCase()] = invocationId;
     }
+    const deferred = this.deferredWork();
     let reply: HttpReply;
     try {
       // Azure hands over no socket; its front end appends the address it saw (with a port).
       const peer = platformPeer.lastForwarded(headers);
-      reply = await this.dispatch({
-        method: request.method.toUpperCase(),
-        path: `/${request.params[PATH_PARAM] ?? ''}`,
-        query: parseQuery(new URL(request.url).search),
-        headers,
-        // Read as a stream once the route is known, so the route's limits stop a large body as
-        // it comes, never after it was read (server-490).
-        bodySource: this._bodyOf(request),
-        ...(peer === undefined ? {} : { peer }),
-        // The address the front end was asked for, with its scheme.
-        isTls: new URL(request.url).protocol === 'https:',
-        faas: invocationId === undefined ? {} : { invocationId },
-      });
+      reply = await deferred.run(() =>
+        this.dispatch({
+          method: request.method.toUpperCase(),
+          path: `/${request.params[PATH_PARAM] ?? ''}`,
+          query: parseQuery(new URL(request.url).search),
+          headers,
+          // Read as a stream once the route is known, so the route's limits stop a large body as
+          // it comes, never after it was read (server-490).
+          bodySource: this._bodyOf(request),
+          ...(peer === undefined ? {} : { peer }),
+          // The address the front end was asked for, with its scheme.
+          isTls: new URL(request.url).protocol === 'https:',
+          faas: invocationId === undefined ? {} : { invocationId },
+        }),
+      );
     } catch (e) {
       reply = this.finish(errorReply(BaseError.cast(e)), headers['origin']);
     }
-    await this.settleDeferred(this.settleMs);
+    await deferred.settle(this.settleMs);
     return this._result(reply);
   }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-25)
+
+server: limits, streams and shutdown of the platforms; links to records and sql
+
 ## 2.0.34 (2026-12-23)
 
 the platform check runs for every server adapter; untrusted-proxy and unread-preset warnings; deploy files in the catalog (server-34)

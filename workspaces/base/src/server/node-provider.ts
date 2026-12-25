@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable, type Duplex } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { STATUS_CODES } from 'node:http';
 import type { Socket } from 'node:net';
@@ -25,7 +26,7 @@ import {
   replyPayload,
 } from './provider.ts';
 import { HttpRouter, parseQuery } from './router.ts';
-import { pipeStream } from './stream.ts';
+import { abandonStream, pipeStream } from './stream.ts';
 
 /** How often a warning of connections past `maxConnections` comes at most. */
 const DROP_WARN_EVERY_MS = 60_000;
@@ -498,11 +499,16 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    * internal port goes to the internal listener only, so the main port answers 404 for it.
    */
   override addRoute(route: HttpProviderRoute): void {
-    if (route.isInternal === true && this.internalPort !== undefined) {
+    if (this.servesApart(route)) {
       this._internalRouter.add(route);
       return;
     }
     super.addRoute(route);
+  }
+
+  /** An internal route on a server with an internal port. */
+  override servesApart(route: HttpProviderRoute): boolean {
+    return route.isInternal === true && this.internalPort !== undefined;
   }
 
   /**
@@ -946,7 +952,9 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       response.end();
       return;
     }
-    Readable.fromWeb(answer.body as NodeReadableStream<Uint8Array>).pipe(response);
+    // Awaited: a body that breaks (an upstream lost half way) fails this request only, never the
+    // process, and a client that leaves cancels the body.
+    await pipeline(Readable.fromWeb(answer.body as NodeReadableStream<Uint8Array>), response);
   }
 
   /**
@@ -965,10 +973,15 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
    */
   protected writeReply(response: ServerResponse, reply: HttpReply): void {
     if (reply.stream !== undefined) {
-      response.writeHead(reply.status, {
-        ...replyHeaders(reply),
-        'Content-Type': reply.stream.contentType,
-      });
+      try {
+        response.writeHead(reply.status, {
+          ...replyHeaders(reply),
+          'Content-Type': reply.stream.contentType,
+        });
+      } catch (e) {
+        abandonStream(reply.stream);
+        throw e;
+      }
       pipeStream(reply.stream, response);
       return;
     }

@@ -57,4 +57,17 @@ describe('the work a Lambda call defers', () => {
     assert.equal(backgroundWork.pending, 1);
     await backgroundWork.settle();
   });
+
+  test('[server-t731] never holds the answer of another call that deferred nothing', async () => {
+    const slow = handler(event('defer-700'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(backgroundWork.pending, 1);
+    const startedAt = Date.now();
+    const quick = await handler(event('hi'));
+    const tookMs = Date.now() - startedAt;
+    assert.equal(quick.statusCode, 200);
+    assert.ok(tookMs < 150, `took ${String(tookMs)} ms`);
+    assert.equal((await slow).statusCode, 200);
+    await backgroundWork.settle();
+  });
 });
