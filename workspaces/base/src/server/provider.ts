@@ -302,7 +302,8 @@ export interface HttpServerOptions {
   /**
    * The internal port (`SERVER_INTERNAL_PORT`): the servers on `node:http` serve the internal
    * routes (`@Controller({ isInternal: true })`, the probes and metrics of `@leyyo/app-infra`) on a
-   * second listener there, and no longer on `port`. Unset, the default: one port serves all. 0
+   * second listener there, and no longer on `port`; a platform with one entry point (a function, an
+   * edge, fetch) does not serve them at all then (404). Unset, the default: one port serves all. 0
    * picks a free port.
    */
   readonly internalPort?: number;

@@ -35,8 +35,9 @@ export class ServerConfig {
    * `SERVER_INTERNAL_PORT`: a second port for the internal routes (the probes and metrics of
    * `@leyyo/app-infra`, `@Controller({ isInternal: true })`), served there and no longer on the main
    * port, so the Service of the pod opens the main port only and the probes are never reached
-   * from outside. Unset, the default: one port serves everything. The servers on `node:http`
-   * only; `.http({ internalPort })` of the setup wins over it.
+   * from outside. Unset, the default: one port serves everything. A platform with one entry point
+   * (a function, an edge, fetch) answers 404 for them while it is set. `.http({ internalPort })` of
+   * the setup wins over it.
    */
   @Field('leyyo.core.Integer | undefined')
   @Port()

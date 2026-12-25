@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.158 (2026-12-25)
+
+a platform with one entry answers 404 for the internal routes while an internal port is set, and tells the developer once
+
 ## 2.0.157 (2026-12-25)
 
 only @Controller({ hasOwnSecurity }) leaves a controller out of the check of unsecured routes, no longer its name or its file

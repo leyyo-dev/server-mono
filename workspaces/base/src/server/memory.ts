@@ -52,6 +52,9 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
     super('memory', name, options.http);
   }
 
+  /** Tests reach the internal routes through the one entry, whatever port the config sets. */
+  protected override readonly shouldHideInternal: boolean = false;
+
   /** Tests stream from routes whose streams end; no warning. */
   protected override readonly shouldWarnOfBufferedStreams: boolean = false;
 

@@ -1,4 +1,12 @@
-import { BaseError, backgroundWork, developerWarnings, lifecycle, logger } from '@leyyo/core';
+import {
+  BaseError,
+  backgroundWork,
+  config,
+  developerWarnings,
+  lifecycle,
+  logger,
+} from '@leyyo/core';
+import { ServerConfig } from '../config/server.config.ts';
 import { type BodySource, readBody } from './body.ts';
 import { DeferredWork } from './deferred-work.ts';
 import { errorReply } from './errors.ts';
@@ -10,6 +18,7 @@ import {
   type HttpProviderRoute,
   type HttpReply,
   type HttpRequest,
+  type HttpServerOptions,
 } from './provider.ts';
 import { requestTarget } from './request-target.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
@@ -42,6 +51,55 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
   private readonly _router = new HttpRouter();
   /** Whether an invocation was answered; the platform runs one provider per process. */
   private _isWarm = false;
+  private readonly _internalPort: number | undefined;
+  private _isPortToldOf = false;
+
+  protected constructor(tech: string, name: string | undefined, options: HttpServerOptions = {}) {
+    super(tech, name, options);
+    this._internalPort = options.internalPort;
+  }
+
+  /**
+   * Registers a route; an internal one (`HttpProviderRoute.isInternal`) with an internal port set
+   * is left out: the platform has one entry, so the route would be reachable from outside although
+   * the setup asks to hide it. It answers 404, and the developer is told once
+   * (`leyyo.http.internal.port.unserved`).
+   */
+  override addRoute(route: HttpProviderRoute): void {
+    if (!this.servesApart(route)) {
+      super.addRoute(route);
+      return;
+    }
+    if (this._isPortToldOf) {
+      return;
+    }
+    this._isPortToldOf = true;
+    developerWarnings.warn(
+      'leyyo.http.internal.port.unserved',
+      `${this.tech} has no internal port, so the internal routes are not served (${route.method} ${route.path}, ...)`,
+      {
+        provider: this.tech,
+        path: route.path,
+        hint: 'An internal port (SERVER_INTERNAL_PORT, .http({ internalPort })) hides the internal routes, the probes and metrics, from the main port. This platform has one entry point, so they could only be served to everyone; they answer 404 instead.',
+        fix: 'Leave the internal port out where the application runs on this platform; the internal routes are then served on its one entry, so close them in front of it.',
+      },
+    );
+  }
+
+  /** An internal route with an internal port set: no entry of the platform serves it. */
+  override servesApart(route: HttpProviderRoute): boolean {
+    return route.isInternal === true && this.shouldHideInternal && this._hasInternalPort();
+  }
+
+  /** Whether an internal port hides the internal routes; not on the server of tests. */
+  protected readonly shouldHideInternal: boolean = true;
+
+  private _hasInternalPort(): boolean {
+    return (
+      this._internalPort !== undefined ||
+      (config.isLoaded && config.get(ServerConfig).internalPort !== undefined)
+    );
+  }
 
   /**
    * Registers a route with the framework, after `addRoute` checked it. An `@EventStream` route is

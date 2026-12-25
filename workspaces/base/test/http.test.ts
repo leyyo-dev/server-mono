@@ -1916,6 +1916,52 @@ class FakeFunctionProvider extends HttpFunctionProvider {
   }
 }
 
+@Controller({ path: '/infra', isInternal: true })
+class InternalProbeController {
+  @Get('/live')
+  @Output('string')
+  live(): string {
+    return 'up';
+  }
+}
+
+describe('an internal port on a platform with one entry', () => {
+  const statusOf = async (server: FakeFunctionProvider): Promise<number> =>
+    (
+      await server.dispatch({
+        method: 'GET',
+        path: '/infra/live',
+        query: {},
+        headers: {},
+        body: undefined,
+        files: {},
+      })
+    ).status;
+
+  test('[server-t768] the internal routes are hidden, never served on the one entry, and the developer is told once', async () => {
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+    });
+    const server = FakeFunctionProvider.create().http({ internalPort: 9_000 }).attach();
+    httpServer.mount({ controllers: [InternalProbeController] });
+    assert.equal(await statusOf(server), 404);
+    const keys = warned.mock.calls.map((c) => c[0]);
+    assert.equal(keys.filter((k) => k === 'leyyo.http.internal.port.unserved').length, 1);
+  });
+
+  test('[server-t769] without an internal port they are served there, and the server of tests serves them always', async () => {
+    const server = FakeFunctionProvider.create().attach();
+    httpServer.mount({ controllers: [InternalProbeController] });
+    assert.equal(await statusOf(server), 200);
+    httpServer.$testReset();
+    provider.$testClear('http-server');
+    const memory = MemoryHttpProvider.create().http({ internalPort: 9_000 }).attach();
+    httpServer.mount({ controllers: [InternalProbeController] });
+    assert.equal((await memory.inject({ method: 'GET', path: '/infra/live' })).status, 200);
+  });
+});
+
 describe('event streams', () => {
   test('[server-t205] an event stream route that does not return an async iterable is a developer error', async () => {
     const memory = MemoryHttpProvider.create().attach();

@@ -1212,7 +1212,11 @@ answers 404 for an internal route, which a client of the main port could reach t
 opens the main port alone, while the probes and Prometheus call the internal port of the pod, so
 `/infra` is never reached from outside whatever stands in front of the service. The internal
 listener closes after the main server drained, so the readiness probe answers 503 on it meanwhile.
-On the function and edge platforms there is one entry point and the option does nothing.
+The function, edge and fetch platforms (Bun, Deno, Hono and Elysia on fetch too) have one entry point:
+with an internal port set they answer 404 for the internal routes and tell the developer once,
+`leyyo.http.internal.port.unserved` (server-t768). **Behaviour change (2026-12-25):** before, the option
+did nothing there and the probes and metrics it should hide were served to everyone. A platform that
+calls the probes itself (Cloud Run) needs the option left out.
 
 While the server listens it watches the event loop: when one synchronous piece of work held the
 process `SERVER_LOOP_HOLD_WARN_MS` (1 second by default; `0` turns the watch off) or longer, a
