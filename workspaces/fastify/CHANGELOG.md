@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.41 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 2.0.40 (2026-12-25)
 
 server: limits, streams and shutdown of the platforms; links to records and sql
