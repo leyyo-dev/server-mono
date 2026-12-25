@@ -572,6 +572,17 @@ The drain hook of the application gives `close` its time limit; the drain ends a
 most a second) before that limit, also when `drainTimeoutMs` is longer, so the hook never fails
 because the drain used all its time (server-t373).
 
+The abort signal of a call (`ctx.signal`, `HttpRequest.signal`, `callSignal.signal`, which an outgoing
+call takes by itself) tells that the client left (`ClientGoneError`) or that the caller's deadline
+passed, never that the server stops: the handler still running when the drain time ends loses its
+connection, but its outgoing calls go on, so a deploy cuts no payment in flight (server-t762); the
+same for a call on the internal port (server-t764). A client that leaves while the server drains
+still aborts it (server-t763). Every provider on `node:http` does so (node, express, fastify, koa,
+hono and elysia on Node.js). On Bun, Deno and Cloudflare Workers the signal is the runtime's own,
+which does not say who closed the connection: a forced stop there (`server.stop(true)`) may abort it
+as a client that leaves does. **Behaviour change (2026-12-25):** before, the forced close aborted it
+with `ClientGoneError`.
+
 A streamed answer (server-sent events, NDJSON, a multipart answer such as GraphQL's `@defer`, a
 static file, gRPC-Web) is written as the client takes it: the producer is asked for the next
 item only when the socket has room, so nothing is buffered without end. A client that stops

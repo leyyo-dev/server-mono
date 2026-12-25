@@ -1,8 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, test } from 'vitest';
-import { lazyRecords, NoInput, Output, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import { lazyRecords, NoInput, Output, provider, type HandlerContext } from '@leyyo/core';
 import { Get } from '@leyyo/common-http';
-import { Controller, httpServer } from '@leyyo/server';
+import { Controller, HTTP_REQUEST, httpServer } from '@leyyo/server';
 import { NodeHttpProvider } from '@leyyo/server-node';
 
 @Controller({ path: '/infra', isInternal: true })
@@ -12,6 +13,21 @@ class ProbeController {
   @Output('leyyo.core.PlainText')
   live(): string {
     return 'UP';
+  }
+}
+
+/** The signal of the last slow internal call. */
+const slow: { signal?: AbortSignal | undefined } = {};
+
+@Controller({ path: '/jobs', isInternal: true })
+class SlowController {
+  @Get('/slow')
+  @NoInput()
+  @Output('leyyo.core.PlainText')
+  async slow(_input: undefined, ctx: HandlerContext): Promise<string> {
+    slow.signal = ctx.get(HTTP_REQUEST).signal;
+    await testTool.settle(500);
+    return 'done';
   }
 }
 
@@ -62,6 +78,20 @@ describe('the internal port', () => {
     assert.equal(server.internalAddress, undefined);
     assert.equal(await statusOf(port, '/infra/live'), 200);
     assert.equal(await statusOf(port, '/orders/count'), 200);
+  });
+
+  test('[server-t764] the close of the internal port, which waits for no call, leaves the signal of a running one alone', async () => {
+    const server = NodeHttpProvider.create()
+      .http({ port: 0, internalPort: 0, host: '127.0.0.1' })
+      .attach();
+    httpServer.mount({ controllers: [SlowController] });
+    await server.listen();
+    const asked = statusOf(server.internalAddress?.port ?? 0, '/jobs/slow').catch(() => 'cut');
+    assert.equal(await testTool.until(() => slow.signal !== undefined), true);
+    await server.close();
+    assert.equal(await asked, 'cut');
+    await testTool.settle(20);
+    assert.equal(slow.signal?.aborted, false);
   });
 
   test('[server-t739] a route run inside the process (a bulk call) never reaches an internal route the main port hides', async () => {

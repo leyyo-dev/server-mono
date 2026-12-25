@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11 (2026-12-25)
+
+server: a forced close at the end of the drain no longer ends the outgoing calls of the running requests
+
 ## 0.1.10 (2026-12-25)
 
 server: limits, streams and shutdown of the platforms; links to records and sql

@@ -541,6 +541,8 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
   private readonly _security: SecurityHeaders | undefined;
   /** The streams being written, stopped when `close` runs out of time. */
   private readonly _streams = new Set<HttpReplyStream>();
+  /** The answers whose client is watched: a close of their connection aborts the call's signal. */
+  private readonly _watchedClients = new Set<ServerResponse>();
   /** Every route added, for the methods a path has (`unmatchedReply`), whatever the framework. */
   private readonly _paths = new HttpRouter();
 
@@ -1242,16 +1244,27 @@ export abstract class HttpServerProvider<N = unknown> extends Provider<N> {
 
   /**
    * The abort signal of a request (`HttpRequest.signal`): aborted with a `ClientGoneError` when
-   * the connection closes before `res` finished, never after a written answer.
+   * the client closes the connection before `res` finished, never after a written answer and never
+   * when the server closes it (`releaseSignals`).
    */
   protected signalOf(res: ServerResponse): AbortSignal {
     const controller = new AbortController();
+    this._watchedClients.add(res);
     res.once('close', () => {
-      if (!res.writableFinished) {
+      if (this._watchedClients.delete(res) && !res.writableFinished) {
         controller.abort(new ClientGoneError());
       }
     });
     return controller.signal;
+  }
+
+  /**
+   * Called right before the server closes the connections itself (the end of the drain time): the
+   * signals of the running calls no longer abort, so the outgoing calls of their handlers are not
+   * cut by a deploy; the client did not leave.
+   */
+  protected releaseSignals(): void {
+    this._watchedClients.clear();
   }
 
   /**

@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, onTestFinished, test, vi } f
 import { strict as assert } from 'node:assert';
 import {
   asl,
+  callSignal,
   BaseError,
   CALL_REQUEST,
   ConflictError,
@@ -491,11 +492,17 @@ class SuiteLateController extends SuiteLateApi {
 }
 
 /** How long a slow answer takes (`SuiteSlowController`), changed by each drain test. */
-const slow = { delayMs: 0, title: 'slow' };
+const slow: { delayMs: number; title: string; signals: (AbortSignal | undefined)[] } = {
+  delayMs: 0,
+  title: 'slow',
+  // Of the last slow call: the request's, `ctx.signal` and the one an outgoing call takes.
+  signals: [],
+};
 
 @Controller()
 class SuiteSlowController extends SuiteSlowApi {
-  override async slow(input: OrderIdDto): Promise<OrderDto> {
+  override async slow(input: OrderIdDto, ctx?: HandlerContext): Promise<OrderDto> {
+    slow.signals = [ctx?.find(HTTP_REQUEST)?.signal, ctx?.signal, callSignal.signal];
     await testTool.settle(slow.delayMs);
     return Object.assign(new OrderDto(), { id: input.orderId, title: slow.title });
   }
@@ -3166,6 +3173,40 @@ export function serverSuite(
       assert.ok(closedAfterMs >= 800, String(closedAfterMs));
       // The request was cut: its connection closed without an answer.
       assert.ok((await answering) instanceof Error);
+    });
+
+    test(`[server-t762] the forced close at the end of the drain time leaves the signal of a running call alone, so its outgoing calls are not cut`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      slow.delayMs = 1_500;
+      const answering = keepAliveGet(`${drained}/orders/7/slow`).catch((e: unknown) => e);
+      await testTool.settle(50);
+      await httpServer.close({ timeoutMs: 400 });
+      assert.ok((await answering) instanceof Error);
+      await testTool.settle(50);
+      assert.equal(slow.signals.length, 3);
+      assert.deepEqual(
+        slow.signals.map((s) => s?.aborted),
+        [false, false, false],
+      );
+    });
+
+    test(`[server-t763] a client that leaves while the server drains still aborts the signal of its call`, async () => {
+      if (send !== undefined) {
+        return;
+      }
+      slow.delayMs = 1_000;
+      const abort = new AbortController();
+      const asked = fetch(`${drained}/orders/7/slow`, { signal: abort.signal });
+      await testTool.settle(50);
+      const closing = httpServer.close();
+      abort.abort();
+      await assert.rejects(asked);
+      await closing;
+      await testTool.settle(50);
+      assert.equal(slow.signals.length, 3);
+      assert.ok(slow.signals.every((s) => s?.reason instanceof ClientGoneError));
     });
   });
 

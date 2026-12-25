@@ -549,6 +549,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
         resolve();
       });
     });
+    this.releaseSignals();
     server.closeAllConnections();
     await closing;
   }
@@ -1079,6 +1080,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       clearTimeout(timer);
     }
     this.stopStreams();
+    this.releaseSignals();
     closeAll();
     for (const socket of this._upgraded) {
       socket.destroy();
