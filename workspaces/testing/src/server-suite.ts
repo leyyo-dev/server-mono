@@ -908,6 +908,13 @@ class CountedFilesDto {
   files!: unknown;
 }
 
+/** A form whose field takes a list of files, up to the form's limit. */
+class ManyFilesDto {
+  @Upload()
+  @Field('leyyo.http.HttpFile[]')
+  files!: HttpFile[];
+}
+
 /** What a file of an upload route looks like to its handler. */
 async function seenFile(file: UploadedFile): Promise<Record<string, unknown>> {
   let streamed = '';
@@ -957,6 +964,13 @@ class SuiteUploadController {
   @Output('unknown')
   limited(input: LimitedFileDto): Record<string, unknown> {
     return { size: input.file.size };
+  }
+
+  @Post('/many')
+  @Input(ManyFilesDto)
+  @Output('unknown')
+  many(input: ManyFilesDto): Record<string, unknown> {
+    return { count: input.files.length };
   }
 
   @Post('/counted')
@@ -1815,6 +1829,22 @@ export function serverSuite(
       const seen = (await res.json()) as { small: string | null; large: string | null };
       assert.equal(seen.small, null);
       assert.equal(path.dirname(seen.large ?? ''), uploads);
+      await vi.waitFor(() => {
+        testMatch.same(leftUploads(), []);
+      });
+    });
+
+    test(`[server-t772] a second file in a field of one file stops the read with 413 and leaves no temp file`, async () => {
+      // nvl-1052: as Multer's maxCount of 1; the DTO refused it with 422 after it was read whole.
+      const res = await postForm('/uploads/temp', [
+        ['file', 'first'],
+        ['file', 'second'],
+      ]);
+      assert.equal(res.status, 413);
+      testMatch.like(await res.json(), {
+        name: 'leyyo.http.UploadCountError',
+        params: { field: 'file', maxCount: 1 },
+      });
       await vi.waitFor(() => {
         testMatch.same(leftUploads(), []);
       });
@@ -2766,10 +2796,11 @@ export function serverSuite(
     test(`[server-t113] a multipart form with more files than the limit answers 413`, async () => {
       // The files limit (100) comes far below the parts limit (1000), which only fields reach.
       const form = new FormData();
+      // A field of one file takes one (nvl-1052), so a list field reaches the form's limit.
       for (let index = 0; index < 1001; index++) {
-        form.append('small', new Blob([]), 'e.bin');
+        form.append('files', new Blob([]), 'e.bin');
       }
-      const many = await call('/uploads/spill', { method: 'POST', body: form });
+      const many = await call('/uploads/many', { method: 'POST', body: form });
       assert.equal(many.status, 413);
       testMatch.like(await many.json(), {
         name: 'leyyo.http.TooManyFilesError',

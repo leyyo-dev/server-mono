@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-testing",
-  "version": "2.0.33",
+  "version": "2.0.34",
   "description": "The shared tests of the server packages of the Leyyo platform, on Vitest (guardSuite, inputSuite, serverSuite, signedLinkStoreSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -57,14 +57,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/common-http": "^2.0.83",
+    "@leyyo/common-http": "^2.0.97",
     "@leyyo/core": "^2.0.260",
     "@leyyo/platform": "^0.1.0",
     "@leyyo/server": "^2.0.132",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/common-http": "^2.0.83",
+    "@leyyo/common-http": "^2.0.97",
     "@leyyo/core": "^2.0.260",
     "@leyyo/platform": "*",
     "@leyyo/server": "*"

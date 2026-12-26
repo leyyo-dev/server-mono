@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.163 (2026-12-26)
+
+server: a second file in a field of one file is a 413 (server-t772); server-t113 on a list field (nvl-1052)
+
 ## 2.0.162 (2026-12-26)
 
 server: an SSE answer writes its head at once, with an ': open' comment (nvl-1060)
