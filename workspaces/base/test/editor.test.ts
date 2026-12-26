@@ -510,7 +510,7 @@ describe('the path parameters of a route against its input', () => {
     ]);
   });
 
-  test('[server-t777] matching routes, a path that is no literal, an input that is no class and a test file are left alone', () => {
+  test('[server-t777] matching routes, a path that is no literal, an input that is no class and a test file are left alone; the base path of @Controller({ path }) counts', () => {
     const project = projectOf({
       'src/fine.api.ts': [
         "import { Field, Input, toNode } from '@leyyo/core';",
@@ -548,7 +548,37 @@ describe('the path parameters of a route against its input', () => {
         '',
       ].join('\n'),
       'src/reservations.api.test.ts': RESERVATIONS,
+      'src/own.controller.ts': [
+        "import { Field } from '@leyyo/core';",
+        "import { Path, Post } from '@leyyo/common-http';",
+        "import { Controller } from '@leyyo/server';",
+        '',
+        'export class ShopRef {',
+        "  @Path() @Field('leyyo.core.PlainText') shop!: string;",
+        '}',
+        '',
+        "@Controller({ path: '/shops/:shopId' })",
+        'export class ShopsController {',
+        "  @Post('/visits')",
+        '  visit(input: ShopRef): Promise<void> {',
+        '    return Promise.resolve(void input);',
+        '  }',
+        '}',
+        '',
+        '@Controller({ path: () => process.env.SHOPS ?? "" })',
+        'export class LaterController {',
+        "  @Post('/visits')",
+        '  visit(input: ShopRef): Promise<void> {',
+        '    return Promise.resolve(void input);',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
     });
+    // The base path of a controller without a contract counts; one that is not a literal is left.
+    assert.deepEqual(findingsOf(editor, project.context('src/own.controller.ts')), [
+      'leyyo.http.path-param: ShopsController.visit reads the path parameter shop, but POST /shops/:shopId/visits has no :shop (it has :shopId): the start closes the route and it answers 500',
+    ]);
     assert.deepEqual(findingsOf(editor, project.context('src/fine.api.ts')), []);
     assert.deepEqual(findingsOf(editor, project.context('src/reservations.api.test.ts')), []);
   });

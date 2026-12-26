@@ -123,11 +123,14 @@ class EditorImpl implements EditorEntry {
     }
     const routeNames = this._importsOf(ts, sourceFile, CONTRACT_MODULE);
     const coreNames = this._importsOf(ts, sourceFile, CORE_MODULE);
+    const serverNames = this._importsOf(ts, sourceFile, SERVER_MODULE);
     const checker = program.getTypeChecker();
     const found: EditorDiagnostic[] = [];
     const visit = (node: ts.Node): void => {
-      if (ts.isClassDeclaration(node)) {
-        const basePath = this._basePathOf(ts, node) ?? '';
+      const basePath = ts.isClassDeclaration(node)
+        ? (this._basePathOf(ts, node) ?? this._controllerPathOf(ts, node, serverNames))
+        : undefined;
+      if (ts.isClassDeclaration(node) && basePath !== undefined) {
         const owner = node.name?.text ?? 'class';
         for (const member of node.members) {
           const decorators = ts.isMethodDeclaration(member)
@@ -182,6 +185,33 @@ class EditorImpl implements EditorEntry {
     };
     visit(sourceFile);
     return found;
+  }
+
+  /**
+   * The base path of a controller without a contract, `@Controller({ path: '/bikes' })`: `''`
+   * without the option, `undefined` when it is not a literal (a function of the config may hold
+   * parameters the editor cannot see).
+   */
+  private _controllerPathOf(
+    ts: TypeScript,
+    node: ts.ClassDeclaration,
+    serverNames: ModuleImports,
+  ): string | undefined {
+    const decorator = this._decorated(ts, node, serverNames, (n) => n === 'Controller');
+    const call = decorator?.expression;
+    const [options] = call !== undefined && ts.isCallExpression(call) ? call.arguments : [];
+    if (options === undefined || !ts.isObjectLiteralExpression(options)) {
+      return '';
+    }
+    const path = options.properties.find(
+      (p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === 'path',
+    );
+    if (path === undefined) {
+      return '';
+    }
+    return ts.isPropertyAssignment(path) && ts.isStringLiteralLike(path.initializer)
+      ? path.initializer.text
+      : undefined;
   }
 
   /**

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.166 (2026-12-26)
+
+server: the path-param check of the editor reads the base path of @Controller({ path }) (nvl-1039)
+
 ## 2.0.165 (2026-12-26)
 
 server: the editor underlines a route whose path and @Path() fields disagree (nvl-1039, server-t775 to t777)
