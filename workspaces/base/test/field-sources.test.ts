@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, test } from 'vitest';
 import type { DeveloperError } from '@leyyo/core';
-import { Field } from '@leyyo/core';
+import { Field, registry } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Body, contract, Get, Query, routesOf } from '@leyyo/common-http';
 
@@ -19,6 +19,8 @@ describe('field sources', () => {
         @Field('leyyo.core.PlainText')
         x!: string;
       }
+      // Held at the import, thrown by the start's check (nvl-1016).
+      registry.check();
       return routesOf(Both);
     };
     assert.equal(thrown(twoSources).code, 'leyyo.core.decorator.conflict');
