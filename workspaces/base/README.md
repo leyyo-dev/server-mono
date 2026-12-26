@@ -844,7 +844,11 @@ read as strictly as over the network: `{ priceCents: '100' }` is refused in the 
 `/leyyo/hooks/...`). It is the path below the context path: with `contextPath: 'orders-api'`,
 `/orders-api/leyyo/...` is Leyyo's, while `/leyyoish` and `/api/leyyo` (without that context path)
 are the application's. The start fails with `DeveloperError` `leyyo.http.reserved-path` for a
-route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`. A route added
+route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`, or the
+controller, of any namespace, extends the contract of Leyyo that declares the route
+(`@Controller() class TextController extends TextReadApi` of `@leyyo/i18n`; server-t771). A route it adds itself
+there stays refused, and so does a `@Lazy()` controller. The prefix tells whose operation it is, not whose class
+serves it: the maintenance commands treat such a route as the application's. A route added
 with `httpServer.addRoute`, or handed to the provider directly (`addRoute`, `addUpgrade`), is
 checked the same way by its `owner`, the class that serves it; without one it is never Leyyo's (server-t190).
 

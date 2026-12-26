@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.160 (2026-12-26)
+
+A controller of any namespace serves the routes of a contract of Leyyo it extends under /leyyo/
+
 ## 2.0.159 (2026-12-26)
 
 inject() sends an object body as application/json, read as strictly as over the network (test-186)

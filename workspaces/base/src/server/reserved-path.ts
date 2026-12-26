@@ -1,5 +1,5 @@
 import { type AnyClass, getFqn, setupError } from '@leyyo/core';
-import type { HttpMethod } from '@leyyo/common-http';
+import { type HttpMethod, routesOf } from '@leyyo/common-http';
 
 /** Leyyo's own prefix below the context path: every endpoint Leyyo defines is under it. */
 const RESERVED_PREFIX = '/leyyo';
@@ -21,8 +21,9 @@ export interface ReservedPath {
    * @param route.method - The HTTP method.
    * @param route.path - The full path, context path included.
    * @param target - What added it (a controller's member, `httpServer.addRoute`), for the error.
-   * @param owner - The class that serves it; one whose FQN starts with `leyyo.` is Leyyo's own.
-   * Without a class it is never Leyyo's.
+   * @param owner - The class that serves it. One whose FQN starts with `leyyo.` is Leyyo's own; a
+   * class of any other namespace serves only the routes of a contract of Leyyo it extends
+   * (`class TextController extends TextReadApi`). Without a class it is never Leyyo's.
    * @throws {DeveloperError} `leyyo.http.reserved-path`.
    */
   check(
@@ -54,7 +55,7 @@ class ReservedPathImpl implements ReservedPath {
     // The FQN is read only for a reserved path: reading a missing one fixes it as missing.
     if (
       !this.isReserved(below) ||
-      (owner !== undefined && getFqn(owner)?.startsWith('leyyo.') === true)
+      (owner !== undefined && (this._isLeyyo(owner) || this._isOfContract(below, route, owner)))
     ) {
       return;
     }
@@ -66,10 +67,38 @@ class ReservedPathImpl implements ReservedPath {
         path: route.path,
         ...(route.method === undefined ? {} : { method: route.method }),
         target,
-        hint: `Paths under ${RESERVED_PREFIX}/ belong to the endpoints of Leyyo (health, metrics, ...); a route of the application there could hide one of them.`,
-        fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics').`,
+        hint: `Paths under ${RESERVED_PREFIX}/ belong to the endpoints of Leyyo (health, metrics, ...); a route of the application there could hide one of them. A class of the application serves only the routes of a contract of Leyyo it extends, and never from a @Lazy() controller, whose class is not known at start.`,
+        fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics'). To serve a contract of Leyyo, extend it without @Lazy(): @Controller() class TextController extends TextReadApi.`,
       },
     );
+  }
+
+  /** Whether a class is Leyyo's own. */
+  private _isLeyyo(cls: AnyClass): boolean {
+    return getFqn(cls)?.startsWith('leyyo.') === true;
+  }
+
+  /**
+   * Whether the route is one a contract of Leyyo declares, served by a class that extends it: a
+   * route the class adds, or a path it changes, is not.
+   */
+  private _isOfContract(
+    below: string,
+    route: { readonly method?: HttpMethod },
+    owner: AnyClass,
+  ): boolean {
+    let contract = Object.getPrototypeOf(owner) as unknown;
+    while (typeof contract === 'function' && contract !== Function.prototype) {
+      const cls = contract as AnyClass;
+      if (
+        this._isLeyyo(cls) &&
+        routesOf(cls).some((r) => r.method === route.method && r.path === below)
+      ) {
+        return true;
+      }
+      contract = Object.getPrototypeOf(cls) as unknown;
+    }
+    return false;
   }
 }
 

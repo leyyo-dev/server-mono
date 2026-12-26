@@ -572,7 +572,7 @@ export interface HttpServer {
    * provider. The lifecycle does it when the application gets ready, with the container of the
    * application, so an application with its own `classes` mounts only its own. A route
    * whose path below the context path is under `/leyyo/` is refused unless its controller is
-   * Leyyo's (its FQN starts with `leyyo.`).
+   * Leyyo's (its FQN starts with `leyyo.`) or the route is of a contract of Leyyo it extends.
    *
    * Routes are matched by specificity on every provider (`compareRoutePaths`). The checks of
    * `routeChecks` run once per route and never stop the start: a second route of a method, shape
@@ -1046,7 +1046,7 @@ class HttpServerImpl implements HttpServer {
           },
         );
       }
-      // The class is not known before it loads, so a lazy controller is never Leyyo's own.
+      // The class is not known before it loads, so neither is a contract of Leyyo it extends.
       reservedPath.check(r.path, { method: r.method, path: fullPath }, where);
       // A record edited by hand: its limit is checked as an added route's (server-633).
       routeBodyLimit.check({ method: r.method, path: fullPath, bodyLimitBytes: r.bodyLimitBytes });

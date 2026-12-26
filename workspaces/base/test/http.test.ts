@@ -1337,6 +1337,60 @@ describe('reserved path', () => {
     );
   });
 
+  test('[server-t771] a controller of any namespace serves the routes of a contract of Leyyo it extends; a route it adds under /leyyo/ and a contract of the application are refused', async () => {
+    @Fqn('leyyo.server.test.TextsApi')
+    @HttpApi('/leyyo/texts')
+    class TextsApi {
+      @Get('/:name')
+      @Output('string')
+      one(): string {
+        return 'contract';
+      }
+    }
+    @Fqn('velo.texts.TextController')
+    @Controller()
+    class TextController extends TextsApi {
+      override one(): string {
+        return 'velo';
+      }
+    }
+    @Fqn('velo.texts.WideController')
+    @Controller()
+    class WideController extends TextsApi {
+      @Get('/:name/history')
+      @Output('string')
+      history(): string {
+        return 'own';
+      }
+    }
+    @Fqn('velo.texts.OwnApi')
+    @HttpApi('/leyyo/own')
+    class OwnApi {
+      @Get()
+      @Output('string')
+      one(): string {
+        return 'own';
+      }
+    }
+    @Fqn('velo.texts.OwnController')
+    @Controller()
+    class OwnController extends OwnApi {}
+
+    const memory = MemoryHttpProvider.create().http({ contextPath: 'texts-api' }).attach();
+    httpServer.mount({ controllers: [TextController] });
+    const reply = await memory.inject({ method: 'GET', path: '/texts-api/leyyo/texts/a' });
+    assert.equal(reply.body, 'velo');
+    for (const [refused, target] of [
+      [WideController, 'WideController.history'],
+      [OwnController, 'OwnController.one'],
+    ] as const) {
+      httpServer.$testReset();
+      const error = thrown(() => httpServer.mount({ controllers: [refused] }));
+      assert.equal(error.code, 'leyyo.http.reserved-path');
+      assert.equal(error.params['target'], target);
+    }
+  });
+
   test('[server-t189] an added route under /leyyo/ (below the context path) is refused', () => {
     MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
     const error = thrown(() => {

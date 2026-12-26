@@ -174,8 +174,9 @@ export interface HttpProviderRoute {
   /** The full path with `:param` segments, context path included: `/orders-api/orders/:orderId`. */
   readonly path: string;
   /**
-   * The class that serves it; only a class whose FQN starts with `leyyo.` may serve a path under
-   * `/leyyo/` (Leyyo's own endpoints). Without one the route is the application's.
+   * The class that serves it; only a class whose FQN starts with `leyyo.`, or one that extends the
+   * contract of Leyyo the route is of, may serve a path under `/leyyo/` (Leyyo's own endpoints).
+   * Without one the route is the application's.
    */
   readonly owner?: AnyClass;
   /**
