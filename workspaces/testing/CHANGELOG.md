@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-26)
+
+server: an SSE answer writes its head at once, with an ': open' comment (nvl-1060)
+
 ## 2.0.32 (2026-12-25)
 
 server: a forced close at the end of the drain no longer ends the outgoing calls of the running requests

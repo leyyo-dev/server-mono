@@ -265,7 +265,8 @@ a client that goes away stops the handler's stream (`return()`) at once, also wh
 waits for its next item (an SSE feed between events). A route marked
 `@EventStream` of `@leyyo/common-http` always answers server-sent events: the id of each event
 from the field it names (`id:`, which a client sends back in `Last-Event-ID`), its event name
-(`event:`), `retry:` once at the start, and a `: keep-alive` comment after `keepAliveMs` (15
+(`event:`), `retry:` once at the start (an `: open` comment when there is none, so the head of
+the answer is written at once, not with the first event), and a `: keep-alive` comment after `keepAliveMs` (15
 seconds, for every SSE answer) without an event; one that does not return an async iterable is a
 developer error (`leyyo.http.event-stream-not-iterable`) (server-t93, server-t205). Function platforms and
 `dispatch` cannot send an answer in parts: they read the stream to its end and send it as one

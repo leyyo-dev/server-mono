@@ -2050,7 +2050,8 @@ export function serverSuite(
       assert.equal(sse.headers.get('cache-control'), 'no-cache');
       assert.equal(
         await sse.text(),
-        'data: {"id":1,"title":"event 1"}\n\ndata: {"id":2,"title":"event 2"}\n\n',
+        // The comment first: the head of the answer goes out at once (nvl-1060).
+        ': open\n\ndata: {"id":1,"title":"event 1"}\n\ndata: {"id":2,"title":"event 2"}\n\n',
       );
       const own = await call('/orders/14/events');
       assert.ok(own.headers.get('content-type')?.includes('text/event-stream'));
@@ -2224,7 +2225,7 @@ export function serverSuite(
       assert.equal(await ndjson.text(), '{"id":2,"title":"event"}\n');
       const sse = await call('/downloads/1/events', { headers: { accept: 'text/event-stream' } });
       assert.ok(sse.headers.get('content-type')?.includes('text/event-stream'));
-      assert.equal(await sse.text(), 'data: {"id":2,"title":"event"}\n\n');
+      assert.equal(await sse.text(), ': open\n\ndata: {"id":2,"title":"event"}\n\n');
     });
 
     test(`[server-t402] HEAD of a streamed download answers its headers and never reads its bytes`, async () => {

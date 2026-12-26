@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.162 (2026-12-26)
+
+server: an SSE answer writes its head at once, with an ': open' comment (nvl-1060)
+
 ## 2.0.160 (2026-12-26)
 
 A controller of any namespace serves the routes of a contract of Leyyo it extends under /leyyo/

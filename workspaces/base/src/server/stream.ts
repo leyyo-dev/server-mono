@@ -249,6 +249,13 @@ export function encodeStream(
   };
 }
 
+/**
+ * The first chunk of an SSE stream without `retry:`: a comment, ignored by every reader, written at
+ * once so the head of the answer is too.
+ * @see HTML Living Standard (Server-Sent Events, 9.2.6: a line that starts with a colon)
+ */
+const OPEN_COMMENT = ': open\n\n';
+
 /** A value of an SSE field: one line, without the characters that would end it. */
 function lineOf(value: unknown): string {
   return String(value).replace(/[\r\n\0]/g, '');
@@ -285,8 +292,11 @@ async function* encode(
   let isDone = false;
   let pending: Promise<IteratorResult<unknown>> | undefined;
   try {
-    if (format === 'sse' && options.retryMs !== undefined) {
-      yield `retry: ${String(options.retryMs)}\n\n`;
+    if (format === 'sse') {
+      // The first chunk goes out at once, so the head of the answer does too (status, headers):
+      // a reader knows the feed is open before its first event, as with NestJS, which flushes
+      // the head (nvl-1060). A comment, which every reader ignores, when there is no `retry:`.
+      yield options.retryMs === undefined ? OPEN_COMMENT : `retry: ${String(options.retryMs)}\n\n`;
     }
     pending = iterator.next();
     for (;;) {
