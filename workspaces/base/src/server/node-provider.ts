@@ -55,6 +55,8 @@ export interface HttpServerTimeouts {
   readonly timeoutCheckMs: number;
   /** The most connections at once; `undefined` for no limit. */
   readonly maxConnections: number | undefined;
+  /** How long a connection may stay silent (`server.timeout`); `undefined` for Node's (off). */
+  readonly socketTimeoutMs: number | undefined;
   /**
    * The most connections of one address still sending their first headers; `undefined` for no
    * limit (server-564).
@@ -131,6 +133,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
       keepAliveTimeoutMs: options.keepAliveTimeoutMs ?? 72_000,
       timeoutCheckMs: 0,
       maxConnections: options.maxConnections,
+      socketTimeoutMs: options.socketTimeoutMs,
       maxPendingHeadersPerAddress: options.maxPendingHeadersPerAddress,
     };
     const { requestTimeoutMs, headersTimeoutMs } = this.timeouts;
@@ -142,6 +145,7 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     for (const [field, value, min] of [
       ['timeoutCheckMs', options.timeoutCheckMs, 1],
       ['maxConnections', options.maxConnections, 0],
+      ['socketTimeoutMs', options.socketTimeoutMs, 0],
       ['maxPendingHeadersPerAddress', options.maxPendingHeadersPerAddress, 1],
     ] as const) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < min)) {
@@ -192,6 +196,9 @@ export abstract class NodeHttpServerProvider<N = unknown> extends HttpServerProv
     // do not show as a property; Node reads the property when the server starts listening.
     (server as Server & { connectionsCheckingInterval: number }).connectionsCheckingInterval =
       this.timeouts.timeoutCheckMs;
+    if (this.timeouts.socketTimeoutMs !== undefined) {
+      server.timeout = this.timeouts.socketTimeoutMs;
+    }
     if (this.timeouts.maxConnections !== undefined) {
       server.maxConnections = this.timeouts.maxConnections;
       this._warnDrops(server, this.timeouts.maxConnections);

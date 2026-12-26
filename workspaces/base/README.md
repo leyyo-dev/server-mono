@@ -554,6 +554,10 @@ keep Node's answers (400, 431). `.http({ maxConnections })` caps the connections
 cap by default); a connection past it is closed as it comes, without a byte; one warning ("connections
 past maxConnections were closed", with `maxConnections` and `dropped`) comes for the first and then at
 most one a minute, so a limit set too low shows in the log (server-541, server-t558).
+`.http({ socketTimeoutMs })` closes a connection that sends and reads nothing for that long, at
+any point (`server.timeout` of Node, `connectionTimeout` of Fastify); off by default, as in Node,
+since the three limits above and the stall limit of an answer already cut a slow client
+(server-t773, server-t774; nvl-1059).
 `.http({ maxPendingHeadersPerAddress })` caps the connections of one address that are still
 sending the headers of their first request (no cap by default): one past it is closed as it comes,
 without a byte, with the same kind of warning ("connections still sending headers past

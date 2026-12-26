@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.164 (2026-12-26)
+
+server: socketTimeoutMs of .http(...), a connection silent past it is closed (nvl-1059, server-t773, server-t774)
+
 ## 2.0.163 (2026-12-26)
 
 server: a second file in a field of one file is a 413 (server-t772); server-t113 on a list field (nvl-1052)

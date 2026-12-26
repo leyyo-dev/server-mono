@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.46 (2026-12-26)
+
+server: socketTimeoutMs of .http(...), a connection silent past it is closed (nvl-1059, server-t773, server-t774)
+
 ## 2.0.45 (2026-12-25)
 
 server: a forced close at the end of the drain no longer ends the outgoing calls of the running requests

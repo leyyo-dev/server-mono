@@ -54,6 +54,31 @@ describe('connections past maxConnections', () => {
   });
 });
 
+describe('socketTimeoutMs', () => {
+  test('[server-t773] closes a connection that stays silent past it, long before the headers limit', async () => {
+    const server = NodeHttpProvider.create()
+      .http({ port: 0, host: '127.0.0.1', socketTimeoutMs: 200 })
+      .attach();
+    httpServer.mount({ controllers: [] });
+    const { port } = await server.listen();
+    const socket = await open(port);
+    // Half a request line, then nothing: the headers limit (60 s) is far away.
+    socket.write('GET / HT');
+    const startedAt = performance.now();
+    await new Promise((resolve) => socket.once('close', resolve));
+    const elapsedMs = performance.now() - startedAt;
+    assert.ok(elapsedMs >= 150 && elapsedMs < 2_000, String(elapsedMs));
+  });
+
+  test('[server-t774] is a whole number from 0, refused otherwise', () => {
+    assert.throws(
+      () => NodeHttpProvider.create().http({ socketTimeoutMs: 1.5 }).attach(),
+      (e: unknown) =>
+        e instanceof Error && e.message.includes('socketTimeoutMs must be a whole number from 0'),
+    );
+  });
+});
+
 describe('connections still sending headers per address', () => {
   test('[server-t571] past maxPendingHeadersPerAddress are closed; one that sent its headers no longer counts', async () => {
     const lines: unknown[][] = [];

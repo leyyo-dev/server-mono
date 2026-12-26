@@ -429,6 +429,14 @@ export interface HttpServerOptions {
    */
   readonly maxConnections?: number;
   /**
+   * How long a connection may stay without a byte in either direction, at any point of a request
+   * or between requests, before it is closed (`server.timeout` of Node, `connectionTimeout` of
+   * Fastify). Off by default, as in Node: `headersTimeoutMs`, `requestTimeoutMs`,
+   * `keepAliveTimeoutMs` and the stall limit of an answer already cut a slow client; set it for a
+   * client that stops in the middle of a long answer or a long body (nvl-1059).
+   */
+  readonly socketTimeoutMs?: number;
+  /**
    * The most connections from one address that may be still sending the headers of their first
    * request; one past it is closed as it comes (server-564). No limit by default: behind an
    * ingress, a gateway or a load balancer every connection comes from its address, so set it only
