@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.167 (2026-12-26)
+
+server: @Controller and @ErrorFilter typed by their targets (core 2.0.313, common-http 2.0.99; nvl-1039, server-t778)
+
 ## 2.0.166 (2026-12-26)
 
 server: the path-param check of the editor reads the base path of @Controller({ path }) (nvl-1039)

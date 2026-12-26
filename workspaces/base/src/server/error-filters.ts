@@ -82,7 +82,7 @@ export interface HttpErrorFilters {
 const log = logger.named('leyyo.http.ErrorFilters');
 
 const errorFilterDef = builtin('leyyo.http.ErrorFilter', () =>
-  registry.define<readonly HttpErrorFilter[]>({
+  registry.define<readonly HttpErrorFilter[], 'class' | 'method'>({
     fqn: 'leyyo.http.ErrorFilter',
     targets: ['class', 'method'],
     contexts: ['http'],
