@@ -17,6 +17,8 @@ import type {
 const SERVER_MODULE = '@leyyo/server';
 /** The package of `@HttpApi` and the route decorators. */
 const CONTRACT_MODULE = '@leyyo/common-http';
+/** The package of `@Input`. */
+const CORE_MODULE = '@leyyo/core';
 /** The route decorators of `@leyyo/common-http` and their methods. */
 const ROUTE_METHODS: Readonly<Record<string, string>> = {
   Get: 'GET',
@@ -36,6 +38,8 @@ const RULES = {
   method: 'leyyo.http.contract-method',
   /** An override that gives its method another route than the contract. */
   route: 'leyyo.http.contract-route',
+  /** A `@Path` field of a route's input without its `:param`, or a `:param` no field reads. */
+  pathParam: 'leyyo.http.path-param',
 } as const;
 
 /** A class declaration or expression of the language service. */
@@ -89,13 +93,150 @@ type NeededImports = Map<string, { names: Set<string>; isType: boolean }>;
  *   override one of its route methods, which then answers with `leyyo.http.not-implemented`; the
  *   fix adds the method with the contract's signature, its body a `DeveloperError` with a TODO;
  * - `leyyo.http.contract-route`: an override declares another route than the contract's, so the
- *   server serves a route the clients and the API document do not know; the fix removes it.
+ *   server serves a route the clients and the API document do not know; the fix removes it;
+ * - `leyyo.http.path-param`: a `@Path()` field of a route's input whose `:param` the route path
+ *   lacks (a renamed field), or a `:param` no field reads; the start closes such a route
+ *   (`leyyo.server.route.param.unknown`, `.unread`) and it answers 500 (nvl-1039).
  */
 class EditorImpl implements EditorEntry {
   readonly name = SERVER_MODULE;
 
   diagnostics(context: EditorContext): readonly EditorDiagnostic[] {
-    return this._findings(context).map((f) => f.diagnostic);
+    return [...this._findings(context).map((f) => f.diagnostic), ...this._pathParams(context)];
+  }
+
+  /**
+   * The routes of the file whose path and input disagree on a path parameter: the input is the
+   * class of `@Input(X)` or of the method's first parameter, its `@Path()` fields its own and
+   * inherited ones. An input not named by a class is not checked, nor a path that is not a
+   * literal; a `:param` is said unread only when no field of the input comes from a declaration
+   * file.
+   */
+  private _pathParams(context: EditorContext): EditorDiagnostic[] {
+    const { ts, sourceFile, program } = context;
+    if (
+      context.pkg === undefined ||
+      /\.(test|spec)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/.test(sourceFile.fileName) ||
+      !sourceFile.text.includes(CONTRACT_MODULE)
+    ) {
+      return [];
+    }
+    const routeNames = this._importsOf(ts, sourceFile, CONTRACT_MODULE);
+    const coreNames = this._importsOf(ts, sourceFile, CORE_MODULE);
+    const checker = program.getTypeChecker();
+    const found: EditorDiagnostic[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isClassDeclaration(node)) {
+        const basePath = this._basePathOf(ts, node) ?? '';
+        const owner = node.name?.text ?? 'class';
+        for (const member of node.members) {
+          const decorators = ts.isMethodDeclaration(member)
+            ? this._routeDecorators(ts, member, routeNames)
+            : [];
+          const input =
+            decorators.length === 0 || !ts.isMethodDeclaration(member)
+              ? undefined
+              : this._pathFieldsOf(ts, checker, member, coreNames);
+          if (input === undefined) {
+            continue;
+          }
+          const { fields, isComplete } = input;
+          const where = `${owner}.${this._memberName(ts, member) ?? '?'}`;
+          for (const { decorator, name } of decorators) {
+            const route = this._routeOf(ts, decorator, name, basePath);
+            if (route === undefined) {
+              continue;
+            }
+            const params = route
+              .slice(route.indexOf(' ') + 1)
+              .split('/')
+              .filter((part) => part.startsWith(':'))
+              .map((part) => part.slice(1));
+            const unknown = fields.filter((f) => !params.includes(f));
+            const unread = isComplete ? params.filter((p) => !fields.includes(p)) : [];
+            // A renamed field is both: said once, at the field it reads, with the parameter left.
+            const left = unread.length === 0 ? '' : ` (it has :${unread.join(', :')})`;
+            const messages = [
+              ...unknown.map(
+                (f) =>
+                  `${where} reads the path parameter ${f}, but ${route} has no :${f}${left}: the start closes the route and it answers 500`,
+              ),
+              ...(unknown.length > 0 ? [] : unread).map(
+                (p) =>
+                  `${route} has :${p}, but no @Path() field of the input of ${where} reads it: the start closes the route and it answers 500`,
+              ),
+            ];
+            for (const message of messages) {
+              found.push({
+                start: decorator.getStart(sourceFile),
+                length: decorator.getWidth(sourceFile),
+                rule: RULES.pathParam,
+                severity: 'error',
+                message,
+              });
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    return found;
+  }
+
+  /**
+   * The names of the `@Path()` fields of a route method's input: the class of `@Input(X)`, else of
+   * its first parameter's type; `undefined` when the input is no class. `isComplete` is false
+   * when a field comes from a declaration file (a base class of a package), whose decorators are
+   * not there: such a field may read a `:param` the editor cannot see.
+   */
+  private _pathFieldsOf(
+    ts: TypeScript,
+    checker: ts.TypeChecker,
+    method: ts.MethodDeclaration,
+    coreNames: ModuleImports,
+  ): { fields: string[]; isComplete: boolean } | undefined {
+    const input = this._decorated(ts, method, coreNames, (n) => n === 'Input');
+    const call = input?.expression;
+    const [given] = call !== undefined && ts.isCallExpression(call) ? call.arguments : [];
+    let type: ts.Type | undefined;
+    if (given !== undefined) {
+      if (!ts.isIdentifier(given) && !ts.isPropertyAccessExpression(given)) {
+        return undefined;
+      }
+      const symbol = checker.getSymbolAtLocation(given);
+      const target =
+        symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0
+          ? checker.getAliasedSymbol(symbol)
+          : symbol;
+      if (target === undefined || (target.flags & ts.SymbolFlags.Class) === 0) {
+        return undefined;
+      }
+      type = checker.getDeclaredTypeOfSymbol(target);
+    } else {
+      const annotation = method.parameters[0]?.type;
+      if (annotation === undefined || !ts.isTypeReferenceNode(annotation)) {
+        return undefined;
+      }
+      type = checker.getTypeFromTypeNode(annotation);
+      if (((type.getSymbol()?.flags ?? 0) & ts.SymbolFlags.Class) === 0) {
+        return undefined;
+      }
+    }
+    const fields: string[] = [];
+    let isComplete = true;
+    for (const property of type.getProperties()) {
+      const declaration = property.valueDeclaration;
+      if (declaration === undefined || declaration.getSourceFile().isDeclarationFile) {
+        isComplete = false;
+        continue;
+      }
+      const imports = this._importsOf(ts, declaration.getSourceFile(), CONTRACT_MODULE);
+      if (this._decorated(ts, declaration, imports, (n) => n === 'Path') !== undefined) {
+        fields.push(property.getName());
+      }
+    }
+    return { fields, isComplete };
   }
 
   fixes(context: EditorContext, span: EditorSpan): readonly EditorFix[] {

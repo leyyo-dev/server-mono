@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.165 (2026-12-26)
+
+server: the editor underlines a route whose path and @Path() fields disagree (nvl-1039, server-t775 to t777)
+
 ## 2.0.164 (2026-12-26)
 
 server: socketTimeoutMs of .http(...), a connection silent past it is closed (nvl-1059, server-t773, server-t774)

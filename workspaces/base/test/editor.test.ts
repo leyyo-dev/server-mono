@@ -444,3 +444,112 @@ describe('a controller against its contract', () => {
     );
   });
 });
+
+describe('the path parameters of a route against its input', () => {
+  const RESERVATIONS = [
+    "import { Field, Input } from '@leyyo/core';",
+    "import { contract, HttpApi, Path, Post, Get, PageQuery } from '@leyyo/common-http';",
+    '',
+    'export class BikeRef {',
+    "  @Path() @Field('leyyo.core.PlainText') bike!: string;",
+    '}',
+    '',
+    'export class ReserveDto extends BikeRef {',
+    "  @Field('leyyo.core.PlainText') note!: string;",
+    '}',
+    '',
+    'export class SlotsQuery extends PageQuery {',
+    "  @Path() @Field('leyyo.core.PlainText') bikeId!: string;",
+    '}',
+    '',
+    "@HttpApi('/bikes')",
+    'export class ReservationsApi {',
+    "  @Post('/:bikeId/reservations')",
+    '  reserve(input: ReserveDto): Promise<void> {',
+    '    return contract(input);',
+    '  }',
+    '',
+    "  @Get('/:bikeId/slots')",
+    '  @Input(SlotsQuery)',
+    '  slots(input: SlotsQuery): Promise<void> {',
+    '    return contract(input);',
+    '  }',
+    '',
+    "  @Get('/:bikeId/:day')",
+    '  day(input: SlotsQuery): Promise<void> {',
+    '    return contract(input);',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+
+  test('[server-t775] a renamed @Path() field, also an inherited one, is an error at the route decorator: the start would close the route', () => {
+    const project = projectOf({ 'src/reservations.api.ts': RESERVATIONS });
+    const context = project.context('src/reservations.api.ts');
+    assert.deepEqual(findingsOf(editor, context), [
+      'leyyo.http.path-param: ReservationsApi.reserve reads the path parameter bike, but POST /bikes/:bikeId/reservations has no :bike (it has :bikeId): the start closes the route and it answers 500',
+    ]);
+    const [finding] = editor.diagnostics?.(context) ?? [];
+    assert.ok(finding !== undefined);
+    assert.equal(finding.severity, 'error');
+    assert.equal(
+      RESERVATIONS.slice(finding.start, finding.start + finding.length),
+      "@Post('/:bikeId/reservations')",
+    );
+  });
+
+  test('[server-t776] a :param no field reads is said when every field of the input is in the sources; a base class of a package hides the fields it may have', () => {
+    const own = RESERVATIONS.replace(
+      'export class SlotsQuery extends PageQuery {',
+      'export class SlotsQuery {',
+    );
+    const project = projectOf({ 'src/reservations.api.ts': own });
+    assert.deepEqual(findingsOf(editor, project.context('src/reservations.api.ts')), [
+      'leyyo.http.path-param: ReservationsApi.reserve reads the path parameter bike, but POST /bikes/:bikeId/reservations has no :bike (it has :bikeId): the start closes the route and it answers 500',
+      'leyyo.http.path-param: GET /bikes/:bikeId/:day has :day, but no @Path() field of the input of ReservationsApi.day reads it: the start closes the route and it answers 500',
+    ]);
+  });
+
+  test('[server-t777] matching routes, a path that is no literal, an input that is no class and a test file are left alone', () => {
+    const project = projectOf({
+      'src/fine.api.ts': [
+        "import { Field, Input, toNode } from '@leyyo/core';",
+        "import { contract, Get, HttpApi, Path } from '@leyyo/common-http';",
+        '',
+        "const PATH = '/:other';",
+        '',
+        'export class BikeIdDto {',
+        "  @Path() @Field('leyyo.core.PlainText') bikeId!: string;",
+        '}',
+        '',
+        "@HttpApi('/bikes')",
+        'export class FineApi {',
+        "  @Get('/:bikeId')",
+        '  one(input: BikeIdDto): Promise<void> {',
+        '    return contract(input);',
+        '  }',
+        '',
+        '  @Get(PATH)',
+        '  other(input: BikeIdDto): Promise<void> {',
+        '    return contract(input);',
+        '  }',
+        '',
+        "  @Get('/:bikeId/parts')",
+        '  @Input(toNode(BikeIdDto))',
+        '  parts(input: BikeIdDto): Promise<void> {',
+        '    return contract(input);',
+        '  }',
+        '',
+        "  @Get('/:bikeId/raw')",
+        '  raw(input: { bikeId: string }): Promise<void> {',
+        '    return contract(input);',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+      'src/reservations.api.test.ts': RESERVATIONS,
+    });
+    assert.deepEqual(findingsOf(editor, project.context('src/fine.api.ts')), []);
+    assert.deepEqual(findingsOf(editor, project.context('src/reservations.api.test.ts')), []);
+  });
+});
