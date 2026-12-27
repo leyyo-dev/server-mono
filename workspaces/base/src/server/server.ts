@@ -1341,7 +1341,8 @@ class HttpServerImpl implements HttpServer {
 
   /**
    * Makes what the first call of each mounted route would make (`HandlerPlan.warm`), one route per
-   * turn of the event loop, after `listen` (`SERVER_SHOULD_WARM_UP`, server-537). Stops when the
+   * turn of the event loop, after `listen` (`SERVER_SHOULD_WARM_UP`, server-537), and before them
+   * the first date format of the process (`_warmIntl`). Stops when the
    * server closes or is replaced; a route that fails is left for its first call, which meets the
    * same failure and answers it.
    */
@@ -1382,7 +1383,26 @@ class HttpServerImpl implements HttpServer {
       // fires, so each route would wait for one (the loop watch's 100 ms).
       setImmediate(next);
     };
-    setImmediate(next);
+    setImmediate(() => {
+      if (this._provider === server && !this._closing.has(server)) {
+        this._warmIntl();
+      }
+      next();
+    });
+  }
+
+  /**
+   * Formats one date with a time zone, so the first `Intl.DateTimeFormat` of the process, which
+   * loads Node's ICU time-zone data (about 10 ms), is not paid by the first call that shows a date
+   * (luxon, date-fns-tz, `toLocaleString`, nvl-1053). NestJS pays it at start: its logger makes
+   * its formatter when its module loads. A failure is left for that first call.
+   */
+  private _warmIntl(): void {
+    try {
+      new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', dateStyle: 'short' }).format(0);
+    } catch {
+      // Left for the first call that formats a date: it meets the same failure there.
+    }
   }
 
   dispatch(

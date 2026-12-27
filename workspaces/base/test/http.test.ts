@@ -3814,6 +3814,26 @@ describe('warming the routes up (server-537)', () => {
     assert.equal(warm.made(), 1);
   });
 
+  test('[server-t779] the warm-up formats a date first, so the first call that shows one does not load the time zones', async () => {
+    const Original = Intl.DateTimeFormat;
+    const zones: (string | undefined)[] = [];
+    // A counting stand-in: what the warm-up asks of Intl, then the real formatter.
+    const Counting = function (locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
+      zones.push(options?.timeZone);
+      return new Original(locales, options);
+    } as unknown as typeof Intl.DateTimeFormat;
+    Intl.DateTimeFormat = Counting;
+    try {
+      config.load({ sources: [testTool.source({ SERVER_SHOULD_WARM_UP: 'true' }, 'env')] });
+      memoryServer([warmController().cls]);
+      await httpServer.listen();
+      await testTool.settle(20);
+      testMatch.same(zones, ['UTC']);
+    } finally {
+      Intl.DateTimeFormat = Original;
+    }
+  });
+
   test('[server-t724] without SERVER_SHOULD_WARM_UP production warms up, development and test do not, false turns it off', async () => {
     const made: Record<string, number> = {};
     for (const [name, values] of [
