@@ -13,7 +13,7 @@ import type { HttpRequest } from './provider.ts';
 
 /**
  * How the main thread authenticates a route of an isolated controller before its worker starts,
- * as the record of the controller keeps it (`leyyo gen` writes it from the source, the worker
+ * as the record of the controller keeps it (`leyyo extract` writes it from the source, the worker
  * builds the same from the class for `lazyRecords.verify`). Only the parts of the route's chain
  * that need the security provider: the rest of its rules run in the worker on the caller the main
  * thread verified. Left out when none of them stands on the route or its class.
@@ -191,7 +191,7 @@ class IsolatedCallerImpl implements IsolatedCaller {
           route: where.route,
           tag,
           hint: 'The record of the route says it authenticates its caller; the main thread does it before the worker starts, with the security middleware of the application (@leyyo/security), which is not loaded.',
-          fix: 'Import @leyyo/security in the application and attach its provider, or run leyyo gen again if the route lost its security.',
+          fix: 'Import @leyyo/security in the application and attach its provider, or run leyyo extract again if the route lost its security.',
         },
       );
     }

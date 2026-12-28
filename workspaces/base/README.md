@@ -96,7 +96,7 @@ file).
 
 A field without a source decorator comes from the query (`GET`, `DELETE`) or the body (`POST`,
 `PUT`, `PATCH`), or from the path when the route has a parameter of its name. An input typed by an
-interface or a type alias (no `@Input`, its type recorded in `types.json` by `leyyo gen`) follows
+interface or a type alias (no `@Input`, its type recorded in `types.json` by `leyyo extract`) follows
 the same rule over the fields of its record and of the types it extends; it has no decorators, so a
 field comes from a header or a cookie only when its type says so: `InHeader<T, 'Tenant-Id'>` and
 `InCookie<T, 'cart'>` of `@leyyo/rule-types` (without a name, the field's own), as `@Header` and
@@ -423,11 +423,11 @@ body through, so it holds on all of them. A route a package adds gives `bodyLimi
 (`leyyo.http.invalid-body-limit`; the decorator refuses it when the class is decorated)
 (server-t631). The versions of one method and path share the largest limit among them, as the body
 is read before a version is picked (server-t632). A lazy controller not loaded yet and an isolated
-one read within the limit of their record (`bodyLimitBytes` of each route, which `leyyo gen` of
+one read within the limit of their record (`bodyLimitBytes` of each route, which `leyyo extract` of
 leyyo/cli-mono writes from `@BodyLimit`, server-633): the limit holds from the first call, before
 the class is loaded; once it is loaded, the class's limit holds, and a class that declares another
 one is a stale record (`leyyo.core.lazy.stale.record`, server-t634). A record without the field
-(written by an older `leyyo gen`) reads within the server's limits until the class loads; a
+(written by an older `leyyo extract`) reads within the server's limits until the class loads; a
 recorded value that is no whole number from 1 stops the mount (`leyyo.http.invalid-body-limit`). An
 isolated controller is never loaded on the main thread, so its record's limit holds always
 (server-t635).
@@ -791,7 +791,11 @@ httpStatic.serve('/docs-static', { folder: 'docs', cacheControl: 'no-cache', has
 
 Error answers carry their message in the language of the call (`callLanguage` of `@leyyo/core`,
 set by `@leyyo/caller-language`; the server never reads `Accept-Language` itself) when the
-application set its error texts once at startup, `errorTexts.use(new MapErrorTextSource({ tr: { OrderLockedError: 'Sipariş {{orderId}} kilitli' } }))` (server-t465).
+application has error texts (server-t465): import `@leyyo/common-i18n` and write them into
+`src/assets/i18n/{language}.json`, e.g. `tr.json` with
+`{ "velo.sales.error": { "OrderLockedError": "Sipariş {{orderId}} kilitli" } }`; for a source of
+your own, implement `ErrorI18nSource` of `@leyyo/core` and set it once at startup
+(`errorI18n.use(source)`).
 The items of a `MultipleError` are localized one by one, and such answers carry `Content-Language`:
 the locale of the call (`callLanguage.locale`). A success answer of a call whose middleware set a
 language carries it too, unless the handler set its own `Content-Language` (in any case of the
@@ -807,7 +811,7 @@ before a route runs (no route, an unreadable body) use the default language
 names the locale of the texts an answer carries, `callLanguage.locale`, and is written only when
 the answer carries such texts:
 
-- an error whose message the error texts wrote: the process has error texts (`errorTexts.use`)
+- an error whose message the error texts wrote: the process has error texts (`errorI18n.use`)
   and the error is public, not a hidden 5xx (`leyyo.core.InternalError`); a call without a language of its
   own has its message, and the header, in the default locale;
 - a success answer of a call that has a language of its own (`callLanguage.given`: the caller
@@ -856,7 +860,7 @@ read as strictly as over the network: `{ priceCents: '100' }` is refused in the 
 are the application's. The start fails with `DeveloperError` `leyyo.http.reserved-path` for a
 route there, `/leyyo` itself included, unless its controller's FQN starts with `leyyo.`, or the
 controller, of any namespace, extends the contract of Leyyo that declares the route
-(`@Controller() class TextController extends TextReadApi` of `@leyyo/i18n`; server-t771). A route it adds itself
+(`@Controller() class I18nController extends I18nReadApi` of `@leyyo/i18n`; server-t771). A route it adds itself
 there stays refused, and so does a `@Lazy()` controller. The prefix tells whose operation it is, not whose class
 serves it: the maintenance commands treat such a route as the application's. A route added
 with `httpServer.addRoute`, or handed to the provider directly (`addRoute`, `addUpgrade`), is
@@ -911,8 +915,8 @@ lifecycle (`testTool.lifecycle([...])`) lists its controllers among its classes 
 application; a controller that is only imported is not served.
 
 **Lazy controllers.** A controller marked `@Lazy()` of `@leyyo/core` keeps its declaration on the
-class, and its file is not imported at start: `leyyo gen` reads the class and writes its record
-into `src/leyyo.lazy.gen.ts`, which `main.ts` imports first (the README of `@leyyo/core`, "Lazy
+class, and its file is not imported at start: `leyyo extract` reads the class and writes its record
+into `src/leyyo/gen/lazy.ts`, which `main.ts` imports first (the README of `@leyyo/core`, "Lazy
 classes from records"). The server mounts its routes from the record, after the controllers
 loaded at start, and the class loads on the first call of one of its routes. It suits a rarely
 called part of a service (an admin API, the reports) whose imports should not weigh on every cold
@@ -933,11 +937,11 @@ export class ReportController extends ReportApi {
   (below the context path: the base path of `@HttpApi`, else of `@Controller({ path })`, and the
   route's), `version` (`@Version`, 1 without it) and, when set, `isEventStream` (`@EventStream`),
   `uploadStorage` (`@UploadStorage` of the route, else of the class) and `bodyLimitBytes`
-  (`@BodyLimit` of the route, else of the class; server-633). `leyyo gen` reads the
+  (`@BodyLimit` of the route, else of the class; server-633). `leyyo extract` reads the
   routes of the class and of the contract it extends, so the contract must be in the same package
   (one of a published types package, or a base given by a call such as `EntityApi(Bike)`, cannot
   be read), and the paths, versions and upload storage must be literal (a base path from the
-  config cannot be lazy), the body limit a number or a `const` of one. Such a class is reported by `leyyo gen` and left out; never edit the
+  config cannot be lazy), the body limit a number or a `const` of one. Such a class is reported by `leyyo extract` and left out; never edit the
   generated file by hand.
 - **At start** every route of every controller record is mounted, whatever the container lists,
   importing nothing: the provider takes it, the hub reports it (`http.endpoint-declared`), and the
@@ -972,11 +976,11 @@ export class ReportController extends ReportApi {
   `leyyo.http.lazy-not-a-controller` when the FQN names no class of `@Controller`, and the
   developer error of a check that refused the class with its own key (a security check). Nothing
   of the class is created; the next call loads again.
-- **A stale record.** A record that differs from its class (`leyyo gen` was not run after the
+- **A stale record.** A record that differs from its class (`leyyo extract` was not run after the
   class changed) is the developer warning `leyyo.core.lazy.stale.record` at the load. The routes
   stay as the record mounted them until the next start: a route of the record that the class no
   longer serves answers 500 (`leyyo.http.lazy-route-missing`), and a route the class added is not
-  served. `npm run dev` keeps the record fresh, and `leyyo gen --check` in the commit hook and the
+  served. `npm run dev` keeps the record fresh, and `leyyo extract --check` in the commit hook and the
   CI catches it before.
 - **Uploads before the load.** Whether a route takes files is known only from its class: until it
   is loaded, the first request of a `POST`, `PUT` or `PATCH` route is read within
@@ -1005,7 +1009,7 @@ they describe only the classes loaded by then.
 (`@Lazy() @Isolated() @Controller(...)`, common-1463) is never loaded on the main thread: every
 call of its routes runs in a `worker_threads` worker of its own that ends after the call, so a
 rarely used route with heavy imports (a report, an export) frees what it loaded (server-t454). The main thread
-mounts its routes from the record of `leyyo gen`, picks the version and finishes the answer
+mounts its routes from the record of `leyyo extract`, picks the version and finishes the answer
 (metrics, access log, headers); the worker loads the class, mounts the route with its checks and
 answers it as the main thread would: its input, its middleware, its errors (revived as their
 class), its correlation id and context. The client's abort reaches the worker's signal
@@ -1020,7 +1024,7 @@ class).
   2026-12-02): the security provider, its keys and its IAM stay there. Before the worker starts,
   the main thread runs the route's `@Authenticate` (its method's, else its class's, else the
   app's, as `@Public` leaves them) and `@LoadPermissions`, which its record names (`security` of
-  each route, written by `leyyo gen`; the middleware tagged `authenticates` and `loads-grants`); a
+  each route, written by `leyyo extract`; the middleware tagged `authenticates` and `loads-grants`); a
   route without them reads the caller of a call with credentials (`@ReadCaller`). A refused
   caller is answered there (401, 403) and **never starts a worker** (server-t458). Only the
   verified caller crosses: its scheme, claims, grants and ids (`isolatedCodec` of `@leyyo/core`),
@@ -1031,7 +1035,7 @@ class).
   `@leyyo/security`, which refuses an answer the provider gives itself
   (`leyyo.security.isolated.answer-on-main`). A route that needs authentication without a security
   package loaded is `leyyo.http.isolated-no-security`; a record older than this (no `security`) is
-  stale in the worker (run `leyyo gen`).
+  stale in the worker (run `leyyo extract`).
 - Its routes take no files and answer no streams: an `@EventStream` route fails the start
   (`leyyo.http.isolated-event-stream`), a stream answer is a developer error
   (`leyyo.http.isolated-stream`).

@@ -1,5 +1,5 @@
 // Inputs typed by an interface or a type alias: their fields are known only from types.json
-// (`leyyo gen`), so they have no decorators and no class (server-314).
+// (`leyyo extract`), so they have no decorators and no class (server-314).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +77,7 @@ class LineController {
   }
 }
 
-/** Writes the types.json `leyyo gen` would write for `LineController`, as the application's. */
+/** Writes the types.json `leyyo extract` would write for `LineController`, as the application's. */
 function recordTypes(): void {
   const dir = mkdtempSync(join(tmpdir(), 'leyyo-interface-input-'));
   onTestFinished(() => {

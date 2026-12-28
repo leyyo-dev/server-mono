@@ -55,7 +55,7 @@ ElysiaProvider.create().http({ contextPath: 'orders-api' }).attach();
 Bun.serve({ port: 8040, fetch: ElysiaProvider.handler() });
 ```
 
-On Node.js, Bun and Deno the application's assets (`types.json` of `leyyo gen`, texts, static
+On Node.js, Bun and Deno the application's assets (`types.json` of `leyyo extract`, texts, static
 files) are the `assets` folder next to the module that calls `ElysiaProvider.handler()`, the entry
 module, when it has one: a function platform runs its own main script, so the folder next to
 `process.argv[1]` is not the application's. A folder the application chose itself

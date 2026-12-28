@@ -67,7 +67,7 @@ const server = Bun.serve({ port: 7200, fetch: (request) => handler(request) });
 
 - The first call starts the application (`lifecycle.startOnce()` of `@leyyo/core`: the calls that
   come during the start wait for it); later calls reuse it.
-- On Node.js, Bun and Deno the application's assets (`types.json` of `leyyo gen`, texts, static
+- On Node.js, Bun and Deno the application's assets (`types.json` of `leyyo extract`, texts, static
   files) are the `assets` folder next to the module that calls `FetchProvider.handler()`, the
   entry module, when it has one: a function platform (Vercel, Netlify) runs its own main script,
   so the folder next to `process.argv[1]` is not the application's. A folder the application

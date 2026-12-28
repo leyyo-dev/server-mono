@@ -53,7 +53,7 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-/** The record `leyyo gen` writes for a lazy controller of one `POST` route under `path`. */
+/** The record `leyyo extract` writes for a lazy controller of one `POST` route under `path`. */
 const recordOf = (
   fqn: string,
   path: string,
@@ -174,14 +174,14 @@ describe('the body limit of a route (server-395)', () => {
     const stale = 'server-test.body-limit.StaleNoteController';
     const old = 'server-test.body-limit.OldNoteController';
     recordOf(fresh, '/fresh', { bodyLimitBytes: 500 }, { define: define(fresh, '/fresh', 500) });
-    // `leyyo gen` was not run after the limit of the class went down to 50.
+    // `leyyo extract` was not run after the limit of the class went down to 50.
     const staleLoads = recordOf(
       stale,
       '/stale',
       { bodyLimitBytes: 500 },
       { define: define(stale, '/stale', 50) },
     );
-    // Written before leyyo gen recorded the limit: the server's limits until the class loads.
+    // Written before leyyo extract recorded the limit: the server's limits until the class loads.
     const oldLoads = recordOf(old, '/old', {}, { define: define(old, '/old', 500) });
     const memory = MemoryHttpProvider.create().http({ bodyLimitBytes: 20 }).attach();
     httpServer.mount({ controllers: [] });

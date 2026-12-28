@@ -110,7 +110,7 @@ const defineBroken = (fqn: string, base: string): AnyClass => {
   return SearchController;
 };
 
-/** The `data` of the record of `defineOrders(fqn, base)`, as `leyyo gen` writes it. */
+/** The `data` of the record of `defineOrders(fqn, base)`, as `leyyo extract` writes it. */
 const dataOf = (base: string): LazyRecord['data'] => ({
   options: { path: base },
   routes: [
@@ -128,8 +128,8 @@ interface RecordedController {
 let sequence = 0;
 
 /**
- * Registers the record of a lazy controller, as `src/leyyo.lazy.gen.ts` does: `recorded` is the
- * base path `leyyo gen` read, `declared` the one of the class when its file loads (they differ for
+ * Registers the record of a lazy controller, as `src/leyyo/gen/lazy.ts` does: `recorded` is the
+ * base path `leyyo extract` read, `declared` the one of the class when its file loads (they differ for
  * a stale record); `failures` loads fail first. Every call gives a new FQN: the catalog and the
  * registry are global.
  */
@@ -265,7 +265,7 @@ describe('a controller of @Lazy()', () => {
 
   test('[server-t413] a stale record warns at the first load and a route its class no longer serves answers 500; a class loaded at start is mounted from its class and compared', async () => {
     const lines = logger.$testCapture();
-    // `leyyo gen` was not run after the base path of the class changed.
+    // `leyyo extract` was not run after the base path of the class changed.
     const stale = recordedController({ recorded: '/orders', declared: '/sales' });
     const memory = memoryServer([]);
     testMatch.like(await memory.inject({ method: 'GET', path: '/orders-api/orders/1' }), {

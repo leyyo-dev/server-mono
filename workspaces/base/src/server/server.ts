@@ -321,7 +321,7 @@ interface RouteVersion {
   load(): Promise<MountedRoute>;
 }
 
-/** A route of the record of a lazy controller, as `leyyo gen` writes it. */
+/** A route of the record of a lazy controller, as `leyyo extract` writes it. */
 interface RecordedRoute {
   readonly member: string;
   readonly method: HttpMethod;
@@ -348,7 +348,7 @@ interface RecordedRoute {
 
 /**
  * The `data` of the record of a controller (`lazyRecords.of('controller')`): the argument of its
- * `@Controller` and its routes, sorted by `routeKeyOf`. `leyyo gen` writes it from the source; the
+ * `@Controller` and its routes, sorted by `routeKeyOf`. `leyyo extract` writes it from the source; the
  * server builds the same from a loaded class for `lazyRecords.verify`.
  */
 interface ControllerRecordData {
@@ -581,7 +581,7 @@ export interface HttpServer {
    * without security in production or staging, is a warning and is closed (it answers a developer error).
    *
    * A lazy controller (`@Lazy() @Controller`, its record in `lazyRecords.of('controller')`,
-   * registered by `src/leyyo.lazy.gen.ts`) is mounted after the others from its record, importing
+   * registered by `src/leyyo/gen/lazy.ts`) is mounted after the others from its record, importing
    * nothing: its routes are known, reported on the hub and taken by the provider at start. The first
    * call of any of them loads the class (through its unit, once, shared by concurrent calls),
    * compares it with its record (`lazyRecords.verify`: a stale record is a developer warning),
@@ -857,7 +857,7 @@ class HttpServerImpl implements HttpServer {
 
   /**
    * The declaration of a loaded controller in the shape of its record (`ControllerRecordData`), in
-   * the order of `leyyo gen`, so `lazyRecords.verify` compares the two.
+   * the order of `leyyo extract`, so `lazyRecords.verify` compares the two.
    */
   private _recordDataOf(
     cls: AnyClass,
@@ -1106,8 +1106,8 @@ class HttpServerImpl implements HttpServer {
                 controller: record.fqn,
                 route: `${r.method} ${fullPath}`,
                 target: where,
-                hint: 'The route was mounted at start from the record of the controller; its class, loaded since, serves no such route, so leyyo gen was not run after the class changed.',
-                fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again; leyyo gen --check in the commit hook and the CI catches it before.',
+                hint: 'The route was mounted at start from the record of the controller; its class, loaded since, serves no such route, so leyyo extract was not run after the class changed.',
+                fix: 'Run leyyo extract (npm run dev keeps it fresh) and start again; leyyo extract --check in the commit hook and the CI catches it before.',
               },
             );
           }
@@ -1141,7 +1141,7 @@ class HttpServerImpl implements HttpServer {
             {
               controller,
               hint: 'A lazy controller is known by the FQN of its class, the entry of the unit that imports its file; the FQN is a dotted name.',
-              fix: "Give the class its FQN (@Fqn('velo.orders.OrderController')) and run leyyo gen; never edit src/leyyo.lazy.gen.ts by hand.",
+              fix: "Give the class its FQN (@Fqn('velo.orders.OrderController')) and run leyyo extract; never edit src/leyyo/gen/lazy.ts by hand.",
             },
           ),
         unlisted: (controller) =>
@@ -1151,7 +1151,7 @@ class HttpServerImpl implements HttpServer {
             {
               controller,
               hint: 'A lazy controller is imported through the catalog of @leyyo/core, which finds its file by the entry of a unit; its record defines one, so none lists the FQN only when the record was registered by hand.',
-              fix: 'Run leyyo gen and import src/leyyo.lazy.gen.ts in the entry of the application; never register a record by hand.',
+              fix: 'Run leyyo extract and import src/leyyo/gen/lazy.ts in the entry of the application; never register a record by hand.',
             },
           ),
         loadFailed: (e, controller) =>
@@ -1159,7 +1159,7 @@ class HttpServerImpl implements HttpServer {
             $code: 'leyyo.http.lazy-load-failed',
             controller,
             hint: 'A lazy controller is imported through the entry of its unit on the first call of one of its routes; the import failed (a missing module, an error at its top level, a dependency of the unit). That call is answered with a 500 and the next call loads again.',
-            fix: `Check that the module of ${controller} loads on its own, and run leyyo gen when its file moved.`,
+            fix: `Check that the module of ${controller} loads on its own, and run leyyo extract when its file moved.`,
           }),
       },
       prepare: (target, controller) =>
@@ -1191,7 +1191,7 @@ class HttpServerImpl implements HttpServer {
         {
           controller: fqn,
           hint: 'The record of a lazy controller names its class by FQN; the catalog gave a target with that FQN which is no controller.',
-          fix: `@Fqn('${fqn}')\n@Lazy()\n@Controller()\nexport class OrderController extends OrderApi { ... }\nthen run leyyo gen.`,
+          fix: `@Fqn('${fqn}')\n@Lazy()\n@Controller()\nexport class OrderController extends OrderApi { ... }\nthen run leyyo extract.`,
         },
       );
     }
@@ -1915,7 +1915,7 @@ class HttpServerImpl implements HttpServer {
         {
           controller: fqn,
           hint: 'The record of an isolated controller names its class by FQN; the worker loaded a class with that FQN which is no controller.',
-          fix: `@Fqn('${fqn}')\n@Lazy()\n@Isolated()\n@Controller()\nexport class ReportController { ... }\nthen run leyyo gen.`,
+          fix: `@Fqn('${fqn}')\n@Lazy()\n@Isolated()\n@Controller()\nexport class ReportController { ... }\nthen run leyyo extract.`,
         },
       );
     }
@@ -1928,8 +1928,8 @@ class HttpServerImpl implements HttpServer {
         {
           controller: fqn,
           route: `${call.request.method} ${call.fullPath}`,
-          hint: 'The route was mounted at start from the record of the controller; its class serves no such route, so leyyo gen was not run after the class changed.',
-          fix: 'Run leyyo gen (npm run dev keeps it fresh) and start again; leyyo gen --check in the commit hook and the CI catches it before.',
+          hint: 'The route was mounted at start from the record of the controller; its class serves no such route, so leyyo extract was not run after the class changed.',
+          fix: 'Run leyyo extract (npm run dev keeps it fresh) and start again; leyyo extract --check in the commit hook and the CI catches it before.',
         },
       );
     }

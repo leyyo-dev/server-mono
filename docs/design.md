@@ -376,6 +376,6 @@ shipped names stood in for it. Now the controller states it: `@Controller({ hasO
   unchecked. The versions that state it are in the README of the base.
 - **`/leyyo/` marks the operation, not the class** (the user, 2026-12-26): a controller of any
   namespace serves the routes of a contract of Leyyo it extends (server-t771), so a text server
-  outside leyyo mounts `TextReadApi`. Only the routes the contract declares, by method and path.
+  outside leyyo mounts `I18nReadApi`. Only the routes the contract declares, by method and path.
 - **Left by the name on purpose**: paths under `/leyyo/` (`reservedPath`) and maintenance. The
   playbook's hook server serves `/leyyo/hooks` from controllers of its own with such a name.

@@ -316,7 +316,7 @@ class OrderController extends OrderApi { ... }
 
 - A 5xx answers `leyyo.core.InternalError` with no details; nothing internal leaks.
 - Messages in the call's language with `Content-Language` and `Vary: Accept-Language`, once the
-  application sets its error texts (`errorTexts.use(...)`).
+  application sets its error texts (`errorI18n.use(...)`).
 - Filters are synchronous and run in the call's context; one that throws is logged and skipped,
   so an error answer never fails twice.
 
@@ -1014,8 +1014,8 @@ registered at bootstrap from loaded classes only, so a controller always loads w
 application. The workaround is a thin controller that imports a lazy module inside its handler,
 the route declared in one place and the code in another.
 
-**What Leyyo offers.** `@Lazy()` on the controller. `leyyo gen` writes its routes into
-`src/leyyo.lazy.gen.ts` from the source (the controller and the contract it extends); the server
+**What Leyyo offers.** `@Lazy()` on the controller. `leyyo extract` writes its routes into
+`src/leyyo/gen/lazy.ts` from the source (the controller and the contract it extends); the server
 mounts them at start without importing the file, reports them on the hub and finds route
 conflicts and reserved paths there. The first call of any route loads the class once (calls that
 come meanwhile share the load), runs the checks that need the class (the input, security, signed

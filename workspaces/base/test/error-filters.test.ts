@@ -5,7 +5,7 @@ import {
   ConflictError,
   correlation,
   ErrorDef,
-  errorTexts,
+  errorI18n,
   Input,
   provider,
   type ErrorResponse,
@@ -95,7 +95,7 @@ const server = (): MemoryHttpProvider => memoryServer([OrderController, PlainCon
 
 afterEach(() => {
   httpErrorFilters.$testReset();
-  errorTexts.$testReset();
+  errorI18n.$testReset();
   correlation.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');

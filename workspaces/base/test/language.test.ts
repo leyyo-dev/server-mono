@@ -9,7 +9,7 @@ import {
   config,
   ConflictError,
   ErrorDef,
-  errorTexts,
+  errorI18n,
   Fqn,
   languagePolicy,
   packageAssets,
@@ -21,7 +21,7 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { contract, Get, HttpApi } from '@leyyo/common-http';
-import { texts } from '@leyyo/common-i18n';
+import { i18n } from '@leyyo/common-i18n';
 import { CallerLanguage } from '@leyyo/caller-language';
 import { locales } from '@leyyo/i18n-locale';
 import { Controller, HTTP_RESPONSE, httpServer, MemoryHttpProvider } from '@leyyo/server';
@@ -101,6 +101,13 @@ beforeEach(() => {
     path.join(dir, 'en-x-foo-bar.json'),
     JSON.stringify({ 'velo.shop.error': { OrderLockedError: 'Foo order {{orderId}} is locked' } }),
   );
+  // The default policy takes only the languages the application has texts in (nvl-1033).
+  for (const language of ['pt', 'tr', 'zh']) {
+    fs.writeFileSync(
+      path.join(dir, `${language}.json`),
+      JSON.stringify({ 'velo.shop.page': { title: language } }),
+    );
+  }
   packageAssets.useAppDir(path.join(root, 'assets'));
   config.load({ sources: [testTool.source()] });
 });
@@ -129,7 +136,7 @@ describe('the language policy end to end', () => {
   test('[server-t238] with it regions, scripts, custom locales and aliases reach Content-Language', async () => {
     locales.register('en-x-foo-bar', { parent: 'en', aliases: ['en-Foo-Bar'] });
     locales.attach();
-    errorTexts.use(texts.errorSource);
+    errorI18n.use(i18n.errorSource);
     assert.equal(languagePolicy.isUsed, true);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
@@ -154,7 +161,7 @@ describe('the language policy end to end', () => {
   });
 
   test('[server-t239] an answer in the language of the call varies by Accept-Language', async () => {
-    errorTexts.use(texts.errorSource);
+    errorI18n.use(i18n.errorSource);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
     const headers = { 'accept-language': 'tr' };
@@ -169,7 +176,7 @@ describe('the language policy end to end', () => {
     assert.equal(own.headers['Content-Language'], undefined);
   });
   test('[server-t240] an error answer names the language its message is in, en without a text of the call', async () => {
-    errorTexts.use(texts.errorSource);
+    errorI18n.use(i18n.errorSource);
     const server = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
     const turkish = await server.inject({

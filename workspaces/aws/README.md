@@ -50,7 +50,7 @@ export const handler = AwsLambdaProvider.handler();
 ```
 
 - The first call starts the application (the cold start: config, bootstrap, routes); later calls reuse it.
-- The application's assets (`types.json` of `leyyo gen`, texts, static files) are the `assets` folder next to the module that calls `AwsLambdaProvider.handler()`, the entry module, when it has one: Lambda runs its own main script, so the folder next to `process.argv[1]` is not the application's. A built function (`dist/index.js` with `dist/assets`) needs no `packageAssets.useAppDir(...)` call; one the application makes itself still wins, and is needed when the handler is created in another folder than the assets (server-t645).
+- The application's assets (`types.json` of `leyyo extract`, texts, static files) are the `assets` folder next to the module that calls `AwsLambdaProvider.handler()`, the entry module, when it has one: Lambda runs its own main script, so the folder next to `process.argv[1]` is not the application's. A built function (`dist/index.js` with `dist/assets`) needs no `packageAssets.useAppDir(...)` call; one the application makes itself still wins, and is needed when the handler is created in another folder than the assets (server-t645).
 - The answer has the shape of the event: API Gateway, or ALB with its status text (and multi-value headers when they are on).
 - A request without a correlation header (`Correlation-Id` unless `CORRELATION_HEADER` renames it; none with `CORRELATION=off`) takes the Lambda request id (`.lambda({ correlateRequestId: false })` turns it off).
 - Base64 bodies and multipart forms are read like on a server, within `bodyLimitBytes` and `uploadLimitBytes`.

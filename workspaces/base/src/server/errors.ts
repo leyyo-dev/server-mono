@@ -3,7 +3,7 @@ import {
   type BaseError,
   callLanguage,
   errorHeaders,
-  errorTexts,
+  errorI18n,
   HIDDEN_ERROR_NAMES,
   toErrorResult,
 } from '@leyyo/core';
@@ -89,7 +89,7 @@ function alignedStatus(reply: HttpReply, standard: HttpReply): HttpReply {
  * An error reply with `Content-Language` when the process has error texts: the core wrote its
  * message, and its items', in the language of the call (`toErrorResult`); `Vary` names
  * `Accept-Language`, so a cache keeps an answer per language. With `error`, the header names the
- * language its message is really in (`errorTexts.languageOf`): `en`, the language of the messages
+ * language its message is really in (`errorI18n.languageOf`): `en`, the language of the messages
  * in code, when the call's language has no text of it. A hidden 5xx (`HIDDEN_ERROR_NAMES`) has no text
  * of the call and stays as it is.
  */
@@ -97,7 +97,7 @@ export function localizeErrorReply(reply: HttpReply, error?: BaseError): HttpRep
   const name = (reply.body as { name?: unknown } | undefined)?.name;
   if (
     (typeof name === 'string' && HIDDEN_ERROR_NAMES.has(name)) ||
-    errorTexts.source === undefined
+    errorI18n.source === undefined
   ) {
     return reply;
   }
@@ -106,8 +106,7 @@ export function localizeErrorReply(reply: HttpReply, error?: BaseError): HttpRep
     headers: varyHeader.add(
       {
         ...reply.headers,
-        'Content-Language':
-          error === undefined ? callLanguage.locale : errorTexts.languageOf(error),
+        'Content-Language': error === undefined ? callLanguage.locale : errorI18n.languageOf(error),
       },
       'Accept-Language',
     ),

@@ -5,11 +5,11 @@ import {
   ConflictError,
   defineNamespace,
   ErrorDef,
-  errorTexts,
+  errorI18n,
   Field,
   Input,
   languagePolicy,
-  MapErrorTextSource,
+  type ErrorI18nSource,
   Output,
   provider,
 } from '@leyyo/core';
@@ -76,12 +76,13 @@ class NoteController {
   }
 }
 
-const TEXTS = new MapErrorTextSource({
+const TRANSLATIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   tr: { 'test.call-after.OrderLockedError': 'Sipariş {{orderId}} kilitli' },
-});
+};
+const TEXTS: ErrorI18nSource = { text: (key, locale) => TRANSLATIONS[locale]?.[key] };
 
 afterEach(() => {
-  errorTexts.$testReset();
+  errorI18n.$testReset();
   callLanguage.$testReset();
   languagePolicy.$testReset();
   httpServer.$testReset();
@@ -133,7 +134,7 @@ describe('what a call left in its context reaches its answer', () => {
   });
 
   test("[server-t706] an error of the handler is answered in the call's language, without the headers of a success", async () => {
-    errorTexts.use(TEXTS);
+    errorI18n.use(TEXTS);
     const memory = memoryServer([NoteController]);
     const reply = await memory.inject({
       method: 'GET',

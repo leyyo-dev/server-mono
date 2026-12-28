@@ -23,14 +23,14 @@ import {
   DeveloperError,
   developerWarnings,
   ErrorDef,
-  errorTexts,
+  errorI18n,
   Field,
   Input,
   Integer,
   Injectable,
   OnServe,
   languagePolicy,
-  MapErrorTextSource,
+  type ErrorI18nSource,
   MultipleError,
   Output,
   packageAssets,
@@ -297,7 +297,7 @@ const file = (size: number, type: string): HttpFile => new File(['x'.repeat(size
 const server = (): MemoryHttpProvider => memoryServer([OrderController]);
 
 afterEach(() => {
-  errorTexts.$testReset();
+  errorI18n.$testReset();
   callLanguage.$testReset();
   languagePolicy.$testReset();
   correlation.$testReset();
@@ -980,13 +980,14 @@ class LangController {
   }
 }
 
-const TEXTS = new MapErrorTextSource({
+const TRANSLATIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   tr: {
     OrderLockedError: 'Sipariş {{orderId}} kilitli',
     MultipleError: 'Birden çok hata',
     'leyyo.http.RouteNotFoundError': '{{method}} {{path}} için yol yok',
   },
-});
+};
+const TEXTS: ErrorI18nSource = { text: (key, locale) => TRANSLATIONS[locale]?.[key] };
 
 function langServer(): MemoryHttpProvider {
   const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
@@ -996,7 +997,7 @@ function langServer(): MemoryHttpProvider {
 
 describe('error texts', () => {
   test("[server-t172] an error answers in the call's language, with Content-Language", async () => {
-    errorTexts.use(TEXTS);
+    errorI18n.use(TEXTS);
     const memory = langServer();
     const reply = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr-TR' });
     assert.equal(reply.status, 409);
@@ -1011,7 +1012,7 @@ describe('error texts', () => {
   });
 
   test('[server-t173] the items of a multiple error are localized one by one', async () => {
-    errorTexts.use(TEXTS);
+    errorI18n.use(TEXTS);
     const reply = await langServer().inject({
       method: 'GET',
       path: '/orders-api/lang/tr?multi=true',
@@ -1027,7 +1028,7 @@ describe('error texts', () => {
     const plain = await memory.inject({ method: 'GET', path: '/orders-api/lang/tr' });
     assert.equal(plain.headers['Content-Language'], undefined);
     testMatch.like(plain.body, { message: 'Order 5 is locked' });
-    errorTexts.use(TEXTS);
+    errorI18n.use(TEXTS);
     callLanguage.setDefault('tr');
     const missing = await memory.inject({ method: 'GET', path: '/orders-api/nothing' });
     assert.equal(missing.status, 404);
@@ -1036,7 +1037,10 @@ describe('error texts', () => {
   });
 
   test('[server-t175] 5xx answers keep their hidden message', () => {
-    errorTexts.use(new MapErrorTextSource({ tr: { DeveloperError: 'Geliştirici hatası' } }));
+    const translations: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      tr: { DeveloperError: 'Geliştirici hatası' },
+    };
+    errorI18n.use({ text: (key, locale) => translations[locale]?.[key] });
     callLanguage.setDefault('tr');
     const reply = errorReply(new DeveloperError('test.broken'));
     assert.equal(reply.status, 500);
@@ -1045,7 +1049,10 @@ describe('error texts', () => {
   });
 
   test('[server-t176] a locale accepted by a locale package is the Content-Language; texts of its base', async () => {
-    errorTexts.use(TEXTS);
+    // The fallback of a locale to its base is the source's own.
+    errorI18n.use({
+      text: (key, locale) => TEXTS.text(key, new Intl.Locale(locale).language),
+    });
     languagePolicy.use({
       accept: (tag) => new Intl.Locale(tag).toString(),
       negotiate: (header) => header,
@@ -1060,7 +1067,7 @@ describe('error texts', () => {
   });
 
   test('[server-t465] the server never reads Accept-Language itself; only the language of the call counts', async () => {
-    errorTexts.use(TEXTS);
+    errorI18n.use(TEXTS);
     const memory = langServer();
     const missing = await memory.inject({
       method: 'GET',

@@ -27,7 +27,7 @@ import { memoryServer } from './fixtures.ts';
 
 const FQN = 'server-test.SecuredReportController';
 const URL_OF = new URL('./fixtures-isolated/secured-report.controller.ts', import.meta.url).href;
-/** The record `leyyo gen` writes: the class authenticates and loads the grants of every route. */
+/** The record `leyyo extract` writes: the class authenticates and loads the grants of every route. */
 const SECURITY = { authenticate: [], loadPermissions: true };
 const DATA = {
   options: { path: '/secured' },

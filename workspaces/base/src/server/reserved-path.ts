@@ -23,7 +23,7 @@ export interface ReservedPath {
    * @param target - What added it (a controller's member, `httpServer.addRoute`), for the error.
    * @param owner - The class that serves it. One whose FQN starts with `leyyo.` is Leyyo's own; a
    * class of any other namespace serves only the routes of a contract of Leyyo it extends
-   * (`class TextController extends TextReadApi`). Without a class it is never Leyyo's.
+   * (`class I18nController extends I18nReadApi`). Without a class it is never Leyyo's.
    * @throws {DeveloperError} `leyyo.http.reserved-path`.
    */
   check(
@@ -68,7 +68,7 @@ class ReservedPathImpl implements ReservedPath {
         ...(route.method === undefined ? {} : { method: route.method }),
         target,
         hint: `Paths under ${RESERVED_PREFIX}/ belong to the endpoints of Leyyo (health, metrics, ...); a route of the application there could hide one of them. A class of the application serves only the routes of a contract of Leyyo it extends, and never from a @Lazy() controller, whose class is not known at start.`,
-        fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics'). To serve a contract of Leyyo, extend it without @Lazy(): @Controller() class TextController extends TextReadApi.`,
+        fix: `Move the route out of ${RESERVED_PREFIX}/, e.g. @Get('/admin/metrics') instead of @Get('${RESERVED_PREFIX}/metrics'). To serve a contract of Leyyo, extend it without @Lazy(): @Controller() class I18nController extends I18nReadApi.`,
       },
     );
   }
