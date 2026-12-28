@@ -18,6 +18,7 @@ import {
   type HttpErrorFilter,
 } from '@leyyo/server';
 import { TemplateProvider, type TemplateData } from '@leyyo/template';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The media type of a rendered page. */
 const HTML = 'text/html; charset=utf-8';
@@ -115,9 +116,9 @@ class HttpRenderImpl implements HttpRender {
 /** The defaults of the `@Render` routes: `httpRender.configure({ error: 'error' })`. */
 export const httpRender: HttpRender = new HttpRenderImpl();
 
-const renderDef = builtin('leyyo.http.Render', () =>
+const renderDef = builtin(FQN.of('Render'), () =>
   registry.define<RenderEntry, 'method'>({
-    fqn: 'leyyo.http.Render',
+    fqn: FQN.of('Render'),
     targets: ['method'],
     contexts: ['http'],
     tags: ['http'],

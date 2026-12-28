@@ -78,6 +78,7 @@ import {
   type HttpServerProvider,
 } from '@leyyo/server';
 import type { HandlerContext } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The behaviour every HTTP server provider must have, run against a real port with `fetch`:
@@ -174,6 +175,7 @@ class NoteDto {
   theme?: string;
 }
 
+@Fqn(FQN)
 @HttpApi('/orders')
 class SuiteApi {
   @Get('/:orderId')
@@ -1093,7 +1095,7 @@ class RecordMergeDto {
   name?: string;
 }
 
-@Fqn('leyyo.server.testing.SuiteOperationDto')
+@Fqn(FQN)
 class SuiteOperationDto {
   @Field('leyyo.core.PlainText')
   op!: string;
@@ -1119,7 +1121,7 @@ class RecordJsonPatchDto {
 
 /** An input-stage check of the record route: no operation on the root of the record. */
 const notRootDef = defineCheck({
-  fqn: 'leyyo.server.testing.NotRoot',
+  fqn: FQN.of('NotRoot'),
   contexts: ['http'],
   stage: 'input',
   failure: ForbiddenError,

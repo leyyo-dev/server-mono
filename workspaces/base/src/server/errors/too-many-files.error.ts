@@ -1,5 +1,5 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** A multipart form has more files than the server takes (`MULTIPART_FILES_LIMIT`). */
 @ErrorDef(FQN, {

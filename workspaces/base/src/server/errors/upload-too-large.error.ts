@@ -1,5 +1,5 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** An uploaded file is larger than its field takes. */
 @ErrorDef(FQN, {

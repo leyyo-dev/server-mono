@@ -1,5 +1,5 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /**
  * A stream answer (server-sent events, NDJSON) on a platform that cannot send an answer in parts

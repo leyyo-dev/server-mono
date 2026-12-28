@@ -1,7 +1,7 @@
 // The guard first: a second copy fails before any of its code runs; it imports @leyyo/core, which
 // loads the Symbol.metadata polyfill the decorators below need and the call scope the server's
 // requests run in.
-import './guard.ts';
+import './leyyo/guard.ts';
 // The platform catalog: its start check (`platformCheck.check`, a lifecycle extension) warns of a
 // container platform without its preset, without trusted proxies or without a reader of its
 // header. Imported here, so every server package runs it and none imports it (server-34).

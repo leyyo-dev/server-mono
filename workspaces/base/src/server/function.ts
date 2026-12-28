@@ -23,8 +23,9 @@ import {
 import { requestTarget } from './request-target.ts';
 import { HttpRouter, type RouteMatch } from './router.ts';
 import { bufferReply, withoutStream } from './stream.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.HttpFunctionProvider');
+const log = logger.named(FQN.of('HttpFunctionProvider'));
 
 /** A request a function platform hands over, before its route is known (`OPTIONS` included). */
 export type FunctionRequest = Omit<HttpRequest, 'params' | 'method'> & { readonly method: string };

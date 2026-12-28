@@ -9,8 +9,9 @@ import {
 } from '@leyyo/core';
 import { SignedLinkMemoryConfig } from '../config/signed-link-memory.config.ts';
 import { memorySignedLinkStore } from '../testing/memory-signed-link-store.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.SignedLinks');
+const log = logger.named(FQN.of('SignedLinks'));
 
 /** How often the marks of ended links are pruned, at most: once an hour, on a use. */
 const PRUNE_EVERY_MS = 3_600_000;

@@ -8,6 +8,7 @@ import {
   testResets,
 } from '@leyyo/core';
 import type { HttpReply, HttpRequest } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** An error to answer, as an error filter sees it. */
 export interface HttpErrorCase {
@@ -79,11 +80,11 @@ export interface HttpErrorFilters {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.http.ErrorFilters');
+const log = logger.named(FQN.of('ErrorFilters'));
 
-const errorFilterDef = builtin('leyyo.http.ErrorFilter', () =>
+const errorFilterDef = builtin(FQN.of('ErrorFilter'), () =>
   registry.define<readonly HttpErrorFilter[], 'class' | 'method'>({
-    fqn: 'leyyo.http.ErrorFilter',
+    fqn: FQN.of('ErrorFilter'),
     targets: ['class', 'method'],
     contexts: ['http'],
     tags: ['http'],

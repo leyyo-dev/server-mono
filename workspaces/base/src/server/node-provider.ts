@@ -27,6 +27,7 @@ import {
 } from './provider.ts';
 import { HttpRouter, parseQuery } from './router.ts';
 import { abandonStream, pipeStream } from './stream.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** How often a warning of connections past `maxConnections` comes at most. */
 const DROP_WARN_EVERY_MS = 60_000;
@@ -39,7 +40,7 @@ const DROP_WARN_EVERY_MS = 60_000;
  * one (common-1892).
  */
 const outsideContexts = AsyncLocalStorage.snapshot();
-const log = logger.named('leyyo.http.NodeHttpServerProvider');
+const log = logger.named(FQN.of('NodeHttpServerProvider'));
 
 /** The share of a close's time kept for cutting the connections after the drain (`close`). */
 const CLOSE_MARGIN_SHARE = 0.1;

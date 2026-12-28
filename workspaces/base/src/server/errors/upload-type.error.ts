@@ -1,5 +1,5 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** An uploaded file has a media type its field does not take. */
 @ErrorDef(FQN, {

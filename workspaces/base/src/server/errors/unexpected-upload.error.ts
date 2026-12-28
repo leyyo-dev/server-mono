@@ -1,5 +1,5 @@
 import { BadRequestError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** A multipart form has a file in a field the route does not take (no `@Upload` of that name). */
 @ErrorDef(FQN, {

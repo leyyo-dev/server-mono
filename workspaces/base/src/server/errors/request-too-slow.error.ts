@@ -1,5 +1,5 @@
 import { ErrorDef, RequestTimeoutError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /**
  * A request did not arrive in full within the limit of a `node:http` server (`headersTimeoutMs`

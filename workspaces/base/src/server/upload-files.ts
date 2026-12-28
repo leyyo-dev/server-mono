@@ -18,6 +18,7 @@ import type { HttpFile } from '@leyyo/common-http';
 import { ServerConfig } from '../config/server.config.ts';
 import type { HttpReply } from './provider.ts';
 import type { HttpReplyStream } from './stream.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * Where the files of a multipart form are kept while the call runs (server-375): `'memory'` (the
@@ -55,7 +56,7 @@ export interface UploadPlacement {
 /** The start of the name of every temp file of an upload: `leyyo-upload-<pid>-<random>`. */
 export const UPLOAD_FILE_PREFIX = 'leyyo-upload-';
 
-const log = logger.named('leyyo.http.UploadFiles');
+const log = logger.named(FQN.of('UploadFiles'));
 
 /** How many chunks one `writev` takes (below the IOV_MAX of the platforms, 1024). */
 const WRITEV_BATCH = 1024;
@@ -548,9 +549,9 @@ class UploadFilesImpl implements UploadFiles {
 /** The temp files of uploads. */
 export const uploadFiles: UploadFiles = new UploadFilesImpl();
 
-const uploadStorageDef = builtin('leyyo.http.UploadStorage', () =>
+const uploadStorageDef = builtin(FQN.of('UploadStorage'), () =>
   registry.define<UploadStorageMode, 'class' | 'method'>({
-    fqn: 'leyyo.http.UploadStorage',
+    fqn: FQN.of('UploadStorage'),
     targets: ['class', 'method'],
     contexts: ['http'],
     tags: ['http'],

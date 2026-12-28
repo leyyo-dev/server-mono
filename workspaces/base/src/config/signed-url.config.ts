@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The links of `signedRoutes` (`SERVER_SIGNED_URL_*`). */
-@Config('leyyo.http.SignedUrlConfig', { prefix: 'SERVER_SIGNED_URL' })
+@Config(FQN, { prefix: 'SERVER_SIGNED_URL' })
 export class SignedUrlConfig {
   /**
    * `SERVER_SIGNED_URL_BASE_URL`: what is written before the path of a signed link, so the link is

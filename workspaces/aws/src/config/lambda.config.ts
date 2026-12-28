@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The AWS Lambda server (`SERVER_AWS_*`). */
-@Config('leyyo.http.AwsLambdaConfig', {
+@Config(FQN, {
   prefix: 'SERVER_AWS',
   validate: (values) => {
     const ms = values['settleMs'];

@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The Azure Functions server (`SERVER_AZURE_*`). */
-@Config('leyyo.http.AzureFunctionsConfig', {
+@Config(FQN, {
   prefix: 'SERVER_AZURE',
   validate: (values) => {
     const ms = values['settleMs'];

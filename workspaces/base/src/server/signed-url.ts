@@ -17,6 +17,7 @@ import { UrlSignatureMissingError } from './errors/url-signature-missing.error.t
 import { UrlSignatureUsedError } from './errors/url-signature-used.error.ts';
 import { signedLinks } from './signed-links.ts';
 import { HTTP_REQUEST, httpServer } from './server.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The query parameter that carries the signature of a link. */
 const SIGNATURE = 'signature';
@@ -438,7 +439,7 @@ class SignedRoutesImpl implements SignedRoutes {
 export const signedRoutes: SignedRoutes = new SignedRoutesImpl();
 
 const signedDef = defineCheck<SignedOptions | undefined>({
-  fqn: 'leyyo.http.Signed',
+  fqn: FQN.of('Signed'),
   contexts: ['http'],
   // The signature is the call's credential: a signed route needs no other security, and no
   // security layer either (`secures-itself`: no `leyyo.core.security.none` for it, and

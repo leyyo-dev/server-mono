@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-cloudflare",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "The Cloudflare servers of the Leyyo platform: Cloudflare Workers serve the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -61,13 +61,13 @@
   },
   "peerDependencies": {
     "@leyyo/common-http": "^2.0.81",
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/server": "^2.0.132",
     "@leyyo/server-fetch": "^0.1.4"
   },
   "devDependencies": {
     "@leyyo/common-http": "^2.0.81",
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/server": "*",
     "@leyyo/server-fetch": "*",
     "@leyyo/server-testing": "*",

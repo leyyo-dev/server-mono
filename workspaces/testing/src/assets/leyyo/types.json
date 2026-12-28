@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "package": {
+    "name": "@leyyo/server-testing"
+  },
+  "packages": {
+    "leyyo.http": "@leyyo/common-http"
+  },
+  "versions": {
+    "@leyyo/common-http": "2.0.99"
+  },
+  "types": {
+    "leyyo.server.testing.EntryBuildOptions": {
+      "fields": {
+        "entryPoints": {
+          "type": "string[]"
+        },
+        "outfile": {
+          "type": "string"
+        },
+        "bundle": {
+          "type": "boolean"
+        },
+        "platform": {
+          "type": "'node'"
+        },
+        "format": {
+          "type": "'esm'"
+        },
+        "target": {
+          "type": "string"
+        },
+        "keepNames": {
+          "type": "boolean"
+        },
+        "conditions": {
+          "type": "string[]"
+        },
+        "banner": {
+          "type": "leyyo.server.testing.EntryBuildOptions.banner"
+        },
+        "logLevel": {
+          "type": "'warning'"
+        },
+        "external": {
+          "type": "string[]"
+        }
+      }
+    },
+    "leyyo.server.testing.EntryBuildOptions.banner": {
+      "fields": {
+        "js": {
+          "type": "string"
+        }
+      }
+    },
+    "leyyo.server.testing.EntryRun": {
+      "fields": {
+        "answer": {
+          "type": "unknown"
+        },
+        "expected": {
+          "type": "unknown"
+        }
+      }
+    },
+    "leyyo.server.testing.EntryRunOptions": {
+      "fields": {
+        "entry": {
+          "type": "string"
+        },
+        "external": {
+          "type": "string[] | undefined"
+        }
+      }
+    },
+    "leyyo.server.testing.SuiteOptions": {
+      "fields": {
+        "isPathRefusedByPlatform": {
+          "type": "boolean | undefined"
+        },
+        "isHeaderWrittenByProvider": {
+          "type": "boolean | undefined"
+        },
+        "peer": {
+          "type": "string | undefined"
+        },
+        "isStreamed": {
+          "type": "boolean | undefined"
+        }
+      }
+    }
+  },
+  "handlers": {
+    "leyyo.server.testing.FuzzController.item": {
+      "input": "unknown"
+    },
+    "leyyo.server.testing.FuzzController.read": {
+      "input": "unknown"
+    },
+    "leyyo.server.testing.FuzzController.write": {
+      "input": "unknown"
+    },
+    "leyyo.server.testing.LegacyFuzzController.all": {
+      "input": "unknown"
+    },
+    "leyyo.server.testing.LegacyFuzzController.item": {
+      "input": "unknown"
+    },
+    "leyyo.server.testing.SuiteApi.label": {
+      "output": "string"
+    },
+    "leyyo.server.testing.SuiteApi.list": {
+      "input": "leyyo.http.PageQuery"
+    },
+    "leyyo.server.testing.SuiteApi.remove": {
+      "output": "undefined"
+    }
+  }
+}

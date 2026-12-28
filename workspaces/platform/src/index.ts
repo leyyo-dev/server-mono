@@ -1,5 +1,5 @@
 // The guard first: a second copy fails before any of its code runs.
-import './guard.ts';
+import './leyyo/guard.ts';
 import './literals.ts';
 import { lifecycleExtensions } from '@leyyo/core';
 import { platformCheck } from './platform-check.ts';

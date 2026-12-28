@@ -19,7 +19,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
-import { AzureFunctionsConfig } from './functions.config.ts';
+import { AzureFunctionsConfig } from './config/functions.config.ts';
 import { parseSetCookie } from 'cookie';
 
 /** Options of `.functions(...)`. */

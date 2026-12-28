@@ -1,5 +1,5 @@
 import { ContentTooLargeError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** A file field of a form has more files than its `maxCount` (`@Upload({ maxCount })`). */
 @ErrorDef(FQN, {

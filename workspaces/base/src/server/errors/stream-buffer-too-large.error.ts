@@ -1,5 +1,5 @@
 import { ErrorDef, InsufficientStorageError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /**
  * A stream answer read to its end (`bufferReply` with `maxBytes`, `httpServer.dispatch` of a bulk

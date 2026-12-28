@@ -13,6 +13,7 @@ import { UploadTooLargeError } from './errors/upload-too-large.error.ts';
 import { jsonRootKeys } from './json-root-keys.ts';
 import { LazyModule } from './lazy-module.ts';
 import { type UploadedFile, type UploadPlacement, UploadSpool } from './upload-files.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A request body as `HttpRequest` takes it: JSON (or form fields) and the files of a form. */
 export interface ReadBody {
@@ -88,7 +89,7 @@ export interface BodyLimits {
 /** Where a body comes from: a stream (a Node request) or a whole buffer (a function event). */
 export type BodySource = AsyncIterable<Uint8Array> | Uint8Array;
 
-const bodyLog = logger.named('leyyo.http.RequestBody');
+const bodyLog = logger.named(FQN.of('RequestBody'));
 
 const NO_BODY: ReadBody = { body: undefined, files: {} };
 
@@ -371,7 +372,7 @@ export const MULTIPART_PARTS_LIMIT = 1000;
 /** The most files of a multipart form (server-490), well below `MULTIPART_PARTS_LIMIT`. */
 export const MULTIPART_FILES_LIMIT = 100;
 
-const log = logger.named('leyyo.http.MultipartForm');
+const log = logger.named(FQN.of('MultipartForm'));
 
 /**
  * Adds a value of a form field to `fields`; a repeated field becomes a list. The value is always

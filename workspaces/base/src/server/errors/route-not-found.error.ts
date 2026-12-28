@@ -1,5 +1,5 @@
 import { ErrorDef, NotFoundError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** No route has the method and the path. */
 @ErrorDef(FQN, {

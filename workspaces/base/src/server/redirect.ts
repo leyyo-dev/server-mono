@@ -1,5 +1,6 @@
 import { defineInterceptor, DeveloperError, type HandlerContext } from '@leyyo/core';
 import { HTTP_REQUEST, HTTP_RESPONSE } from './server.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The statuses of a redirect. */
 export type RedirectStatus = 301 | 302 | 303 | 307 | 308;
@@ -131,7 +132,7 @@ interface RedirectEntry extends RedirectOptions {
 }
 
 const redirectDef = defineInterceptor<RedirectEntry>({
-  fqn: 'leyyo.http.Redirect',
+  fqn: FQN.of('Redirect'),
   contexts: ['http'],
   // A location belongs to its route: `pipeline.use` refuses it (`ROUTE_ONLY_TAG` of @leyyo/core,
   // written as its value, which an older core ignores; common-1752).

@@ -19,7 +19,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
-import { AwsLambdaConfig } from './lambda.config.ts';
+import { AwsLambdaConfig } from './config/lambda.config.ts';
 
 /** An API Gateway REST API (payload 1.0) or ALB event, as far as Leyyo reads it. */
 export interface AwsRestEvent {

@@ -1,10 +1,11 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The exception that lets a memory store of signed links run outside `development` and `test`
  * (`SERVER_SIGNED_LINK_MEMORY_*`).
  */
-@Config('leyyo.http.SignedLinkMemoryConfig', {
+@Config(FQN, {
   prefix: 'SERVER_SIGNED_LINK_MEMORY',
   onDemand: true,
 })

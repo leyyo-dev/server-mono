@@ -1,9 +1,10 @@
 import { logger, testResets } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** How often the watch looks at the event loop. */
 const TICK_MS = 100;
 
-const log = logger.named('leyyo.http.LoopWatch');
+const log = logger.named(FQN.of('LoopWatch'));
 
 /**
  * Watches the event loop while the server listens (server-526): when a tick comes late by

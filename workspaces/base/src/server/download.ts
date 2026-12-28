@@ -1,6 +1,7 @@
 import { defineInterceptor, DeveloperError, type HandlerContext } from '@leyyo/core';
 import { create as contentDisposition } from 'content-disposition';
 import { HTTP_RESPONSE } from './server.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** How a file is sent: its name, its media type, and whether the browser shows it or saves it. */
 export interface DownloadOptions {
@@ -83,7 +84,7 @@ class HttpDownloadImpl implements HttpDownload {
 export const httpDownload: HttpDownload = new HttpDownloadImpl();
 
 const downloadDef = defineInterceptor<DownloadDecoratorOptions<unknown>>({
-  fqn: 'leyyo.http.Download',
+  fqn: FQN.of('Download'),
   contexts: ['http'],
   // `ANSWERS_RESULT_TAG` of @leyyo/core (written as its value, which an older core ignores): the
   // result is written as the file, never sent as it is, so the route needs no `@Output`. A file

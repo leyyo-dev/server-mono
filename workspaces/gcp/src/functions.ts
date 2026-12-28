@@ -22,7 +22,7 @@ import {
   type HttpReply,
   type HttpServerSetupOptions,
 } from '@leyyo/server';
-import { GoogleFunctionsConfig } from './functions.config.ts';
+import { GoogleFunctionsConfig } from './config/functions.config.ts';
 import { bodyParsers } from './body-parsers.ts';
 
 /** Options of `.functions(...)`. */

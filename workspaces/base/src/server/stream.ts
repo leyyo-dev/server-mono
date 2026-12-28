@@ -6,8 +6,9 @@ import { errorReply } from './errors.ts';
 import { StreamBufferTimeoutError } from './errors/stream-buffer-timeout.error.ts';
 import { StreamBufferTooLargeError } from './errors/stream-buffer-too-large.error.ts';
 import type { HttpReply } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.ReplyStream');
+const log = logger.named(FQN.of('ReplyStream'));
 
 /**
  * How a stream goes out: server-sent events or newline-delimited JSON, which the server writes

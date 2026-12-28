@@ -126,8 +126,9 @@ import {
   isItemStreamType,
   streamFormatOf,
 } from './stream.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.HttpServer');
+const log = logger.named(FQN.of('HttpServer'));
 
 /** The environments of a developer machine and of tests, where the routes are not warmed up. */
 const LOCAL_ENVIRONMENTS: readonly Environment[] = ['development', 'test'];
@@ -186,9 +187,9 @@ if (!stereotypes.has('controller')) {
   });
 }
 
-const controllerDef = builtin('leyyo.http.Controller', () =>
+const controllerDef = builtin(FQN.of('Controller'), () =>
   defineHost<ControllerOptions | undefined>({
-    fqn: 'leyyo.http.Controller',
+    fqn: FQN.of('Controller'),
     context: 'http',
     stereotype: 'controller',
   }),

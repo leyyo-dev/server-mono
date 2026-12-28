@@ -44,8 +44,9 @@ import { httpServerMetrics } from './metrics.ts';
 import { httpStatic } from './static.ts';
 import type { HttpReplyStream } from './stream.ts';
 import { varyHeader } from './vary.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.HttpServerProvider');
+const log = logger.named(FQN.of('HttpServerProvider'));
 
 /** The order of the methods of an `Allow` header. */
 const ALLOW_ORDER: readonly string[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];

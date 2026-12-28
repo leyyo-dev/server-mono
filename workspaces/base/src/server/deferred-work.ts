@@ -1,6 +1,7 @@
 import { asl, logger } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.DeferredWork');
+const log = logger.named(FQN.of('DeferredWork'));
 
 /**
  * The work one call of a function platform defers (`asl.defer`, `backgroundWork.defer`), for a

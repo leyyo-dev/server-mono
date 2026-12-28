@@ -12,6 +12,7 @@ import {
   type HttpServerProvider,
 } from '@leyyo/server';
 import type { SuiteSender } from './server-suite.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The shared input fuzz tests (server-313): the same odd requests (inherited keys in queries and
@@ -78,7 +79,7 @@ function bodyOf(body: unknown): unknown {
 
 /** The routes of the suite; every one answers what it got (`Seen`). */
 @Controller({ path: '/fuzz' })
-@Fqn('leyyo.server.testing.FuzzController')
+@Fqn(FQN)
 class FuzzController {
   @Get('/echo')
   @NoInput()
@@ -104,7 +105,7 @@ class FuzzController {
 
 /** Routes of a legacy API, matched in any case (server-26). */
 @Controller({ path: '/legacy', isCaseInsensitive: true })
-@Fqn('leyyo.server.testing.LegacyFuzzController')
+@Fqn(FQN)
 class LegacyFuzzController {
   @Get('/items/:itemId')
   @NoInput()

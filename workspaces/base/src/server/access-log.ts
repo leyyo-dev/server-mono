@@ -1,6 +1,7 @@
 import { config, correlation, deployment, logger } from '@leyyo/core';
 import { ServerConfig } from '../config/server.config.ts';
 import type { HttpReply } from './provider.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * What the access log reads of a request (an `HttpRequest` is one): also a request no route took
@@ -32,7 +33,7 @@ export interface AccessLog {
   ): void;
 }
 
-const log = logger.named('leyyo.http.Access');
+const log = logger.named(FQN.of('Access'));
 
 class AccessLogImpl implements AccessLog {
   get isOn(): boolean {

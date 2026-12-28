@@ -1,10 +1,11 @@
 import { Alias, Config, Field, Port } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The longest timer Node.js runs as given (2^31 - 1 ms); a longer one fires after 1 ms. */
 export const MAX_TIMER_MS = 2_147_483_647;
 
 /** The HTTP server (`SERVER_*`); the maintenance switch is `MaintenanceConfig` (`SERVER_MAINTENANCE_*`). */
-@Config('leyyo.http.ServerConfig', {
+@Config(FQN, {
   prefix: 'SERVER',
   validate: (values) => {
     const isTimer = (ms: unknown): boolean =>

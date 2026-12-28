@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { logger } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.http.GoogleFunctionsProvider');
+const log = logger.named(FQN.of('GoogleFunctionsProvider'));
 
 /** The body parsers of `body-parser` the Functions Framework puts in front of every function. */
 const PARSERS = ['json', 'raw', 'text', 'urlencoded'] as const;

@@ -1,5 +1,5 @@
 import { ErrorDef, RangeNotSatisfiableError } from '@leyyo/core';
-import { FQN } from '../../namespace.ts';
+import { FQN } from '../../leyyo/namespace.ts';
 
 /** A range that is outside the file. */
 @ErrorDef(FQN, {

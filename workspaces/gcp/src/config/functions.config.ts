@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The Cloud Run functions server (`SERVER_GCP_*`). */
-@Config('leyyo.http.GoogleFunctionsConfig', {
+@Config(FQN, {
   prefix: 'SERVER_GCP',
   validate: (values) => {
     const ms = values['settleMs'];

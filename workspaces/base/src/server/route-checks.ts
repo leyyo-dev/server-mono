@@ -514,6 +514,7 @@ class RouteChecksImpl implements RouteChecks {
     if (!isClosing || this._isSuppressed(problem.key, target)) {
       return undefined;
     }
+    // eslint-disable-next-line leyyo/developer-error-key -- the check that found the problem names its key as a literal
     return new DeveloperError(problem.code, problem.message, {
       ...problem.params,
       warning: problem.key,

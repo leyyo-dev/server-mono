@@ -1,6 +1,7 @@
 import { type AnyClass, config, getFqn, hub, logger, systemInfo, testResets } from '@leyyo/core';
 import type { HttpMethod } from '@leyyo/common-http';
 import { MaintenanceConfig } from '../config/maintenance.config.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A maintenance command, sent down by the central application on `http.maintenance-on` and
@@ -56,7 +57,7 @@ export interface HttpMaintenance {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.http.Maintenance');
+const log = logger.named(FQN.of('Maintenance'));
 
 const FIELDS = ['service', 'pod', 'controller', 'method', 'path', 'reason', 'until', 'by', 'page'];
 
