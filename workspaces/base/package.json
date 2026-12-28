@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server",
-  "version": "2.0.171",
+  "version": "2.0.172",
   "description": "The Leyyo server for Node.js: the HTTP contract (routes, sources, statuses), the http-server area and its providers' base, the router and function platforms",
   "keywords": [
     "leyyo",
@@ -79,23 +79,23 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/cli-ts": "^2.0.53",
+    "@leyyo/cli-ts": "^2.0.54",
     "@leyyo/common-http": "^2.0.103",
     "@leyyo/core": "^2.0.322",
     "@leyyo/platform": "^0.1.0",
     "@leyyo/protect": "^2.0.35"
   },
   "devDependencies": {
-    "@leyyo/caller": "^2.0.23",
-    "@leyyo/caller-language": "^2.0.16",
-    "@leyyo/cli-ts": "^2.0.53",
+    "@leyyo/caller": "^2.0.24",
+    "@leyyo/caller-language": "^2.0.17",
+    "@leyyo/cli-ts": "^2.0.54",
     "@leyyo/common-http": "^2.0.103",
     "@leyyo/common-i18n": "^2.0.69",
     "@leyyo/core": "^2.0.322",
-    "@leyyo/i18n-locale": "^2.0.21",
+    "@leyyo/i18n-locale": "^2.0.23",
     "@leyyo/platform": "*",
     "@leyyo/protect": "^2.0.35",
-    "@leyyo/security": "^2.0.63",
+    "@leyyo/security": "^2.0.64",
     "@leyyo/server-testing": "*",
     "@leyyo/test-velo": "^2.0.29",
     "@types/busboy": "^1.5.5",

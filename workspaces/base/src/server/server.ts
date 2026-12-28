@@ -1309,7 +1309,7 @@ class HttpServerImpl implements HttpServer {
           routes: this._versions.length,
         });
         // A line per route only on a developer machine (the user, 2026-12-23): in a deployed
-        // service they are noise in the logs, and `leyyo list routes` reads them from the manifest.
+        // service they are noise in the logs, and `leyyo list route` reads them from the manifest.
         if (config.isLoaded && config.get(CommonConfig).deployEnv === 'development') {
           for (const version of this._versions) {
             log.info('route', {

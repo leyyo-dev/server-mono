@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-28)
+
+name leyyo list route by its singular word
+
 ## 2.0.25 (2026-12-28)
 
 leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
