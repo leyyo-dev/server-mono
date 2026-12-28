@@ -318,7 +318,7 @@ Hono and Elysia.
 Decided by the session that works the `per` items of leyyo/common-mono's `docs/todo.md`, not by
 the user.
 
-- **The case.** The comparison with NestJS (nest-vs-leyyo-mono, input, nvl-t221) sends an order
+- **The case.** The comparison with NestJS (vs-nest-mono, input, nvl-t221) sends an order
   with 100,000 more keys (0.95 MB, under the 1 MiB body limit). Leyyo answered 422 (`more than 1000
 keys` at `$`) after blocking its event loop for about 25 ms warm (67.5 ms in a fresh process):
   `JSON.parse` 14 ms, then `Object.keys` of the object the input pipeline lists 9 ms. NestJS on
