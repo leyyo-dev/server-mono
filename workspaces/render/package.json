@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-render",
-  "version": "2.0.24",
+  "version": "2.0.25",
   "description": "@Render: the answer of a route as a page of a template (the template area of @leyyo/template), and its error page",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,12 +58,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/server": "^2.0.0",
     "@leyyo/template": "^2.0.24"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/server": "*",
     "@leyyo/server-testing": "*",
     "@leyyo/template": "^2.0.24"

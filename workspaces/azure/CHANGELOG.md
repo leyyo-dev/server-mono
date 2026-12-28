@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-28)
+
+leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
+
 ## 2.0.38 (2026-12-28)
 
 errorI18n of core names the translated error texts; I18n names in the hooks (i18n-150); leyyo extract in the hints (cli-1087)

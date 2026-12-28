@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-link-sql",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "description": "The marks of signed links made for one use on a SQL connection of @leyyo/sql (the table signed_link_uses), for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -41,7 +41,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -57,23 +57,23 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/server": "^2.0.66",
-    "@leyyo/sql": "^2.0.41"
+    "@leyyo/sql": "^2.0.63"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.321",
-    "@leyyo/newsql-cockroachdb": "^2.0.8",
-    "@leyyo/newsql-spanner": "^2.0.15",
-    "@leyyo/newsql-tidb": "^2.0.9",
-    "@leyyo/newsql-yugabytedb": "^2.0.8",
+    "@leyyo/core": "^2.0.322",
+    "@leyyo/newsql-cockroachdb": "^2.0.30",
+    "@leyyo/newsql-spanner": "^2.0.39",
+    "@leyyo/newsql-tidb": "^2.0.32",
+    "@leyyo/newsql-yugabytedb": "^2.0.31",
     "@leyyo/server": "*",
     "@leyyo/server-testing": "*",
-    "@leyyo/sql": "^2.0.41",
-    "@leyyo/sql-mssql": "^2.0.13",
-    "@leyyo/sql-mysql": "^2.0.13",
-    "@leyyo/sql-oracle": "^2.0.13",
-    "@leyyo/sql-postgres": "^2.0.33",
-    "@leyyo/sql-sqlite": "^2.0.13"
+    "@leyyo/sql": "^2.0.63",
+    "@leyyo/sql-mssql": "^2.0.40",
+    "@leyyo/sql-mysql": "^2.0.39",
+    "@leyyo/sql-oracle": "^2.0.43",
+    "@leyyo/sql-postgres": "^2.0.45",
+    "@leyyo/sql-sqlite": "^2.0.41"
   }
 }

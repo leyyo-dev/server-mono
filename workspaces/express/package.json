@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/server-express",
-  "version": "2.0.38",
+  "version": "2.0.39",
   "description": "The Express server of the Leyyo platform: Express serves the routes of @leyyo/server",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,13 +58,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/common-http": "^2.0.102",
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/common-http": "^2.0.103",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/server": "^2.0.154"
   },
   "devDependencies": {
-    "@leyyo/common-http": "^2.0.102",
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/common-http": "^2.0.103",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/server": "*",
     "@leyyo/server-testing": "*",
     "@types/express": "^5.0.6"
