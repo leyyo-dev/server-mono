@@ -644,6 +644,90 @@ describe('routes without security', () => {
     }
   });
 
+  test('[server-t783] a route that only the app secures is told of when the grants are loaded and nothing asks for one; a rule of the route, the class or the app says it', async () => {
+    const appRule = (name: string, tag: string) =>
+      defineCheck({
+        fqn: `velo.test.${name}`,
+        contexts: ['http'],
+        tags: ['security', tag],
+        failure: ConflictError,
+        defaultCallback: () => true,
+      });
+    const authenticate = appRule('AppAuthenticate', 'authenticates');
+    const loadGrants = appRule('AppLoadGrants', 'loads-grants');
+    const checkToken = appRule('AppCheckToken', 'checks-token');
+    const Authenticated = authenticate.factory(() => authenticate.decorate(undefined));
+    @Controller({ path: '/staff' })
+    @Fqn('acme.staff.StaffController')
+    class StaffController {
+      @Get('/new')
+      @Output('string')
+      added(): string {
+        return 'new';
+      }
+      @Get('/me')
+      @Authenticated()
+      @Output('string')
+      me(): string {
+        return 'me';
+      }
+      @Get('/payroll')
+      @Secured()
+      @Output('string')
+      payroll(): string {
+        return 'payroll';
+      }
+      @Get('/hours')
+      @Open()
+      @Output('string')
+      hours(): string {
+        return 'hours';
+      }
+    }
+    const warned = warnings();
+    const toldWith = async (add: () => void): Promise<unknown[]> => {
+      const before = warned().length;
+      httpServer.$testReset();
+      provider.$testClear('http-server');
+      add();
+      try {
+        const memory = MemoryHttpProvider.create().attach();
+        httpServer.mount({ controllers: [StaffController] });
+        assert.equal((await memory.inject({ method: 'GET', path: '/staff/new' })).status, 200);
+      } finally {
+        pipeline.$testReset();
+      }
+      return warned()
+        .slice(before)
+        .filter((w) => w.key === 'leyyo.server.route.unruled')
+        .map((w) => w.params['target']);
+    };
+    testMatch.same(
+      await toldWith(() => {
+        pipeline.use(authenticate);
+        pipeline.use(loadGrants);
+        pipeline.use(checkToken);
+      }),
+      ['StaffController.added'],
+    );
+    // Without the grants loaded the application has no roles to ask for.
+    testMatch.same(
+      await toldWith(() => {
+        pipeline.use(authenticate);
+      }),
+      [],
+    );
+    // A rule for the app that decides says it for every route.
+    testMatch.same(
+      await toldWith(() => {
+        pipeline.use(authenticate);
+        pipeline.use(loadGrants);
+        pipeline.use(securedDef);
+      }),
+      [],
+    );
+  });
+
   test('[server-t738] a class named leyyo.* is checked as any other: its name opens nothing', async () => {
     const warned = warnings();
     mount();

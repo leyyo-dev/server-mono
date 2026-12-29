@@ -40,9 +40,29 @@ class VaryHeaderImpl implements VaryHeader {
     headers: Readonly<Record<string, string | readonly string[]>>,
     ...names: readonly string[]
   ): Record<string, string | readonly string[]> {
+    const keys = Object.keys(headers);
+    if (names.length === 1 && !keys.some((key) => key.toLowerCase() === 'vary')) {
+      // Most answers carry no `Vary` yet: nothing to join (common-1892).
+      const only = names[0]?.trim() ?? '';
+      return only === '' || only.includes(',')
+        ? this._joined(headers, keys, names)
+        : { ...headers, Vary: only };
+    }
+    return this._joined(headers, keys, names);
+  }
+
+  private _joined(
+    headers: Readonly<Record<string, string | readonly string[]>>,
+    keys: readonly string[],
+    names: readonly string[],
+  ): Record<string, string | readonly string[]> {
     const out: Record<string, string | readonly string[]> = {};
     const known: (string | readonly string[])[] = [];
-    for (const [name, value] of Object.entries(headers)) {
+    for (const name of keys) {
+      const value = headers[name];
+      if (value === undefined) {
+        continue;
+      }
       if (name.toLowerCase() === 'vary') {
         known.push(value);
       } else {

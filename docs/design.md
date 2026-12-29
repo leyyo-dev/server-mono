@@ -379,3 +379,20 @@ shipped names stood in for it. Now the controller states it: `@Controller({ hasO
   outside leyyo mounts `I18nReadApi`. Only the routes the contract declares, by method and path.
 - **Left by the name on purpose**: paths under `/leyyo/` (`reservedPath`) and maintenance. The
   playbook's hook server serves `/leyyo/hooks` from controllers of its own with such a name.
+
+## Two differences to NestJS that stay (2026-12-29, server-781, server-782)
+
+Decided by the session that worked the todo, not by the user.
+
+- **A pull stream whose handler keeps events of its own is not counted.** The queue of `events.on`
+  or of a shared ticker lives inside the handler's generator, where no runtime can see it, so the
+  server can neither bound it nor warn before the reader stalls. It says so once per route when it
+  cuts the reader (`eventSource: 'pull'` and the hint to declare `source: 'push'`). Making push the
+  default was refused: a reader that pauses would lose events it gets today (server-572).
+- **A generator that waits without `ctx.signal` ends at the end of its wait.** JavaScript queues
+  `return()` behind a pending `next()`; nothing outside the generator can end its `await`. The
+  warning after a second names the route.
+- **The RSS of an unread 11 MB answer and the small request on a kept-alive connection.** 14 against
+  13.5 MB a client (1.04 times), 0.06 to 0.09 ms. Neither has one cause left to cut: a profile shows
+  no function of its own above 0.8 µs. What each request allocates was cut on 2026-12-29 (the
+  field rules kept per class, the params of an error copied less).

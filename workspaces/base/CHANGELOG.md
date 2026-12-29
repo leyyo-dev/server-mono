@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.173 (2026-12-29)
+
+server: a warning for the routes whose only security is the app's and decides nothing (security-388); access log and vary header do less per request
+
 ## 2.0.172 (2026-12-28)
 
 name leyyo list route by its singular word

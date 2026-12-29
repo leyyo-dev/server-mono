@@ -22,7 +22,8 @@ export interface AccessLog {
   /**
    * Writes the line of an answered request when `SERVER_SHOULD_LOG_ACCESS` is on: the method, the
    * route template (none for a request no route took: 404, 405), the path without its query, the
-   * status, the duration, the client's address and the correlation id. Never the query, the
+   * status (also as `http.response.status_code`, so a log index finds every line of a status), the
+   * duration, the client's address and the correlation id. Never the query, the
    * headers or the bodies.
    */
   write(
@@ -61,6 +62,7 @@ class AccessLogImpl implements AccessLog {
       ...(route === undefined ? {} : { route }),
       path: request.path,
       status: reply.status,
+      'http.response.status_code': reply.status,
       durationMs: Math.round(durationMs * 10) / 10,
       ...(request.ip === undefined ? {} : { ip: request.ip }),
       ...(correlationId === undefined ? {} : { correlationId }),

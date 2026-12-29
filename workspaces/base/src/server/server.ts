@@ -1619,10 +1619,14 @@ class HttpServerImpl implements HttpServer {
     if (linkProblem !== undefined) {
       closed ??= routeChecks.report(linkProblem, target, true, this._reportPlace);
     }
-    const unsecured =
-      this._optionsOf(cls)?.hasOwnSecurity === true
-        ? undefined
-        : routeChecks.securityProblemOf(checked, cls, plan);
+    const hasOwnSecurity = this._optionsOf(cls)?.hasOwnSecurity === true;
+    const anyCaller = hasOwnSecurity ? undefined : routeChecks.anyCallerAdviceOf(checked, plan);
+    if (anyCaller !== undefined) {
+      routeChecks.report(anyCaller, target, false, this._reportPlace);
+    }
+    const unsecured = hasOwnSecurity
+      ? undefined
+      : routeChecks.securityProblemOf(checked, cls, plan);
     if (unsecured !== undefined) {
       const error = routeChecks.report(
         unsecured,

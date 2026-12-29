@@ -58,6 +58,13 @@ const CLOSING_ENVIRONMENTS: readonly Environment[] = ['production', 'staging'];
 /** Methods whose requests carry no body: `fetch` sends none with `GET` and `HEAD`, proxies drop it. */
 const BODYLESS_METHODS: readonly string[] = ['GET', 'HEAD', 'DELETE'];
 
+/** The tags of the security that knows the caller but does not decide who may call the route. */
+const UNDECIDING_TAGS: ReadonlySet<string> = new Set([
+  'authenticates',
+  'loads-grants',
+  'checks-token',
+]);
+
 /**
  * The checks of a route that run once, as the route table is built (todo [21]-[23] of
  * server-mono): nothing is added to a call. A problem never stops the application: it is a
@@ -105,6 +112,21 @@ export interface RouteChecks {
   securityProblemOf(
     checked: CheckedRoute,
     cls: AnyClass,
+    plan: Pick<HandlerPlan, 'middleware'>,
+  ): RouteProblem | undefined;
+  /**
+   * The advice of a route that says nothing of who may call it in an application that loads the
+   * grants of every caller (security-388, `leyyo.server.route.unruled`): its only security is
+   * the app's, which authenticates (`authenticates`), loads the grants (`loads-grants`) and checks
+   * the token (`checks-token`), so every signed-in caller reaches it, whatever the role. Told of,
+   * the route running as usual. A rule of the route or its class says it, also `@Authenticate()`
+   * there: open to every signed-in caller on purpose; a rule for the app that decides says it for
+   * every route.
+   * @param checked - The route.
+   * @param plan - The compiled handler, whose middleware is the chain of the route.
+   */
+  anyCallerAdviceOf(
+    checked: CheckedRoute,
     plan: Pick<HandlerPlan, 'middleware'>,
   ): RouteProblem | undefined;
   /**
@@ -423,6 +445,31 @@ class RouteChecksImpl implements RouteChecks {
         target: checked.where,
         hint: 'Every route says who may call it: a security middleware (@Authenticate, a permission rule, an app-wide one) or @Public for a route open to everyone. In production and staging, and while DEPLOY_ENV (or NODE_ENV) states no environment, a route that says nothing is closed (answered as a developer error, 500) unless SERVER_SHOULD_CLOSE_UNSECURED_ROUTES=false.',
         fix: `Put a security decorator of @leyyo/security on ${checked.where} or its class, or one for the whole app (pipeline.use(registry.get(Authenticate)), the usual default), or @Public() when the route is open on purpose.`,
+      },
+    };
+  }
+
+  anyCallerAdviceOf(
+    checked: CheckedRoute,
+    plan: Pick<HandlerPlan, 'middleware'>,
+  ): RouteProblem | undefined {
+    const security = plan.middleware.filter((m) => m.def.tags.includes('security'));
+    const isUndecided = security.every(
+      (m) => m.scope === 'app' && m.def.tags.some((tag) => UNDECIDING_TAGS.has(tag)),
+    );
+    if (!isUndecided || !security.some((m) => m.def.tags.includes('loads-grants'))) {
+      return undefined;
+    }
+    const shown = `${checked.route.method} ${checked.fullPath}`;
+    return {
+      key: 'leyyo.server.route.unruled',
+      code: 'leyyo.http.unruled-route',
+      message: `${shown} of ${checked.where} states no role or permission: every signed-in caller may call it`,
+      params: {
+        route: shown,
+        target: checked.where,
+        hint: 'The application authenticates every route and loads the grants of the caller, but nothing on this route asks for one, so a new route is open to every signed-in caller until somebody thinks of a rule.',
+        fix: `Put the rule on ${checked.where} or its class (@HasRole('admin'), @HasPermission('orders.edit')); when every signed-in caller may call it on purpose, say so with @Authenticate() there.`,
       },
     };
   }
