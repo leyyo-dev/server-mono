@@ -16,6 +16,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Adapters for running HTTP servers and handling requests._
+
 🟩 leyyo
 🟩 monorepo
 
