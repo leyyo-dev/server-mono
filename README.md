@@ -59,16 +59,16 @@ warning and is closed, never a stop (server-t83, server-t259).
 
 ## Commands
 
-| Command                    | What it does                                              |
-| -------------------------- | --------------------------------------------------------- |
-| `npm run check`            | typecheck, lint, format check, knip and the tests         |
-| `npm run build`            | builds every workspace into its `dist/`                   |
-| `npm test`                 | runs the tests of every workspace                         |
-| `npm run test:dist`        | runs the tests against the built `dist/` output           |
-| `npm run bench`            | times a request, a start and the first minute (see below) |
-| `npm run fix`              | formats and fixes lint problems                           |
-| `leyyo commit "<message>"` | commits everything, raising the build number when needed  |
-| `leyyo publish`            | pushes, tests, builds and publishes what Verdaccio lacks  |
+| Command                    | What it does                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests                                                               |
+| `npm run build`            | builds every workspace into its `dist/`; `prebuild` first compiles `platform`, which `leyyo build` itself loads |
+| `npm test`                 | runs the tests of every workspace                                                                               |
+| `npm run test:dist`        | runs the tests against the built `dist/` output                                                                 |
+| `npm run bench`            | times a request, a start and the first minute (see below)                                                       |
+| `npm run fix`              | formats and fixes lint problems                                                                                 |
+| `leyyo commit "<message>"` | commits everything, raising the build number when needed                                                        |
+| `leyyo publish`            | pushes, tests, builds and publishes what Verdaccio lacks                                                        |
 
 `npm run bench` runs the benches of `workspaces/base/bench` and `workspaces/node/bench`
 (`vitest bench --run`): a later request through the memory server and through `node:http`, start
