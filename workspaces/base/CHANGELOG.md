@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.175 (2026-12-30)
+
+server: the call endpoints of the hub name their handler (security-400)
+
 ## 2.0.174 (2026-12-30)
 
 test: the hub tests run against MemoryHub of @leyyo/common-testing

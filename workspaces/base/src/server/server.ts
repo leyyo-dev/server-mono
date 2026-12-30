@@ -788,7 +788,7 @@ class HttpServerImpl implements HttpServer {
           continue;
         }
         const uploadStorage = this._uploadStorageOf(server, cls, route, where);
-        const observe = this._declare(route.method, fullPath, server.tech);
+        const observe = this._declare(route.method, fullPath, server.tech, where);
         const mounted: MountedRoute = {
           ...this._mountRoute(route, fullPath, cls, options, where, observe),
           uploadStorage,
@@ -919,20 +919,45 @@ class HttpServerImpl implements HttpServer {
   }
 
   /** Declares a route on the hub (`callEndpointTool`); the function marks it observed. */
-  private _declare(method: HttpMethod, fullPath: string, tech: string): () => void {
-    const endpoint = this._endpointOf(method, fullPath, tech);
+  private _declare(
+    method: HttpMethod,
+    fullPath: string,
+    tech: string,
+    handler?: string,
+  ): () => void {
+    const endpoint = this._endpointOf(method, fullPath, tech, handler);
     callEndpointTool.declare(endpoint);
     return callEndpointTool.observer(endpoint);
   }
 
   /** A mounted route as the call endpoint the hub is told. */
-  private _endpointOf(method: HttpMethod, fullPath: string, tech: string): CallEndpointInput {
-    return { area: 'http', tech, role: 'server', method, target: fullPath };
+  private _endpointOf(
+    method: HttpMethod,
+    fullPath: string,
+    tech: string,
+    handler?: string,
+  ): CallEndpointInput {
+    return {
+      area: 'http',
+      tech,
+      role: 'server',
+      method,
+      target: fullPath,
+      ...(handler === undefined ? {} : { handler }),
+    };
+  }
+
+  /**
+   * The class and the method of a route, `OrderController.confirm`; the class of a lazy controller
+   * is the last part of its FQN until it is loaded.
+   */
+  private _handlerOf(owner: AnyClass | undefined, fqn: string | undefined, member: string): string {
+    return `${owner?.name ?? fqn?.split('.').at(-1) ?? 'unknown'}.${member}`;
   }
 
   /**
    * The mounted routes as call endpoints, read by `callEndpointTool` when the hub gets its
-   * transport after the mount (leyyo/common-mono `docs/hooks.md`, section 9): from `routes`, which
+   * transport after the mount (leyyo/common-mono `docs/hooks.md`, section 9): from `controllerRoutes`, which
    * the server keeps anyway, never a list of its own.
    */
   private _endpoints(): CallEndpointInput[] {
@@ -940,7 +965,12 @@ class HttpServerImpl implements HttpServer {
     if (server === undefined) {
       return [];
     }
-    return this.routes.map((r) => this._endpointOf(r.method, r.path, server.tech));
+    return [
+      ...this.controllerRoutes.map((r) =>
+        this._endpointOf(r.method, r.path, server.tech, this._handlerOf(r.owner, r.fqn, r.member)),
+      ),
+      ...[...this._added.values()].map((r) => this._endpointOf(r.method, r.path, server.tech)),
+    ];
   }
 
   /**
@@ -1058,7 +1088,12 @@ class HttpServerImpl implements HttpServer {
       // stay in memory until then, and a route that keeps them in temp files is closed then.
       const storage = r.uploadStorage ?? server.uploadStorage;
       const uploadStorage = storage === 'memory' || server.canWriteTempFiles ? storage : 'memory';
-      const observe = this._declare(r.method, fullPath, server.tech);
+      const observe = this._declare(
+        r.method,
+        fullPath,
+        server.tech,
+        this._handlerOf(undefined, record.fqn, r.member),
+      );
       const key = routeKeyOf(r);
       slots.set(key, { fullPath, observe, uploadStorage });
       const version: RouteVersion = {

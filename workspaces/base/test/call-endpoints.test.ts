@@ -76,6 +76,24 @@ describe('call endpoints', () => {
     );
   });
 
+  test('[server-t786] a route tells the handler that answers it, declared and read from the server alike; an added one has none', () => {
+    const sent = central();
+    MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
+    httpServer.mount({ controllers: [OrderController] });
+    httpServer.addRoute({
+      method: 'POST',
+      path: '/orders-api/graphql',
+      handle: () => Promise.resolve({ status: 200, headers: {}, body: 'ok' }),
+    });
+    const handlers = sent.map((s) => s.data['handler'] as string | undefined);
+    assert.equal(handlers[0]?.startsWith('OrderController.'), true);
+    assert.equal(handlers[1], undefined);
+    assert.deepEqual(
+      callEndpointTool.sourced('server').map((e) => e.handler),
+      handlers,
+    );
+  });
+
   test('[server-t691] a hub attached after the mount learns the routes from the server, declared once, with no warning of early endpoints', async () => {
     const lines = logger.$testCapture();
     const memory = MemoryHttpProvider.create().http({ contextPath: 'orders-api' }).attach();
@@ -108,7 +126,7 @@ describe('call endpoints', () => {
   test('[server-t692] the routes are read once, when the transport comes; a route mounted after it is declared at its mount, not read again', () => {
     MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
-    const read = vi.spyOn(httpServer, 'routes', 'get');
+    const read = vi.spyOn(httpServer, 'controllerRoutes', 'get');
     onTestFinished(() => {
       read.mockRestore();
     });
@@ -133,7 +151,7 @@ describe('call endpoints', () => {
     const lines = logger.$testCapture();
     const memory = MemoryHttpProvider.create().attach();
     httpServer.mount({ controllers: [OrderController] });
-    const read = vi.spyOn(httpServer, 'routes', 'get');
+    const read = vi.spyOn(httpServer, 'controllerRoutes', 'get');
     onTestFinished(() => {
       read.mockRestore();
     });
