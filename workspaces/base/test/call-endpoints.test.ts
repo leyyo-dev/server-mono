@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
-import { Output, callEndpointTool, hub, logger, provider, type HookTransport } from '@leyyo/core';
+import { Output, callEndpointTool, hub, logger, provider } from '@leyyo/core';
+import { MemoryHub } from '@leyyo/common-testing';
 import { Get } from '@leyyo/common-http';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
@@ -14,18 +15,16 @@ class OrderController {
 }
 
 /** The reports the hub sends. */
-function central(): { channel: string; data: Record<string, unknown> }[] {
-  const sent: { channel: string; data: Record<string, unknown> }[] = [];
-  const transport: HookTransport = {
-    send: (channel, data) => {
-      sent.push({ channel, data: data as Record<string, unknown> });
-      return Promise.resolve();
-    },
-    request: () => Promise.resolve(undefined as never),
-    consume: () => Promise.resolve(() => Promise.resolve()),
-  };
-  hub.use(transport);
-  return sent;
+interface Report {
+  readonly channel: string;
+  readonly data: Record<string, unknown>;
+}
+
+/** Attaches a hub in memory; what it is told, as it comes. */
+function central(): readonly Report[] {
+  const memory = MemoryHub.create();
+  hub.use(memory.transport());
+  return memory.sent as readonly Report[];
 }
 
 afterEach(async () => {

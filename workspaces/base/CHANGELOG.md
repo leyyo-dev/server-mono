@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.174 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.173 (2026-12-29)
 
 server: a warning for the routes whose only security is the app's and decides nothing (security-388); access log and vary header do less per request
