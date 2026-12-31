@@ -56,8 +56,8 @@ SignedLinkSql.create().configure({ sql: 'main' }).attach(); // the connection by
   run on `main` (server-t578). `@leyyo/sql` is loaded when the store first runs, not when the
   setup is imported.
 
-- The table `signed_link_uses` holds a row per used link: `link_id` (the key) and `expires_at`
-  (the end of the link, epoch milliseconds), with the index `ix_signed_link_uses_expires`. A mark is
+- The table `leyyo_signed_link_uses` holds a row per used link: `link_id` (the key) and `expires_at`
+  (the end of the link, epoch milliseconds), with the index `ix_leyyo_signed_link_uses_expires`. A mark is
   an insert on the key, so of two calls at once one marks the link; the other is refused.
 - The schema step `signed-link` makes it (`leyyo run core.schema`, or at the start where
   `schemaSteps.isOnStart` says so); `shouldCreateTables: true` of `configure` makes it whenever the

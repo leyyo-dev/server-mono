@@ -62,9 +62,9 @@ SignedLinkDocument.create().configure({ document: 'main' }).attach(); // by name
   `leyyo.http.signed-link.document.not-configured`); links run on `main` (server-t579).
   `@leyyo/document` is loaded when the store first runs, not when the setup is imported.
 
-- The collection `signed_link_uses` (`collection` to name another) holds a document per used link,
+- The collection `leyyo_signed_link_uses` (`collection` to name another) holds a document per used link,
   keyed by its id, with `expiresAt` (the end of the link, epoch milliseconds) and the index
-  `ix_signed_link_uses_expires`. A mark is an insert on the key, so of two calls at once one marks
+  `ix_leyyo_signed_link_uses_expires`. A mark is an insert on the key, so of two calls at once one marks
   the link; the other is refused.
 - The schema step `signed-link` makes it (`leyyo run core.schema`, or at the start where
   `schemaSteps.isOnStart` says so); `shouldCreateCollections: true` makes it whenever the store

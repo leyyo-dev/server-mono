@@ -1,6 +1,6 @@
 import type { SqlParams } from '@leyyo/sql';
 
-/** What differs between the databases for the table `signed_link_uses`. */
+/** What differs between the databases for the table `leyyo_signed_link_uses`. */
 export interface LinkDialect {
   /** The statement with the database's placeholders (`{n}` for the n-th value, from 1). */
   readonly render: (sql: string, values: readonly unknown[]) => { sql: string; params: SqlParams };
@@ -15,8 +15,8 @@ export interface LinkDialect {
 }
 
 const MARKER = /\{(\d+)\}/g;
-const TABLE = 'signed_link_uses';
-const INDEX = 'ix_signed_link_uses_expires';
+const TABLE = 'leyyo_signed_link_uses';
+const INDEX = 'ix_leyyo_signed_link_uses_expires';
 const COLUMNS = 'link_id, expires_at';
 const VALUES = '({1}, {2})';
 

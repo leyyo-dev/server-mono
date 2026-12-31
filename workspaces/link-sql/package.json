@@ -1,7 +1,7 @@
 {
   "name": "@leyyo/server-link-sql",
-  "version": "0.1.22",
-  "description": "The marks of signed links made for one use on a SQL connection of @leyyo/sql (the table signed_link_uses), for signedLinks of @leyyo/server",
+  "version": "0.1.23",
+  "description": "The marks of signed links made for one use on a SQL connection of @leyyo/sql (the table leyyo_signed_link_uses), for signedLinks of @leyyo/server",
   "keywords": [
     "leyyo",
     "stable",

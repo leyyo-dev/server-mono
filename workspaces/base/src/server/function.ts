@@ -235,7 +235,12 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
     let read: FunctionRequest;
     try {
       // A request whose body is read already goes on at once: no `await` for it (server-532).
-      read = 'bodySource' in request ? await this._readOf(request, found.route) : request;
+      if ('bodySource' in request) {
+        read = await this._readOf(request, found.route);
+      } else {
+        const given = this.bodyOnRoute?.(request, found.route) ?? request;
+        read = given instanceof Promise ? await given : given;
+      }
     } catch (e) {
       return withoutBody(
         request.method,
@@ -262,6 +267,16 @@ export abstract class HttpFunctionProvider<N = undefined> extends HttpServerProv
           : answered;
     return withoutBody(request.method, this.finish(reply, request.headers['origin']));
   }
+
+  /**
+   * The request with its body as `route` takes it, for a request whose body is read already: as it
+   * is without this method. The in-memory server of tests hands the body of a `@StreamBody` route on as a
+   * stream here.
+   */
+  protected bodyOnRoute?(
+    request: FunctionRequest,
+    route: HttpProviderRoute,
+  ): FunctionRequest | Promise<FunctionRequest>;
 
   /** The request with its body read within the limits of `route`, when it is not read yet. */
   private async _readOf(

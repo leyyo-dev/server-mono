@@ -23,7 +23,7 @@ export type SqlRef = string | Token<SqlBase> | SqlBase;
 /**
  * The marks of the links made for one use on a SQL connection of `@leyyo/sql` (PostgreSQL,
  * CockroachDB, YugabyteDB, SQLite, MySQL, TiDB, SQL Server, Oracle, Spanner): the table
- * `signed_link_uses` (`link_id` the key, `expires_at` the end in epoch milliseconds). A mark is an
+ * `leyyo_signed_link_uses` (`link_id` the key, `expires_at` the end in epoch milliseconds). A mark is an
  * insert on the key, so of two calls at once one marks the link.
  */
 class SqlSignedLinkStore implements SignedLinkStore {
@@ -56,17 +56,17 @@ class SqlSignedLinkStore implements SignedLinkStore {
       return;
     }
     try {
-      await this._run('SELECT link_id, expires_at FROM signed_link_uses WHERE 1 = 0', []);
+      await this._run('SELECT link_id, expires_at FROM leyyo_signed_link_uses WHERE 1 = 0', []);
     } catch (e) {
       if (!(e instanceof m.SqlQueryError)) {
         throw e;
       }
       const error = new DeveloperError(
         'leyyo.http.signed-link.sql.missing-table',
-        'The table signed_link_uses is missing or lacks columns; make it with the schema step signed-link or set shouldCreateTables',
+        'The table leyyo_signed_link_uses is missing or lacks columns; make it with the schema step signed-link or set shouldCreateTables',
         {
           database: db.name,
-          hint: 'The store marks used links in signed_link_uses; it does not create it unless asked.',
+          hint: 'The store marks used links in leyyo_signed_link_uses; it does not create it unless asked.',
           fix: "Run the schema step signed-link (leyyo run core.schema), or let the store create it: SignedLinkSql.create().configure({ sql: 'main', shouldCreateTables: true }).attach().",
         },
       );
@@ -89,9 +89,10 @@ class SqlSignedLinkStore implements SignedLinkStore {
   }
 
   async prune(before: Date): Promise<number> {
-    const { affected } = await this._run('DELETE FROM signed_link_uses WHERE expires_at < {1}', [
-      before.getTime(),
-    ]);
+    const { affected } = await this._run(
+      'DELETE FROM leyyo_signed_link_uses WHERE expires_at < {1}',
+      [before.getTime()],
+    );
     return affected;
   }
 

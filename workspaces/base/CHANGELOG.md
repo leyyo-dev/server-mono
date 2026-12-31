@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.176 (2027-01-01)
+
+server: inject of the memory server streams the body of a @StreamBody route and reads a body by its type (server-t787 to server-t789); the marks of signed links are in leyyo_signed_link_uses
+
 ## 2.0.175 (2026-12-30)
 
 server: the call endpoints of the hub name their handler (security-400)

@@ -413,8 +413,8 @@ and leaves `body` and `rawBody` unset; a client that goes or a request that is c
 after the bytes that arrived (server-t588, server-t589). JSON, forms and text on the same route are
 read whole as anywhere. What the handler leaves unread is dropped after the answer. A route with
 several versions streams only when every version asks for it, and a lazy controller not loaded
-yet and the memory server's `inject` hand the body whole (`body` as bytes); a handler reads
-`bodyStream` when it is there and `rawBody` otherwise. Every provider streams it, the shared
+yet hands the body whole (`body` as bytes); a handler reads `bodyStream` when it is there and
+`rawBody` otherwise. The memory server's `inject` streams the bytes it is given too (server-t787). Every provider streams it, the shared
 `serverSuite` checks it on each (server-t628): the servers on `node:http` from the socket, the fetch
 runtimes from the `Request` body, the function platforms (AWS, Azure, Google Cloud) from the bytes
 of their event, which the platform has read whole already within its own limit.
@@ -855,8 +855,9 @@ suite checks every provider: a client's `X-Forwarded-For` never becomes the peer
 sent them, on every provider, for checks that sign the body (`@VerifyWebhook` of
 `@leyyo/webhook-receiver`); it is a view of the bytes already read, never a copy (server-t345, server-t467). A binary body (a file sent as the body, a tus chunk) is that same view: `body` and `rawBody` share the bytes, so a chunk of 8 MiB is held once (server-t559); a signature is checked before the handler, which may change them only after it. A multipart body
 has none: its parts are streamed. `MemoryHttpProvider.inject` sets it too: from `rawBody` of the
-injected request (a string or bytes, parsed as the body when no `body` is given: JSON when the
-`content-type` names JSON, else the text), or else made from `body` (a string as it is, another
+injected request (a string or bytes, read as the body by its `content-type` when no `body` is
+given, as over the network: JSON, the fields of an url-encoded form, text, any other type as
+bytes; server-t789), or else made from `body` (a string as it is, another
 value as JSON), so a test signs those bytes and injects them. An injected `body` that is neither
 text nor bytes goes out as `application/json` unless `headers` names a `content-type`, so it is
 read as strictly as over the network: `{ priceCents: '100' }` is refused in the test too
@@ -1367,7 +1368,7 @@ signedRoutes.url([AccountController, 'confirm'], { email }, { once: true, ttlMs:
   is marked on a plain `@Signed()` route too.
 - The store is the application's database, attached by name (`docs/stores.md` of
   leyyo/common-mono): `SignedLinkSql.create(name).configure({ sql }).attach()` of
-  `@leyyo/server-link-sql` (a table `signed_link_uses`) or
+  `@leyyo/server-link-sql` (a table `leyyo_signed_link_uses`) or
   `SignedLinkDocument.create(name).configure({ document }).attach()` of
   `@leyyo/server-link-document`, never a cache, as a lost mark would open a used link again; both
   call `signedLinks.attach(name, store)`, where a store of your own goes too. Links run on `main`

@@ -1,7 +1,13 @@
 import type { ProviderFactory } from '@leyyo/core';
 import type { HttpFile, HttpMethod } from '@leyyo/common-http';
-import { HttpFunctionProvider } from './function.ts';
-import { HttpServerSetup, type HttpReply, type HttpServerSetupOptions } from './provider.ts';
+import { isTextType, parseForm, readBody } from './body.ts';
+import { type FunctionRequest, HttpFunctionProvider } from './function.ts';
+import {
+  HttpServerSetup,
+  type HttpProviderRoute,
+  type HttpReply,
+  type HttpServerSetupOptions,
+} from './provider.ts';
 import { parseQuery } from './router.ts';
 
 /** A request given to `MemoryHttpProvider.inject`; the parts left out are empty. */
@@ -24,7 +30,10 @@ export interface InjectedRequest {
   /**
    * The body as the client sent it (`HttpRequest.rawBody`), for a check that signs the body
    * (`@VerifyWebhook` of `@leyyo/webhook-receiver`): a string is taken as UTF-8. Without `body`,
-   * it is also the body: parsed as JSON when `content-type` names JSON, else the text.
+   * it is also the body, read by its `content-type` as a server reads it: JSON parsed, the fields
+   * of an url-encoded form, text (also without a type), any other type (`application/octet-stream`)
+   * as bytes. On a `@StreamBody` route a body that is no form, no JSON and no text comes as
+   * `HttpRequest.bodyStream`, and `body` and `rawBody` stay unset.
    */
   readonly rawBody?: string | Uint8Array;
   readonly files?: Readonly<Record<string, readonly HttpFile[]>>;
@@ -95,6 +104,33 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
   }
 
   /**
+   * On a `@StreamBody` route the bytes of a body that is no form, no JSON and no text go to the
+   * handler as a stream, within the body limit of the route, as over the network.
+   */
+  protected override bodyOnRoute(
+    request: FunctionRequest,
+    route: HttpProviderRoute,
+  ): FunctionRequest | Promise<FunctionRequest> {
+    if (route.isBodyStreamed !== true) return request;
+    const type = (request.headers['content-type'] ?? '').toLowerCase();
+    if (type.startsWith('multipart/form-data') || isTextType(type)) return request;
+    return this._streamed(request, route);
+  }
+
+  private async _streamed(
+    request: FunctionRequest,
+    route: HttpProviderRoute,
+  ): Promise<FunctionRequest> {
+    const { rawBody: bytes, ...rest } = request;
+    // A request without a byte has no body, so no stream, like the real servers.
+    const stream =
+      bytes === undefined || bytes.length === 0
+        ? undefined
+        : (await readBody(bytes, request.headers, this.bodyLimitsOf(route))).stream;
+    return { ...rest, body: undefined, ...(stream === undefined ? {} : { bodyStream: stream }) };
+  }
+
+  /**
    * The bytes of an injected body: `rawBody` as given, else made from `body`; none for a multipart
    * form (its parts are files) or without a body, like the real providers.
    */
@@ -111,17 +147,22 @@ export class MemoryHttpProvider extends HttpFunctionProvider {
     }
   }
 
-  /** The body read from `rawBody` when no `body` is given: JSON when `content-type` says so. */
+  /** The body read from `rawBody` by its `content-type` when no `body` is given. */
   private _bodyOf(request: InjectedRequest): unknown {
     if (request.rawBody === undefined) return undefined;
-    const text =
-      typeof request.rawBody === 'string'
-        ? request.rawBody
-        : new TextDecoder().decode(request.rawBody);
-    const type = Object.entries(request.headers ?? {}).find(
-      ([key]) => key.toLowerCase() === 'content-type',
-    )?.[1];
-    if (type === undefined || !/[/+]json\b/i.test(type)) return text;
+    const { rawBody } = request;
+    const type = (
+      Object.entries(request.headers ?? {}).find(
+        ([key]) => key.toLowerCase() === 'content-type',
+      )?.[1] ?? ''
+    ).toLowerCase();
+    if (!isTextType(type)) {
+      const bytes = typeof rawBody === 'string' ? new TextEncoder().encode(rawBody) : rawBody;
+      return bytes.length === 0 ? undefined : bytes;
+    }
+    const text = typeof rawBody === 'string' ? rawBody : new TextDecoder().decode(rawBody);
+    if (type.startsWith('application/x-www-form-urlencoded')) return parseForm(text);
+    if (!/[/+]json\b/.test(type)) return text;
     try {
       return JSON.parse(text) as unknown;
     } catch {

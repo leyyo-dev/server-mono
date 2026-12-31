@@ -54,7 +54,7 @@ describe('the SQL store', () => {
     await store.applySchema?.();
     await store.open();
     assert.equal(await store.use('a', new Date(Date.now() + 60_000)), true);
-    assert.ok(((await store.planSchema?.()) ?? [])[0]?.includes('signed_link_uses'));
+    assert.ok(((await store.planSchema?.()) ?? [])[0]?.includes('leyyo_signed_link_uses'));
   });
 
   test('[server-t362] an unknown name or another kind of object is a developer error', async () => {
@@ -196,7 +196,7 @@ for (const server of SERVERS) {
       });
       await db.connect();
       try {
-        await db.execute('DROP TABLE signed_link_uses');
+        await db.execute('DROP TABLE leyyo_signed_link_uses');
       } catch {
         // Not there yet.
       }

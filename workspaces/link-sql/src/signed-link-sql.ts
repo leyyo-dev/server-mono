@@ -18,7 +18,7 @@ export interface SignedLinkSqlOptions extends SqlSignedLinkStoreOptions {
 /**
  * The setup of the store of signed links on `@leyyo/sql`:
  * `SignedLinkSql.create().configure({ sql: 'main' }).attach()`; then the routes of
- * `@Signed({ once: true })` mark their links used in the table `signed_link_uses`.
+ * `@Signed({ once: true })` mark their links used in the table `leyyo_signed_link_uses`.
  */
 export class SignedLinkSql {
   private _options: SignedLinkSqlOptions | undefined;

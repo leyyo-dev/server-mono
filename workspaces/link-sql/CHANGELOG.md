@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23 (2027-01-01)
+
+server: inject of the memory server streams the body of a @StreamBody route and reads a body by its type (server-t787 to server-t789); the marks of signed links are in leyyo_signed_link_uses
+
 ## 0.1.22 (2026-12-28)
 
 leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

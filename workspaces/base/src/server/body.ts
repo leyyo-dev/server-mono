@@ -353,7 +353,7 @@ function drain(input: Readable, isRequest: boolean, done: () => void): void {
  * (`application/grpc-web+json` too) are framed bytes, never text.
  * @see gRPC-Web
  */
-function isTextType(type: string): boolean {
+export function isTextType(type: string): boolean {
   if (type.startsWith('application/grpc')) {
     return false;
   }

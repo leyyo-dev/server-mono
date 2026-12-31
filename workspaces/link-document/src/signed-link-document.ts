@@ -18,7 +18,7 @@ export interface SignedLinkDocumentOptions extends DocumentSignedLinkStoreOption
 /**
  * The setup of the store of signed links on `@leyyo/document`:
  * `SignedLinkDocument.create().configure({ document: 'main' }).attach()`; then the routes of
- * `@Signed({ once: true })` mark their links used in the collection `signed_link_uses`.
+ * `@Signed({ once: true })` mark their links used in the collection `leyyo_signed_link_uses`.
  */
 export class SignedLinkDocument {
   private _options: SignedLinkDocumentOptions | undefined;

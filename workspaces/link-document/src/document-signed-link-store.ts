@@ -9,7 +9,7 @@ type DocumentCollection = LeyyoDocument.DocumentCollection;
 
 /** Options of the document store of signed links (`SignedLinkDocument.configure`). */
 export interface DocumentSignedLinkStoreOptions {
-  /** The collection of the marks; `signed_link_uses` by default. */
+  /** The collection of the marks; `leyyo_signed_link_uses` by default. */
   readonly collection?: string;
   /**
    * Creates the collection and its index whenever the store opens. Without it the schema step
@@ -37,7 +37,7 @@ class DocumentSignedLinkStore implements SignedLinkStore {
 
   constructor(ref: DocumentRef, options: DocumentSignedLinkStoreOptions) {
     this._ref = ref;
-    this._collectionName = options.collection ?? 'signed_link_uses';
+    this._collectionName = options.collection ?? 'leyyo_signed_link_uses';
     this._shouldCreate = options.shouldCreateCollections ?? false;
   }
 
